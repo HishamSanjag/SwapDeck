@@ -1,0 +1,205 @@
+<p align="center">
+  <img src="resources/icon.png" width="104" alt="SwapDeck logo" />
+</p>
+
+<h1 align="center">SwapDeck — AI Account Switcher</h1>
+
+<p align="center">
+  <strong>Native VS Code sidebar GUI for managing multiple AI coding accounts, draining quotas, 7-day weekly reset timelines, auto-switching, and running instances — without leaving your editor.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Extension-v0.6.0-4FA67B?labelColor=173F33" alt="Extension v0.6.0" />
+  <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
+  <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
+  <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
+  <img src="https://img.shields.io/badge/License-MIT-94A3B8?labelColor=1E293B" alt="MIT License" />
+</p>
+
+<p align="center">
+  <a href="#what-is-swapdeck">About</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="./GUIDE.md">Full Guide</a> ·
+  <a href="#configuration">Settings</a> ·
+  <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./COMPATIBILITY.md">Compatibility</a>
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/hero-showcase.png" width="920" alt="SwapDeck showing the compact Explorer switcher alongside the full 4-tab Activity Bar panel and 7-day weekly reset timeline" />
+</p>
+
+---
+
+## What Is SwapDeck?
+
+**SwapDeck** is a **Viewer / Controller VS Code extension** — it is **not** a replacement CLI, proxy, or credential store. It wraps the documented commands and `--json` output of the original account switcher installed on your machine, giving you a clean, cross-workspace UI right inside VS Code (even when no folder is open).
+
+Built to work seamlessly with both upstream projects:
+
+| Project | CLI | Role | What It Provides |
+| --- | --- | --- | --- |
+| **[`errhythm/ccswap`](https://github.com/errhythm/ccswap)** | `ccswap` | **Recommended (Primary)** | Multi-provider fork supporting **Claude Code**, **OpenAI Codex**, **Antigravity**, and **OpenCode Ultra** — unified `providers[]` JSON, `standby` accounts, `relogin`, `usePlan`, and `history --json`. |
+| **[`realiti4/claude-swap`](https://github.com/realiti4/claude-swap)** | `claude-swap` / `cswap` | **Supported (Original)** | Original Claude-only switcher — quotas, auto-switch, session mode (`run` / `rc`), directory mapping, per-account `threshold` & `priority`, Claude Desktop windows, and local token stats. |
+
+> **Built-in Backend Switcher & Installer:** Switch between `ccswap` and `claude-swap` anytime — or install either one via `uv` / `pipx` after confirmation — right inside the **System** tab or the **SwapDeck Setup** interview. Both share your Claude accounts automatically.
+
+> **Full credit** goes to the authors of [`realiti4/claude-swap`](https://github.com/realiti4/claude-swap) (Onur Cetinkol) and [`errhythm/ccswap`](https://github.com/errhythm/ccswap) (Ehsanur Rahman Rhythm). **SwapDeck** gives those tools a polished, organized VS Code UI.
+
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/setup-guide.png" width="880" alt="SwapDeck Setup interactive welcome page and 5-step interview with live sidebar preview" />
+  <br />
+  <sub><strong>Interactive Setup &amp; 5-Step Interview</strong> — Auto-opens once on first install (or click <code>?</code> anytime). Pick your AI tools, quota display style, switching engines, and CLIs with a live preview.</sub>
+</p>
+
+<br />
+
+<p align="center">
+  <img src="assets/screenshots/explorer-compact.png" width="400" alt="Compact Explorer SwapDeck switcher" />
+  <br />
+  <sub><strong>Explorer Compact View</strong> — Sits right alongside <em>Folders</em> and <em>Claude Code: Sessions</em> with Auto-Switch, <code>→ #2</code> next-up indicator, 5h &amp; 7d draining bars, reset timers, and 1-click Swap / Open.</sub>
+</p>
+
+<br />
+
+<table>
+  <tr>
+    <td width="44%" align="center" valign="top">
+      <img src="assets/screenshots/auto-and-instances.png" width="380" alt="Auto-Switch rules, switch order queue, safe preview check, and running instances tracker" />
+      <br />
+      <sub><strong>Auto-Switch, Queue &amp; Running Instances</strong> — Switch order queue, plain-English rules, safe <em>Preview Decision</em> check, live terminals, and Desktop windows.</sub>
+    </td>
+    <td width="56%" align="center" valign="top">
+      <img src="assets/screenshots/actions-and-system.png" width="500" alt="Account options menu and System diagnostics tab" />
+      <br />
+      <sub><strong>Clear Options &amp; Diagnostics</strong> — Organized <code>⋯</code> menu (Session, Rotation, Account) plus dual versions, backend switcher, capability matrix, and compatibility gaps.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Features
+
+- **Two Synchronized Views** — Compact **SwapDeck** switcher in **Explorer** + full 4-tab **SwapDeck** panel in the **Activity Bar**, always in sync with the status bar.
+- **Battery-Style Quotas & 7-Day Reset Timeline** — Draining `5h` / `7d` / `Weekly` bars (full → empty, red border when exhausted), `Used`/`Left` label toggle, pace warnings (`!`), live reset countdowns, and a crisp **Resets in the next 7 days** ruler where clicking any row switches to that account.
+- **Interactive Setup & Quick Guide** — First-run **SwapDeck Setup** 5-step interview tab (reopen anytime via header **`?`** button or **System → Setup Guide**).
+- **Universal `Open ▾` Session Launcher** — Launch **VS Code Tabs** (Claude Code / Codex), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
+- **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
+- **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
+- **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Ready**, **Standby**, and **Paused & Attention** groups with self-explanatory options organized into *Session*, *Rotation*, and *Account*.
+- **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v0.6.0` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
+- **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
+
+| Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
+| --- | :---: | :---: |
+| 1-click Swap, `Best` switch & `Open` | ✅ | ✅ |
+| `5h` / `7d` / `Weekly` draining bars + timers | ✅ | ✅ |
+| `Used` / `Left` toggle & multi-provider chips | ✅ | ✅ |
+| Auto-Switch toggle & `→ #N` next-up pill | ✅ | ✅ |
+| **Resets in the next 7 days** timeline | — | ✅ |
+| Running Instances tracker & Focus buttons | — | ✅ |
+| Auto-Switch Order, Rules & Preview | — | ✅ |
+| Collapsible groups & full `⋯` options menu | — | ✅ |
+| Guided `+ Add` account drawer | Title bar action | ✅ |
+| Usage History sparklines / Token stats | — | ✅ |
+| Grouped `config` editor with descriptions | — | ✅ |
+| Backend switcher, compatibility matrix & updater | — | ✅ |
+
+---
+
+## Quick Start
+
+1. **Install SwapDeck** from the `.vsix`:
+   ```bash
+   code --install-extension ccswap-vscode-0.6.0.vsix --force
+   ```
+2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
+   - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
+   - **Original Claude-only (`claude-swap` / `cswap`):** `uv tool install claude-swap` — [`realiti4/claude-swap`](https://github.com/realiti4/claude-swap)
+3. **Show both views in VS Code:**
+   - **Activity Bar:** Click the **SwapDeck** icon (or `Ctrl+Shift+P` → `SwapDeck: Open Panel`).
+   - **Explorer sidebar:** Right-click any section header (e.g. `Folders` or `Claude Code: Sessions`) → check **`SwapDeck`**.
+
+For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace publishing), see **[GUIDE.md](./GUIDE.md)**.
+
+---
+
+## Commands
+
+| Command | Title |
+| --- | --- |
+| `ccswap.openPanel` | SwapDeck: Open Panel |
+| `ccswap.openSetup` | SwapDeck: Open Setup Guide |
+| `ccswap.refresh` | SwapDeck: Refresh Quotas |
+| `ccswap.addAccount` | SwapDeck: Add Account |
+| `ccswap.switchBest` | SwapDeck: Switch to Best Account |
+| `ccswap.switchAccount` | SwapDeck: Switch Account |
+| `ccswap.openSession` | SwapDeck: Open Session (Tab / Terminal / Desktop) |
+| `ccswap.checkUpdate` | SwapDeck: Check / Update CLI Tool |
+| `ccswap.showDiagnostics` | SwapDeck: Show Version & Compatibility Diagnostics |
+| `ccswap.showOutput` | SwapDeck: Open Output Log |
+
+---
+
+## Configuration
+
+| Setting | Default | Scope | Description |
+| --- | --- | --- | --- |
+| `ccswap.executablePath` | `""` | machine-overridable | Optional path to `ccswap`, `claude-swap`, or `cswap` (empty = auto-discover). Foreign-OS paths are ignored automatically. |
+| `ccswap.claudeDesktopPath` | `""` | machine-overridable | Optional path to Claude Desktop executable (empty = auto-detect Squirrel, MSIX, or macOS). |
+| `ccswap.codexDesktopPath` | `""` | machine-overridable | Optional path to OpenAI Codex / ChatGPT Desktop executable. |
+| `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
+| `ccswap.autoRefreshSeconds` | `60` | window | Read-only quota polling interval in seconds (`0` disables). Never switches accounts. |
+| `ccswap.quotaDisplay` | `"used"` | window | Show quota labels as `"used"` or `"remaining"` (bars always drain full → empty). |
+| `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
+| `ccswap.confirmBeforeSwitch` | `false` | window | Show a modal confirmation dialog before switching accounts. |
+| `ccswap.showStatusBar` | `true` | window | Show the active account and primary quota in the status bar across projects. |
+| `ccswap.includeTokenStatus` | `false` | window | Pass `--token-status` when listing (diagnostics only; never exposes tokens). |
+| `ccswap.showActionToasts` | `false` | window | Show top banner toasts for routine actions (errors and requested info always appear; history stays in **System → Recent Activity**). |
+| `ccswap.simulateFreshInstall` | `false` | window | Preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed. |
+
+---
+
+## Security & Privacy
+
+- **Zero credential reads:** Never accesses `~/.claude/.credentials.json`, `~/.ccswap/`, Keychain, or any secret store.
+- **No secrets in argv:** `add-token` strictly uses `add-token -` and writes the token over `stdin` only.
+- **Dangerous commands blocked:** `export`, `import`, `opencode-ultra export-cred`, and `purge` are refused by `assertAllowedArgs`.
+- **Automatic redaction:** Scrubs `sk-ant-...`, `sk-...`, JWTs, Bearer headers, and sensitive JSON/key-value fields from logs and diagnostics.
+- **Safe Webview UI:** Strict nonce-based CSP and pure DOM construction (`document.createElement` + `textContent` + `replaceChildren` — zero `innerHTML`, zero inline `style:`).
+
+---
+
+## Development & Offline Testing
+
+Core modules (`src/core/*`) and the controller (`src/host/*`) have zero `vscode` imports and run directly on Node 26:
+
+```bash
+npm test                               # node --test test/*.test.ts
+npm run build                          # offline build -> dist/ (delegates to esbuild if installed)
+npm run package:vsix                   # offline VSIX packager -> ccswap-vscode-<version>.vsix
+node scripts/capture-screenshots.mjs   # regenerate README screenshots with mock data
+```
+
+With dev dependencies installed (`npm install`):
+
+```bash
+npm run typecheck                      # tsc --noEmit
+npm run build:esbuild                  # single-file esbuild bundle with sourcemaps
+```
+
+---
+
+<p align="center">
+  MIT License · Companion UI for
+  <a href="https://github.com/realiti4/claude-swap">realiti4/claude-swap</a> and
+  <a href="https://github.com/errhythm/ccswap">errhythm/ccswap</a>
+</p>

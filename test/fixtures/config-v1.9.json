@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "settings": [
+    { "key": "autoswitch.threshold", "value": 85, "isSet": true },
+    { "key": "autoswitch.strategy", "value": "best", "isSet": false },
+    { "key": "usage.headerProbe", "value": false, "isSet": false }
+  ],
+  "unrecognized": ["legacy.unusedKey"]
+}

@@ -1,0 +1,119 @@
+{
+  "providers": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best", "next-available", "consume-first"],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": false,
+        "sessionMode": true
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "alice@example.com",
+          "alias": "primary",
+          "organizationName": "Acme Corp",
+          "active": true,
+          "standby": false,
+          "usageStatus": "ok",
+          "usePlan": { "state": "use-now", "until": null, "unusedPct": null },
+          "windowsSource": "usage",
+          "windows": [
+            { "id": "5h", "label": "5h", "pct": 25.0, "resetsAt": "2026-12-20T12:30:00Z", "countdown": "1h 30m", "durationS": 18000, "scope": null },
+            { "id": "7d", "label": "7d", "pct": 61.0, "resetsAt": "2026-12-24T09:00:00Z", "countdown": "3d 22h", "durationS": 604800, "scope": null, "expectedPct": 50.0, "aheadOfPace": true },
+            { "id": "model:Fable", "label": "Fable", "pct": 90.0, "durationS": 604800, "scope": { "model": "Fable" }, "share": 50 }
+          ],
+          "usage": {
+            "binding": "Fable",
+            "spend": { "used": 12.5, "limit": 50, "pct": 25, "currency": "USD", "limitReached": false },
+            "resetCredits": { "available": 1, "earliestExpiresAt": "2027-01-01T00:00:00Z" }
+          }
+        },
+        {
+          "number": 2,
+          "email": "reserve@example.com",
+          "active": false,
+          "standby": true,
+          "usageStatus": "ok",
+          "usePlan": { "state": "unused", "until": "2026-12-26T00:00:00Z", "unusedPct": 35.2 },
+          "windowsSource": "usage",
+          "windows": [
+            { "id": "5h", "label": "5h", "pct": 5.0, "countdown": "4h 50m", "durationS": 18000, "scope": null },
+            { "id": "7d", "label": "7d", "pct": 10.0, "countdown": "5d 12h", "durationS": 604800, "scope": null }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best"],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": true,
+        "sessionMode": true
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "codex1@example.com",
+          "planType": "pro",
+          "active": true,
+          "standby": false,
+          "usageStatus": "ok",
+          "session": { "state": "live", "capturePending": false, "runCount": 1, "shared": false },
+          "windowsSource": "usage",
+          "windows": [
+            { "id": "weekly", "label": "Weekly", "pct": 42.0, "countdown": "4d 3h", "durationS": 604800, "scope": null }
+          ],
+          "usage": {
+            "resetCredits": { "available": 2, "earliestExpiresAt": "2027-01-10T00:00:00Z" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "agy",
+      "label": "Antigravity",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": [],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": true,
+        "sessionMode": false
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "agy@gmail.com",
+          "active": true,
+          "standby": false,
+          "usageStatus": "ok",
+          "windowsSource": "usage",
+          "windows": [
+            { "id": "gemini/flash/5h", "label": "Gemini 5h", "pct": 18.0, "durationS": 18000, "scope": { "group": "gemini", "bucket": "flash" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

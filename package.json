@@ -1,0 +1,267 @@
+{
+  "name": "ccswap-vscode",
+  "displayName": "SwapDeck — AI Account Switcher",
+  "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
+  "version": "0.6.0",
+  "publisher": "ccswap-tools",
+  "icon": "resources/icon.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HishamSanjag/SwapDeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HishamSanjag/SwapDeck/issues"
+  },
+  "homepage": "https://github.com/HishamSanjag/SwapDeck#readme",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "swapdeck",
+    "ccswap",
+    "cswap",
+    "claude-code",
+    "codex",
+    "antigravity",
+    "accounts",
+    "quota",
+    "auto-switch"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:ccswap.panel",
+    "onView:ccswap.explorerView",
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ccswap",
+          "title": "SwapDeck",
+          "icon": "resources/ccswap-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "ccswap": [
+        {
+          "type": "webview",
+          "id": "ccswap.panel",
+          "name": "SwapDeck"
+        }
+      ],
+      "explorer": [
+        {
+          "type": "webview",
+          "id": "ccswap.explorerView",
+          "name": "SwapDeck"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "ccswap.openPanel",
+        "title": "SwapDeck: Open Panel",
+        "category": "SwapDeck",
+        "icon": "$(layout-sidebar-left)"
+      },
+      {
+        "command": "ccswap.openSetup",
+        "title": "SwapDeck: Open Setup Guide",
+        "category": "SwapDeck",
+        "icon": "$(mortar-board)"
+      },
+      {
+        "command": "ccswap.refresh",
+        "title": "SwapDeck: Refresh",
+        "category": "SwapDeck",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "ccswap.addAccount",
+        "title": "SwapDeck: Add Account...",
+        "category": "SwapDeck",
+        "icon": "$(add)"
+      },
+      {
+        "command": "ccswap.switchBest",
+        "title": "SwapDeck: Switch to Best Account",
+        "category": "SwapDeck",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "ccswap.switchAccount",
+        "title": "SwapDeck: Switch Account...",
+        "category": "SwapDeck",
+        "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "ccswap.openSession",
+        "title": "SwapDeck: Open Session...",
+        "category": "SwapDeck",
+        "icon": "$(play)"
+      },
+      {
+        "command": "ccswap.checkUpdate",
+        "title": "SwapDeck: Check / Update CLI Tool",
+        "category": "SwapDeck",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "ccswap.showDiagnostics",
+        "title": "SwapDeck: Show Compatibility Diagnostics",
+        "category": "SwapDeck",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "ccswap.showOutput",
+        "title": "SwapDeck: Show Output Log",
+        "category": "SwapDeck",
+        "icon": "$(output)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "ccswap.addAccount",
+          "when": "view == ccswap.panel",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ccswap.refresh",
+          "when": "view == ccswap.panel",
+          "group": "navigation@2"
+        },
+        {
+          "command": "ccswap.checkUpdate",
+          "when": "view == ccswap.panel",
+          "group": "navigation@3"
+        },
+        {
+          "command": "ccswap.showDiagnostics",
+          "when": "view == ccswap.panel",
+          "group": "navigation@4"
+        },
+        {
+          "command": "ccswap.switchBest",
+          "when": "view == ccswap.explorerView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ccswap.addAccount",
+          "when": "view == ccswap.explorerView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "ccswap.refresh",
+          "when": "view == ccswap.explorerView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "ccswap.openPanel",
+          "when": "view == ccswap.explorerView",
+          "group": "navigation@4"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "SwapDeck",
+      "properties": {
+        "ccswap.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional path to the ccswap, claude-swap, or cswap executable. Leave empty for automatic discovery."
+        },
+        "ccswap.claudeDesktopPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional custom path to the Claude Desktop executable. Leave empty to auto-detect per-user, Windows Store/MSIX, or macOS installs."
+        },
+        "ccswap.codexDesktopPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional custom path to the OpenAI Codex / ChatGPT Desktop executable. Leave empty to auto-detect Windows Store/MSIX or macOS installs."
+        },
+        "ccswap.agyDesktopPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional custom path to the Antigravity executable. Leave empty to auto-detect."
+        },
+        "ccswap.autoRefreshSeconds": {
+          "type": "number",
+          "default": 60,
+          "minimum": 0,
+          "description": "Interval in seconds to automatically refresh read-only quota data in the sidebar (0 disables polling). Never switches accounts."
+        },
+        "ccswap.quotaDisplay": {
+          "type": "string",
+          "enum": [
+            "used",
+            "remaining"
+          ],
+          "default": "used",
+          "description": "Show quota percentage labels as used or remaining capacity (bars always show remaining capacity, draining from full to empty)."
+        },
+        "ccswap.sortOrder": {
+          "type": "string",
+          "enum": [
+            "default",
+            "usable-first",
+            "reset"
+          ],
+          "default": "usable-first",
+          "description": "Default ordering for accounts in the sidebar when supported by the installed CLI version."
+        },
+        "ccswap.confirmBeforeSwitch": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show a modal confirmation dialog before switching accounts."
+        },
+        "ccswap.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the active CC Swap Control account and primary quota window in the status bar across projects."
+        },
+        "ccswap.includeTokenStatus": {
+          "type": "boolean",
+          "default": false,
+          "description": "Pass --token-status when listing accounts (shows source-labelled OAuth status diagnostics; never exposes token values)."
+        },
+        "ccswap.simulateFreshInstall": {
+          "type": "boolean",
+          "default": false,
+          "description": "Preview SwapDeck as if no CLI engines, uv/pipx, or AI CLIs are installed (useful for testing the first-run setup experience)."
+        },
+        "ccswap.showActionToasts": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show top banner toasts for routine actions (switching accounts, toggling Auto-Switch, opening sessions). Errors and important hints always appear; full history is kept in System → Recent Activity."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "build:esbuild": "node esbuild.config.mjs",
+    "package:vsix": "node scripts/package-vsix.mjs",
+    "watch": "node esbuild.config.mjs --watch"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

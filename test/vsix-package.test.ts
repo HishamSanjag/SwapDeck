@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const rootDir = join(import.meta.dirname, '..');
+const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8')) as {
+  name: string;
+  version: string;
+  publisher: string;
+  engines: { vscode: string };
+};
+const vsixPath = join(rootDir, `${pkg.name}-${pkg.version}.vsix`);
+
+test('packaged VSIX is valid ZIP with OPC metadata, required runtime files, and no dev files', () => {
+  assert.equal(existsSync(vsixPath), true, `Expected VSIX at ${vsixPath}`);
+  assert.ok(statSync(vsixPath).size > 0, 'VSIX must be non-empty');
+
+  const pyScript = `
+import json, sys, zipfile, xml.etree.ElementTree as ET
+
+vsix_path = sys.argv[1]
+with zipfile.ZipFile(vsix_path, 'r') as zf:
+    bad = zf.testzip()
+    if bad is not None:
+        raise RuntimeError(f'CRC error on {bad}')
+    names = zf.namelist()
+    ct_xml = zf.read('[Content_Types].xml').decode('utf-8')
+    mf_xml = zf.read('extension.vsixmanifest').decode('utf-8')
+    ET.fromstring(ct_xml)
+    root = ET.fromstring(mf_xml)
+    ns = {'v': 'http://schemas.microsoft.com/developer/vsx-schema/2011'}
+    ident = root.find('.//v:Identity', ns)
+    props = {p.attrib['Id']: p.attrib['Value'] for p in root.findall('.//v:Property', ns)}
+    print(json.dumps({
+        'names': names,
+        'identity': ident.attrib if ident is not None else None,
+        'engine': props.get('Microsoft.VisualStudio.Code.Engine'),
+    }))
+`;
+
+  const raw = execFileSync('python', ['-c', pyScript, vsixPath], { encoding: 'utf8' });
+  const result = JSON.parse(raw) as {
+    names: string[];
+    identity: { Id: string; Version: string; Publisher: string } | null;
+    engine: string | null;
+  };
+
+  // Must use forward slashes only.
+  for (const name of result.names) {
+    assert.equal(name.includes('\\'), false, `Unexpected backslash in entry: ${name}`);
+  }
+
+  // Verify manifest identity matches package.json.
+  assert.equal(result.identity?.Id, pkg.name);
+  assert.equal(result.identity?.Version, pkg.version);
+  assert.equal(result.identity?.Publisher, pkg.publisher);
+  assert.equal(result.engine, pkg.engines.vscode);
+
+  // Verify required entries exist.
+  const nameSet = new Set(result.names);
+  for (const required of [
+    '[Content_Types].xml',
+    'extension.vsixmanifest',
+    'extension/package.json',
+    'extension/dist/extension.js',
+    'extension/media/sidebar.css',
+    'extension/media/sidebar.js',
+    'extension/resources/ccswap-icon.svg',
+    'extension/README.md',
+    'extension/COMPATIBILITY.md',
+    'extension/LICENSE',
+  ]) {
+    assert.equal(nameSet.has(required), true, `Missing required VSIX entry: ${required}`);
+  }
+
+  // Verify dev-only/forbidden paths are excluded.
+  for (const name of result.names) {
+    assert.equal(name.startsWith('extension/src/'), false, `Dev file leaked: ${name}`);
+    assert.equal(name.startsWith('extension/test/'), false, `Dev file leaked: ${name}`);
+    assert.equal(name.startsWith('extension/scripts/'), false, `Dev file leaked: ${name}`);
+    assert.equal(name.startsWith('extension/node_modules/'), false, `node_modules leaked: ${name}`);
+    assert.equal(name.startsWith('extension/.vscode/'), false, `.vscode leaked: ${name}`);
+  }
+});

@@ -1,0 +1,61 @@
+{
+  "providers": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "schemaVersion": 1,
+      "futureMeta": { "nested": true },
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best", "future-strategy"],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": false,
+        "sessionMode": true,
+        "futureCap": true
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "future@example.com",
+          "active": true,
+          "usageStatus": "ok",
+          "futureField": "should-be-ignored-safely",
+          "windowsSource": "usage",
+          "windows": [
+            { "id": "5h", "label": "5h", "pct": 33.0, "durationS": 18000, "scope": null, "extraMetric": 42 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cursor",
+      "label": "Cursor IDE",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best"],
+        "disable": false,
+        "standby": false,
+        "autoSwitch": false,
+        "restartAfterSwitch": true,
+        "sessionMode": false
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "cursor@example.com",
+          "active": true,
+          "usageStatus": "ok",
+          "windowsSource": "usage",
+          "windows": [{ "id": "monthly", "label": "Monthly", "pct": 55.0, "durationS": null, "scope": null }]
+        }
+      ]
+    }
+  ]
+}

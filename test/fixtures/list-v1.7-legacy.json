@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "activeAccountNumber": 1,
+  "accounts": [
+    {
+      "number": 1,
+      "email": "dev1@example.com",
+      "alias": "work",
+      "active": true,
+      "usageStatus": "ok",
+      "usage": {
+        "fiveHour": { "pct": 38.0, "resetsAt": "2026-12-20T12:00:00Z" },
+        "sevenDay": { "pct": 52.0, "resetsAt": "2026-12-25T08:00:00Z", "expectedPct": 45.0, "aheadOfPace": true }
+      }
+    },
+    {
+      "number": 2,
+      "email": "dev2@example.com",
+      "active": false,
+      "disabled": true,
+      "usageStatus": "unavailable",
+      "lastGoodUsage": {
+        "fiveHour": { "pct": 12.0, "resetsAt": "2026-12-20T11:30:00Z" },
+        "sevenDay": { "pct": 20.0, "resetsAt": "2026-12-26T08:00:00Z" }
+      },
+      "usageError": "http-429"
+    }
+  ]
+}

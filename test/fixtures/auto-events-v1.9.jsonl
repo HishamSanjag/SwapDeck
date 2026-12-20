@@ -1,0 +1,3 @@
+{"schemaVersion":1,"event":"poll","ts":"2026-12-20T08:00:00Z","account":1}
+{"schemaVersion":1,"event":"future-custom-event","ts":"2026-12-20T08:00:01Z","extra":true}
+{"schemaVersion":1,"event":"no-switch","ts":"2026-12-20T08:00:02Z","reason":"Below threshold"}

@@ -1,0 +1,3766 @@
+(() => {
+  // @ts-ignore - provided by VS Code webview runtime
+  const vscode = acquireVsCodeApi();
+  const root = document.getElementById('app');
+  const rawMode = document.body?.dataset?.mode;
+  const viewMode = rawMode === 'compact' ? 'compact' : rawMode === 'wizard' ? 'wizard' : 'full';
+  const logoUri = document.body?.dataset?.icon || '';
+
+  /** @type {any} */
+  let state = null;
+  let configFilter = '';
+  let addDrawerOpen = false;
+  let onboardingStep = 0;
+  let interviewStep = 0;
+  const selectedTools = new Set(['claude', 'codex']);
+  let stayInSidebarWizard = false;
+  /** @type {string | null} */
+  let addProviderId = null;
+  let toastExpanded = false;
+  let lastToastKey = '';
+  /** @type {string | null} */
+  let dismissedNoticeId = null;
+  /** @type {number | null} */
+  let toastAutoTimer = null;
+  let firstStateLoaded = false;
+  /** @type {string | null} */
+  let expandedCardKey = null;
+  /** @type {string | null} */
+  let openSessionCardKey = null;
+  /** @type {Set<string>} */
+  const collapsedGroups = new Set();
+  let resetTimelineCollapsed = false;
+
+  function post(msg) {
+    vscode.postMessage(msg);
+  }
+
+  /**
+   * Safe DOM element builder — never uses innerHTML for CLI/external data.
+   */
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') {
+        node.className = String(v);
+      } else if (k === 'text') {
+        node.textContent = String(v);
+      } else if (k === 'title') {
+        node.title = String(v);
+      } else if (k.startsWith('on') && typeof v === 'function') {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (v === true) {
+        node.setAttribute(k, '');
+      } else {
+        node.setAttribute(k, String(v));
+      }
+    }
+    for (const child of children) {
+      if (child === null || child === undefined || child === false) continue;
+      if (typeof child === 'string' || typeof child === 'number') {
+        node.appendChild(document.createTextNode(String(child)));
+      } else {
+        node.appendChild(child);
+      }
+    }
+    return node;
+  }
+
+  function tierClass(tier) {
+    if (tier === 'tested') return 'ok';
+    if (tier === 'legacy-compatible' || tier === 'forward-unverified') return 'warn';
+    if (tier === 'unsupported-schema') return 'danger';
+    return '';
+  }
+
+  function shortCliLabel(compat) {
+    const kind = compat.binary?.kind === 'claude-swap' ? 'cswap' : compat.binary?.kind || 'cli';
+    const verMatch = compat.versionRaw?.match(/\d+(?:\.\d+)*(?:[a-zA-Z0-9._-]+)?/);
+    const ver = verMatch ? `v${verMatch[0]}` : compat.versionRaw;
+    return `${kind} ${ver}`;
+  }
+
+  function barLevel(pct) {
+    if (pct === null || pct === undefined) return 'ok';
+    if (pct >= 90) return 'danger';
+    if (pct >= 75) return 'high';
+    if (pct >= 50) return 'warn';
+    return 'ok';
+  }
+
+  function formatReset(win) {
+    if (win.countdown) return win.countdown;
+    if (win.clock) return win.clock;
+    if (!win.resetsAt) return '';
+    const d = new Date(win.resetsAt);
+    if (Number.isNaN(d.getTime())) return '';
+    const diffMs = d.getTime() - Date.now();
+    if (diffMs <= 0) return 'reset';
+    if (diffMs < 60000) return '<1m';
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs < 24) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+    const days = Math.floor(hrs / 24);
+    const remHrs = hrs % 24;
+    return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
+  }
+
+  function formatResetClock(win) {
+    if (!win.resetsAt) return '';
+    const d = new Date(win.resetsAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function formatPct(pct, mode) {
+    if (pct === null || pct === undefined) return '?';
+    if (mode === 'remaining') {
+      return `${Math.round(Math.max(0, Math.min(100, 100 - pct)))}%`;
+    }
+    return `${Math.round(pct)}%`;
+  }
+
+  function isAttentionAccount(account) {
+    if (account.disabled) return true;
+    if (
+      account.usageStatus === 'token_expired' ||
+      account.usageStatus === 'relogin_required' ||
+      account.usageStatus === 'pilot_expired' ||
+      account.usageStatus === 'refresh_conflict'
+    ) {
+      return true;
+    }
+    if (account.usePlan?.state === 'blocked') return true;
+    if (account.error) return true;
+    return false;
+  }
+
+  function groupAccounts(accounts) {
+    const active = [];
+    const ready = [];
+    const standby = [];
+    const attention = [];
+
+    for (const acc of accounts) {
+      if (acc.active) {
+        active.push(acc);
+      } else if (isAttentionAccount(acc)) {
+        attention.push(acc);
+      } else if (acc.standby) {
+        standby.push(acc);
+      } else {
+        ready.push(acc);
+      }
+    }
+
+    const groups = [
+      { id: 'active', label: 'Active', items: active },
+      { id: 'ready', label: 'Ready', items: ready },
+      { id: 'standby', label: 'Standby', items: standby },
+      { id: 'attention', label: 'Paused & Attention', items: attention },
+    ];
+    return groups.filter((g) => g.items.length > 0);
+  }
+
+  const CONFIG_DESCRIPTIONS = {
+    'autoswitch.threshold': 'Switch away when the 5h window reaches this % used (40–99.9).',
+    'autoswitch.weeklyThreshold': 'Separate switch-away % for 7d and per-model weekly limits.',
+    'autoswitch.threshold5h': 'Override switch-away % for the 5h session window.',
+    'autoswitch.threshold7d': 'Override switch-away % for the 7d/weekly window.',
+    'autoswitch.intervalSeconds': 'How often Auto-Switch checks usage (seconds, min 15).',
+    'autoswitch.cooldownSeconds': 'Minimum wait between automatic switches (seconds).',
+    'autoswitch.hysteresisPct': 'New account must have this much more headroom before switching.',
+    'autoswitch.strategy': 'How Auto-Switch picks the next account.',
+    'autoswitch.includeApiKeyAccounts': 'Allow switching onto pay-per-token API-key accounts.',
+    'autoswitch.unhealthyTicks': 'Failed checks before an account is marked unhealthy.',
+    'autoswitch.model': 'Also switch when these model weekly limits fill (e.g. Fable, all).',
+    'autoswitch.modelThresholds': 'Per-model switch thresholds (e.g. Fable=40,Opus=60).',
+    'autoswitch.windows': 'Which windows trigger switching: both, 5h, or 7d.',
+    'claude.disableAccountDialog': 'Continue open Claude Code sessions after switch without prompting.',
+    'ui.theme': 'Terminal dashboard color theme (auto follows terminal background).',
+    'ui.orgTag': 'Show [org] tag beside accounts when emails overlap.',
+    'run.shareHistory': 'Share one chat history across accounts launched with run.',
+    'updates.check': 'Check PyPI once daily for newer CLI releases.',
+    'usage.headerProbe': 'Opt-in: 1-token Haiku probe to read setup-token rate limits.',
+    'usage.fableProbe': 'Opt-in: 1-token Fable probe (needs usage.headerProbe).',
+    'usage.resetGrants': 'Show banked Claude resets (asks endpoint at most every 6h).',
+    'usage.requestLog': 'Log one metadata line per usage request for 429 debugging.',
+    'history.enabled': 'Record local quota history snapshots for projections.',
+    'history.retentionDays': 'Days to keep local usage history files.',
+  };
+
+  const STRATEGY_LABELS = {
+    best: 'Most quota left (best)',
+    'consume-first': 'Soonest weekly reset (consume-first)',
+    'weekly-first': 'Weekly reset at threshold (weekly-first)',
+    'priority-consume-first': 'By priority tier (priority-consume-first)',
+  };
+
+  function configValueOf(key) {
+    const entry = (state.config?.entries || []).find((e) => e.key === key);
+    return entry || null;
+  }
+
+  function queueMapFor(providerId) {
+    const map = new Map();
+    if (state.autoQueue && state.autoQueue.provider === providerId) {
+      for (const item of state.autoQueue.items || []) {
+        map.set(item.accountNumber, item);
+      }
+    }
+    return map;
+  }
+
+  function formatAutoOutcome(auto) {
+    if (auto.outcome === 'no-action') {
+      return { cls: 'info', text: 'No switch needed — active account is within limits.' };
+    }
+    if (auto.outcome === 'switched') {
+      return {
+        cls: 'ok',
+        text: auto.dryRun
+          ? 'Preview: Auto-Switch would switch your account right now.'
+          : 'Switched to a better account.',
+      };
+    }
+    if (auto.outcome === 'blocked') {
+      return { cls: 'warn', text: 'Wanted to switch, but no eligible account is available.' };
+    }
+    return { cls: 'danger', text: auto.errorMessage || 'Check failed. See details below.' };
+  }
+
+  function renderHeader() {
+    const compat = state.compatibility;
+    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : 'v0.6.0';
+
+    const versionPills = [
+      el('span', { class: 'ver-pill', text: `Ext ${extVer}`, title: `SwapDeck extension ${extVer}` }),
+      compat
+        ? el('button', {
+            class: `ver-pill clickable ${tierClass(compat.tier)}`,
+            text: shortCliLabel(compat),
+            title: `${compat.versionRaw} · ${compat.tierLabel} (click to switch or install CLI backend)`,
+            onClick: () => post({ type: 'selectTab', tab: 'system' }),
+          })
+        : state.binaryMissing
+          ? el('span', { class: 'ver-pill warn', text: 'CLI missing' })
+          : null,
+    ];
+
+    return el('div', { class: 'header' }, [
+      el('div', { class: 'header-left' }, [
+        el('div', { class: 'brand', text: 'SwapDeck' }),
+        el('div', { class: 'version-row' }, versionPills),
+      ]),
+      el('div', { class: 'header-actions' }, [
+        !state.binaryMissing
+          ? el('button', {
+              class: `btn compact ${addDrawerOpen ? 'primary' : ''}`,
+              text: '+ Add',
+              title: 'Add a new account',
+              onClick: () => {
+                addDrawerOpen = !addDrawerOpen;
+                if (addDrawerOpen) {
+                  addProviderId = state.selectedProvider || 'claude';
+                }
+                if (state.activeTab !== 'accounts') {
+                  post({ type: 'selectTab', tab: 'accounts' });
+                } else {
+                  render();
+                }
+              },
+            })
+          : null,
+        el('button', {
+          class: 'btn icon-btn',
+          text: '↻',
+          title: 'Refresh accounts and quotas',
+          disabled: Boolean(state.loading),
+          onClick: () => post({ type: 'refresh' }),
+        }),
+        el('button', {
+          class: 'btn icon-btn',
+          text: '↑',
+          title: 'Check / update CLI tool',
+          disabled: Boolean(state.busyAction),
+          onClick: () => post({ type: 'checkAndUpgradeTool' }),
+        }),
+        el('button', {
+          class: 'btn icon-btn',
+          text: '?',
+          title: 'Open SwapDeck Setup & Quick Guide',
+          onClick: () => post({ type: 'openSetupGuide' }),
+        }),
+      ]),
+    ]);
+  }
+
+  function renderTabs() {
+    const tabs = [
+      { id: 'accounts', label: 'Accounts' },
+      { id: 'auto', label: 'Auto' },
+      { id: 'config', label: 'Config' },
+      { id: 'system', label: 'System' },
+    ];
+    return el(
+      'div',
+      { class: 'tabs', role: 'tablist' },
+      tabs.map((t) =>
+        el('button', {
+          class: `tab-btn${state.activeTab === t.id ? ' active' : ''}`,
+          text: t.label,
+          onClick: () => post({ type: 'selectTab', tab: t.id }),
+        }),
+      ),
+    );
+  }
+
+  /**
+   * Calm single-slot toast strip: only shows errors or explicitly non-quiet notices,
+   * auto-dismisses non-errors, and hides in a single click.
+   */
+  function clearToastTimer() {
+    if (toastAutoTimer !== null) {
+      window.clearTimeout(toastAutoTimer);
+      toastAutoTimer = null;
+    }
+  }
+
+  function renderSingleToast() {
+    const nodes = [];
+    if (state.busyAction) {
+      nodes.push(el('div', { class: 'busy-bar', text: state.busyAction }));
+    }
+
+    const notices = state.notices || [];
+    if (state.lastError) {
+      clearToastTimer();
+      const key = `err:${state.lastError}`;
+      if (key !== lastToastKey) {
+        lastToastKey = key;
+        toastExpanded = false;
+      }
+      const isLong = state.lastError.length > 110;
+      nodes.push(
+        el('div', { class: 'toast error' }, [
+          el('span', {
+            class: `toast-msg${isLong && !toastExpanded ? ' clamped' : ''}`,
+            text: state.lastError,
+            title: isLong ? (toastExpanded ? 'Click to collapse' : 'Click to expand full message') : state.lastError,
+            onClick: isLong
+              ? () => {
+                  toastExpanded = !toastExpanded;
+                  render();
+                }
+              : undefined,
+          }),
+          el('div', { class: 'toast-controls' }, [
+            isLong
+              ? el('button', {
+                  class: 'toast-link',
+                  text: toastExpanded ? 'Less' : 'More',
+                  onClick: () => {
+                    toastExpanded = !toastExpanded;
+                    render();
+                  },
+                })
+              : null,
+            el('button', {
+              class: 'toast-link',
+              text: 'Log',
+              onClick: () => post({ type: 'openOutput' }),
+            }),
+            el('button', {
+              class: 'toast-link',
+              text: '×',
+              title: 'Clear',
+              onClick: () => post({ type: 'clearNotices' }),
+            }),
+          ]),
+        ]),
+      );
+      return nodes;
+    }
+
+    const top = notices[0];
+    if (top && !top.quiet && top.id !== dismissedNoticeId) {
+      const key = top.id;
+      if (key !== lastToastKey) {
+        clearToastTimer();
+        lastToastKey = key;
+        toastExpanded = false;
+        if (top.severity !== 'error') {
+          const delay = top.severity === 'warning' ? 5500 : 3200;
+          toastAutoTimer = window.setTimeout(() => {
+            toastAutoTimer = null;
+            dismissedNoticeId = key;
+            render();
+          }, delay);
+        }
+      }
+      const isLong = top.message.length > 110;
+      nodes.push(
+        el('div', { class: `toast ${top.severity}` }, [
+          el('span', {
+            class: `toast-msg${isLong && !toastExpanded ? ' clamped' : ''}`,
+            text: top.message,
+            title: isLong ? (toastExpanded ? 'Click to collapse' : 'Click to expand full message') : top.message,
+            onClick: isLong
+              ? () => {
+                  toastExpanded = !toastExpanded;
+                  render();
+                }
+              : undefined,
+          }),
+          el('div', { class: 'toast-controls' }, [
+            isLong
+              ? el('button', {
+                  class: 'toast-link',
+                  text: toastExpanded ? 'Less' : 'More',
+                  onClick: () => {
+                    toastExpanded = !toastExpanded;
+                    render();
+                  },
+                })
+              : null,
+            el('button', {
+              class: 'toast-link',
+              text: '×',
+              title: 'Dismiss',
+              onClick: () => {
+                clearToastTimer();
+                dismissedNoticeId = top.id;
+                render();
+              },
+            }),
+          ]),
+        ]),
+      );
+    } else {
+      clearToastTimer();
+    }
+
+    return nodes;
+  }
+
+  function renderCliBackendCard() {
+    const backends = state.availableBackends || [];
+    const pkgMgr = state.packageManager;
+    const busy = Boolean(state.busyAction);
+    const fallback = [
+      {
+        id: 'ccswap',
+        name: 'ccswap (Multi-Provider)',
+        tagline: 'Claude Code, Codex, Antigravity & OpenCode Ultra · standby, history, usePlan',
+        recommended: true,
+        installed: false,
+        active: false,
+        version: null,
+      },
+      {
+        id: 'claude-swap',
+        name: 'claude-swap (Original cswap)',
+        tagline: 'Claude Code only · Desktop windows, RC, folder map, threshold, priority, tokens',
+        recommended: false,
+        installed: false,
+        active: false,
+        version: null,
+      },
+    ];
+    const items = backends.length > 0 ? backends : fallback;
+
+    return el('div', { class: 'card' }, [
+      el('div', { class: 'toolbar' }, [
+        el('span', { class: 'account-name', text: 'CLI Backend (Switch or Install)' }),
+        el('button', {
+          class: 'btn compact ghost',
+          text: 'Auto',
+          title: 'Auto-detect CLI (prefers ccswap)',
+          disabled: busy,
+          onClick: () => post({ type: 'selectCliBackend', backend: 'auto' }),
+        }),
+      ]),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Pick the primary multi-provider ccswap CLI or switch to the original claude-swap (cswap). Installs ask confirmation first.',
+      }),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Claude accounts are already shared between ccswap and claude-swap (same local backup store — no credential copying needed). Codex, Antigravity & OpenCode accounts appear when ccswap is active.',
+      }),
+      ...items.map((b) =>
+        el('div', { class: 'kv-row' }, [
+          el('div', { class: 'backend-info' }, [
+            el('div', { class: 'badge-row' }, [
+              el('span', { class: 'account-name', text: b.name }),
+              b.recommended ? el('span', { class: 'badge ok', text: 'recommended' }) : null,
+              b.active
+                ? el('span', { class: 'badge active', text: 'Active' })
+                : b.installed
+                  ? el('span', { class: 'badge info', text: 'Installed' })
+                  : el('span', { class: 'badge', text: 'Not installed' }),
+            ]),
+            el('div', {
+              class: 'account-sub wrap',
+              text: b.version ? `${b.version} · ${b.tagline}` : b.tagline,
+            }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            b.active
+              ? null
+              : b.installed
+                ? el('button', {
+                    class: 'btn compact primary',
+                    text: 'Use',
+                    disabled: busy,
+                    onClick: () => post({ type: 'selectCliBackend', backend: b.id }),
+                  })
+                : el('button', {
+                    class: `btn compact${b.recommended ? ' primary' : ''}`,
+                    text: pkgMgr ? `Install (${pkgMgr})` : 'Install',
+                    disabled: busy,
+                    onClick: () => post({ type: 'installCliBackend', backend: b.id }),
+                  }),
+          ]),
+        ]),
+      ),
+    ]);
+  }
+
+  function renderWelcomeShowcase() {
+    const previewDeck = el('div', { class: 'preview-deck' }, [
+      el('div', { class: 'preview-head' }, [
+        el('span', { class: 'section-title', text: 'Live Sidebar Preview' }),
+        el('span', { class: 'badge ok', text: 'Auto-Switch ON · Next: #2' }),
+      ]),
+      el('div', { class: 'preview-row is-active' }, [
+        el('div', { class: 'card-top' }, [
+          el('div', { class: 'card-identity' }, [
+            el('span', { class: 'status-dot ok' }),
+            el('span', { class: 'slot-num', text: '#1' }),
+            el('span', { class: 'account-name', text: 'work@team.dev' }),
+          ]),
+          el('div', { class: 'card-top-actions' }, [
+            el('span', { class: 'badge', text: 'Open ▾' }),
+            el('span', { class: 'badge active', text: 'Active' }),
+          ]),
+        ]),
+        el('div', { class: 'window-grid' }, [
+          el('div', { class: 'win-cell' }, [
+            el('div', { class: 'win-meta' }, [
+              el('span', { class: 'win-label', text: '5h' }),
+              el('span', { class: 'win-right', text: '72% left · 1h 40m' }),
+            ]),
+            el('progress', { class: 'quota-bar ok', max: 100, value: 72 }),
+          ]),
+          el('div', { class: 'win-cell' }, [
+            el('div', { class: 'win-meta' }, [
+              el('span', { class: 'win-label', text: '7d' }),
+              el('span', { class: 'win-right', text: '46% left · 3d 11h' }),
+            ]),
+            el('progress', { class: 'quota-bar warn', max: 100, value: 46 }),
+          ]),
+        ]),
+      ]),
+      el('div', { class: 'preview-row' }, [
+        el('div', { class: 'card-top' }, [
+          el('div', { class: 'card-identity' }, [
+            el('span', { class: 'status-dot ok' }),
+            el('span', { class: 'slot-num', text: '#2' }),
+            el('span', { class: 'account-name', text: 'backup@team.dev' }),
+            el('span', { class: 'badge ok', text: 'Next #1' }),
+          ]),
+          el('span', { class: 'badge info', text: 'Use' }),
+        ]),
+        el('div', { class: 'window-grid' }, [
+          el('div', { class: 'win-cell' }, [
+            el('div', { class: 'win-meta' }, [
+              el('span', { class: 'win-label', text: '5h' }),
+              el('span', { class: 'win-right', text: '100% left' }),
+            ]),
+            el('progress', { class: 'quota-bar ok', max: 100, value: 100 }),
+          ]),
+          el('div', { class: 'win-cell' }, [
+            el('div', { class: 'win-meta' }, [
+              el('span', { class: 'win-label', text: '7d' }),
+              el('span', { class: 'win-right', text: '88% left · 5d 04h' }),
+            ]),
+            el('progress', { class: 'quota-bar ok', max: 100, value: 88 }),
+          ]),
+        ]),
+      ]),
+      el('div', { class: 'preview-timeline' }, [
+        el('div', { class: 'rt-title', text: 'Resets in the next 7 days' }),
+        el('div', { class: 'rt-grid preview-rt-grid' }, [
+          el('div', { class: 'rt-axis-row' }, [
+            el('span', { class: 'rt-axis-spacer' }),
+            el('div', { class: 'rt-axis-labels' }, [
+              el('span', { text: 'now' }),
+              el('span', { text: '+7 days' }),
+            ]),
+            el('span', { class: 'rt-axis-spacer' }),
+            el('span', { class: 'rt-axis-spacer' }),
+          ]),
+          el('div', { class: 'rt-row is-active' }, [
+            el('span', { class: 'rt-time', text: 'in 3d 11h' }),
+            el('div', { class: 'rt-track' }, [buildResetTimelineSvg(0.49, 'ok', true)]),
+            el('div', { class: 'rt-account' }, [
+              el('span', { class: 'rt-slot', text: '1' }),
+              el('span', { class: 'rt-name', text: 'work@team.dev' }),
+            ]),
+            el('span', { class: 'rt-pct', text: '46% left' }),
+          ]),
+          el('div', { class: 'rt-row' }, [
+            el('span', { class: 'rt-time', text: 'in 5d 04h' }),
+            el('div', { class: 'rt-track' }, [buildResetTimelineSvg(0.74, 'ok', false)]),
+            el('div', { class: 'rt-account' }, [
+              el('span', { class: 'rt-slot', text: '2' }),
+              el('span', { class: 'rt-name', text: 'backup@team.dev' }),
+            ]),
+            el('span', { class: 'rt-pct', text: '88% left' }),
+          ]),
+        ]),
+      ]),
+      el('div', { class: 'preview-strip' }, [
+        el('span', { class: 'preview-chip', text: 'VS Code Tab' }),
+        el('span', { class: 'preview-chip', text: 'Terminal CLI' }),
+        el('span', { class: 'preview-chip', text: 'Claude Desktop' }),
+        el('span', { class: 'preview-chip', text: 'Codex Desktop' }),
+      ]),
+    ]);
+
+    const features = [
+      {
+        title: 'Battery Quotas & 7-Day Timeline',
+        desc: '5h & 7d draining bars plus a visual 7-day reset ruler.',
+      },
+      {
+        title: 'Smart Auto-Switch & Queue',
+        desc: 'Always see Next #1 and Queue #2 order before limits fill.',
+      },
+      {
+        title: 'Universal Open ▾ Launcher',
+        desc: 'VS Code tabs, isolated terminals, Remote Control, or Desktop windows.',
+      },
+      {
+        title: 'Zero Credential Access',
+        desc: 'Local controller wrapping ccswap & claude-swap; tokens stay local.',
+      },
+    ];
+
+    const featureGrid = el(
+      'div',
+      { class: 'feature-grid' },
+      features.map((f) =>
+        el('div', { class: 'feature-tile' }, [
+          el('div', { class: 'account-name', text: f.title }),
+          el('div', { class: 'account-sub wrap', text: f.desc }),
+        ]),
+      ),
+    );
+
+    const credit = el('div', {
+      class: 'welcome-credit',
+      text: 'Powered by errhythm/ccswap (Multi-Provider) & realiti4/claude-swap (Original cswap)',
+    });
+
+    return el('div', { class: 'welcome-showcase' }, [previewDeck, featureGrid, credit]);
+  }
+
+  function renderWelcomeInterviewPage() {
+    const busy = Boolean(state.busyAction);
+    const pkgMgr = state.packageManager;
+    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : 'v0.6.0';
+    const steps = ['Your Tools', 'Preferences', 'Engine', 'AI CLIs', 'Launch'];
+    if (interviewStep < 0) interviewStep = 0;
+    if (interviewStep >= steps.length) interviewStep = steps.length - 1;
+
+    const backends =
+      state.availableBackends && state.availableBackends.length > 0
+        ? state.availableBackends
+        : [
+            {
+              id: 'ccswap',
+              name: 'ccswap',
+              tagline: 'Multi-provider: Claude Code, Codex, Antigravity & OpenCode',
+              recommended: true,
+              installed: false,
+            },
+            {
+              id: 'claude-swap',
+              name: 'claude-swap',
+              tagline: 'Original cswap: Claude Desktop windows & local tokens',
+              recommended: false,
+              installed: false,
+            },
+          ];
+    const ccEntry = backends.find((b) => b.id === 'ccswap');
+    const cswapEntry = backends.find((b) => b.id === 'claude-swap');
+    const bothMissing = !ccEntry?.installed && !cswapEntry?.installed;
+
+    const aiTools =
+      state.aiTools && state.aiTools.length > 0
+        ? state.aiTools
+        : [
+            { id: 'claude', name: 'Claude Code', installed: false, installCommand: 'official installer' },
+            { id: 'codex', name: 'Codex CLI', installed: false, installCommand: 'npm install -g @openai/codex' },
+          ];
+    const claudeTool = aiTools.find((t) => t.id === 'claude');
+    const codexTool = aiTools.find((t) => t.id === 'codex');
+
+    const hero = el('div', { class: 'welcome-hero' }, [
+      el('div', { class: 'welcome-hero-main' }, [
+        logoUri
+          ? el('img', { class: 'welcome-logo', src: logoUri, alt: 'SwapDeck logo' })
+          : null,
+        el('div', { class: 'welcome-hero-copy' }, [
+          el('div', { class: 'badge-row' }, [
+            el('span', { class: 'welcome-brand', text: 'SwapDeck' }),
+            el('span', { class: 'ver-pill ok', text: extVer }),
+            el('span', { class: 'ver-pill', text: 'Local-First AI Switcher' }),
+          ]),
+          el('div', {
+            class: 'welcome-tagline',
+            text: 'Switch AI accounts, track live 5h/7d quotas, and launch sessions across Claude Code, Codex & more — without leaving VS Code.',
+          }),
+          el('div', { class: 'badge-row' }, [
+            el('span', { class: 'badge ok', text: 'Zero Credential Access' }),
+            el('span', { class: 'badge info', text: 'Works Across Workspaces' }),
+            el('span', { class: 'badge', text: 'Multi-Provider' }),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    const stepperChildren = [];
+    for (let i = 0; i < steps.length; i += 1) {
+      const isActive = i === interviewStep;
+      const isDone = i < interviewStep;
+      stepperChildren.push(
+        el(
+          'button',
+          {
+            class: `stepper-item${isActive ? ' active' : isDone ? ' done' : ''}`,
+            onClick: () => {
+              interviewStep = i;
+              render();
+            },
+          },
+          [
+            el('span', {
+              class: `stepper-circle${isActive ? ' active' : isDone ? ' done' : ''}`,
+              text: isDone ? '✓' : String(i + 1),
+            }),
+            el('span', { class: 'stepper-label', text: steps[i] }),
+          ],
+        ),
+      );
+      if (i < steps.length - 1) {
+        stepperChildren.push(
+          el('span', { class: `stepper-line${i < interviewStep ? ' done' : ''}` }),
+        );
+      }
+    }
+    const stepperRail = el('div', { class: 'stepper-rail', role: 'tablist' }, stepperChildren);
+
+    const toolChoices = [
+      { id: 'claude', name: 'Claude Code', sub: 'Anthropic CLI, VS Code & Desktop', installed: Boolean(claudeTool?.installed) },
+      { id: 'codex', name: 'OpenAI Codex', sub: 'Codex CLI, VS Code & ChatGPT app', installed: Boolean(codexTool?.installed) },
+      { id: 'agy', name: 'Antigravity', sub: 'macOS / SSH switching via ccswap', installed: false },
+      { id: 'opencode-ultra', name: 'OpenCode Ultra', sub: 'Google AI Ultra isolated pool', installed: false },
+    ];
+
+    const wantsMulti =
+      selectedTools.has('codex') ||
+      selectedTools.has('agy') ||
+      selectedTools.has('opencode-ultra');
+
+    let stepBody;
+    if (interviewStep === 0) {
+      stepBody = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'QUICK INTERVIEW · 1 OF 5' }),
+        el('div', { class: 'wizard-title', text: 'Which AI tools do you use?' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Select all that apply — SwapDeck will tailor the engine recommendation for you.',
+        }),
+        el(
+          'div',
+          { class: 'choice-grid' },
+          toolChoices.map((t) => {
+            const isSelected = selectedTools.has(t.id);
+            return el(
+              'button',
+              {
+                class: `choice-card${isSelected ? ' selected' : ''}`,
+                onClick: () => {
+                  if (selectedTools.has(t.id)) {
+                    if (selectedTools.size > 1) selectedTools.delete(t.id);
+                  } else {
+                    selectedTools.add(t.id);
+                  }
+                  render();
+                },
+              },
+              [
+                el('div', { class: 'choice-card-top' }, [
+                  el('span', { class: 'account-name', text: t.name }),
+                  el('span', {
+                    class: `choice-check${isSelected ? ' checked' : ''}`,
+                    text: isSelected ? '✓' : '',
+                  }),
+                ]),
+                el('div', { class: 'account-sub wrap', text: t.sub }),
+                t.installed ? el('span', { class: 'badge ok', text: 'Installed' }) : null,
+              ],
+            );
+          }),
+        ),
+      ]);
+    } else if (interviewStep === 1) {
+      const displayMode = state.quotaDisplay || 'used';
+      const sortMode = state.sortOrder || 'usable-first';
+      stepBody = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'QUICK INTERVIEW · 2 OF 5' }),
+        el('div', { class: 'wizard-title', text: 'How do you like quotas displayed?' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Bars always drain from full to empty. Choose how percentage labels and ordering should look.',
+        }),
+        el('div', { class: 'section-title', text: 'Quota Label Style' }),
+        el('div', { class: 'choice-grid' }, [
+          el(
+            'button',
+            {
+              class: `choice-card${displayMode === 'used' ? ' selected' : ''}`,
+              onClick: () => post({ type: 'setQuotaDisplay', quotaDisplay: 'used' }),
+            },
+            [
+              el('div', { class: 'choice-card-top' }, [
+                el('span', { class: 'account-name', text: 'Show % Used' }),
+                el('span', { class: `choice-check${displayMode === 'used' ? ' checked' : ''}`, text: displayMode === 'used' ? '✓' : '' }),
+              ]),
+              el('div', { class: 'account-sub wrap', text: 'Example: 28% used (hits limit at 100%)' }),
+            ],
+          ),
+          el(
+            'button',
+            {
+              class: `choice-card${displayMode === 'remaining' ? ' selected' : ''}`,
+              onClick: () => post({ type: 'setQuotaDisplay', quotaDisplay: 'remaining' }),
+            },
+            [
+              el('div', { class: 'choice-card-top' }, [
+                el('span', { class: 'account-name', text: 'Show % Remaining' }),
+                el('span', { class: `choice-check${displayMode === 'remaining' ? ' checked' : ''}`, text: displayMode === 'remaining' ? '✓' : '' }),
+              ]),
+              el('div', { class: 'account-sub wrap', text: 'Example: 72% left (matches draining bar)' }),
+            ],
+          ),
+        ]),
+        el('div', { class: 'section-title', text: 'Default Account Sort' }),
+        el(
+          'div',
+          { class: 'choice-grid three' },
+          [
+            { id: 'usable-first', title: 'Usable First', desc: 'Ready accounts on top' },
+            { id: 'reset', title: 'Soonest Reset', desc: 'Expiring quota first' },
+            { id: 'default', title: 'Slot Order', desc: '#1, #2, #3...' },
+          ].map((s) =>
+            el(
+              'button',
+              {
+                class: `choice-card${sortMode === s.id ? ' selected' : ''}`,
+                onClick: () => post({ type: 'setSortOrder', sortOrder: s.id }),
+              },
+              [
+                el('span', { class: 'account-name', text: s.title }),
+                el('div', { class: 'account-sub wrap', text: s.desc }),
+              ],
+            ),
+          ),
+        ),
+      ]);
+    } else if (interviewStep === 2) {
+      stepBody = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'SETUP · 3 OF 5' }),
+        el('div', { class: 'wizard-title', text: 'Install Your Switching Engine' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: wantsMulti
+            ? 'Because you selected multi-provider tools, we recommend ccswap + claude-swap (both share your Claude accounts automatically).'
+            : 'For Claude Code + Desktop windows, installing both engines gives you the full feature set.',
+        }),
+        !state.binaryMissing
+          ? el('div', {
+              class: 'banner success',
+              text: 'Engine ready! Click Next → to verify AI CLIs and launch SwapDeck.',
+            })
+          : null,
+        !pkgMgr
+          ? el('div', { class: 'wizard-callout' }, [
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'No Python package manager (uv or pipx) detected yet. Install uv first to enable 1-click engine setup.',
+              }),
+              el('div', { class: 'toolbar-group' }, [
+                el('button', {
+                  class: 'btn primary compact',
+                  text: 'Install uv',
+                  disabled: busy,
+                  onClick: () => post({ type: 'installUv' }),
+                }),
+                el('button', {
+                  class: 'btn ghost compact',
+                  text: '↻ Re-check',
+                  disabled: Boolean(state.loading),
+                  onClick: () => post({ type: 'refresh' }),
+                }),
+              ]),
+            ])
+          : null,
+        el('div', { class: 'wizard-list' }, [
+          ...backends.map((b) =>
+            el('div', { class: 'kv-row' }, [
+              el('div', { class: 'backend-info' }, [
+                el('div', { class: 'badge-row' }, [
+                  el('span', { class: 'account-name', text: b.id === 'ccswap' ? 'ccswap' : 'claude-swap' }),
+                  b.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null,
+                  b.installed
+                    ? el('span', { class: 'badge ok', text: 'Ready' })
+                    : el('span', { class: 'badge', text: 'Missing' }),
+                ]),
+                el('div', { class: 'account-sub wrap', text: b.tagline }),
+              ]),
+              !b.installed
+                ? el('button', {
+                    class: 'btn compact',
+                    text: pkgMgr ? 'Install' : 'Setup',
+                    disabled: busy,
+                    onClick: () => post({ type: 'installCliBackend', backend: b.id }),
+                  })
+                : null,
+            ]),
+          ),
+        ]),
+        el('div', { class: 'onboarding-cta' }, [
+          bothMissing
+            ? el('button', {
+                class: 'btn primary',
+                text: pkgMgr ? 'Install Both (Recommended)' : 'Setup uv & Install Both',
+                disabled: busy,
+                onClick: () => post({ type: 'installBothBackends' }),
+              })
+            : null,
+          !ccEntry?.installed
+            ? el('button', {
+                class: `btn${bothMissing ? '' : ' primary'}`,
+                text: 'Install ccswap Only',
+                disabled: busy,
+                onClick: () => post({ type: 'installCliBackend', backend: 'ccswap' }),
+              })
+            : null,
+        ]),
+      ]);
+    } else if (interviewStep === 3) {
+      stepBody = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'SETUP · 4 OF 5' }),
+        el('div', { class: 'wizard-title', text: 'Check Your AI Coding CLIs' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Optional — install missing CLIs directly in a terminal so SwapDeck can manage and launch them.',
+        }),
+        el('div', { class: 'wizard-list' }, [
+          ...aiTools.map((tool) =>
+            el('div', { class: 'kv-row' }, [
+              el('div', { class: 'backend-info' }, [
+                el('div', { class: 'badge-row' }, [
+                  el('span', { class: 'account-name', text: tool.name }),
+                  el('span', {
+                    class: `badge ${tool.installed ? 'ok' : ''}`,
+                    text: tool.installed ? 'Installed' : 'Not found',
+                  }),
+                ]),
+                el('div', {
+                  class: 'account-sub wrap',
+                  text: tool.installed ? tool.path || 'Detected on PATH' : tool.installCommand,
+                }),
+              ]),
+              !tool.installed
+                ? el('button', {
+                    class: 'btn compact',
+                    text: 'Install',
+                    disabled: busy,
+                    onClick: () => post({ type: 'installAiTool', tool: tool.id }),
+                  })
+                : null,
+            ]),
+          ),
+        ]),
+        el('div', { class: 'toolbar-group' }, [
+          el('button', {
+            class: 'btn ghost compact',
+            text: '↻ Re-check Tools',
+            disabled: Boolean(state.loading),
+            onClick: () => post({ type: 'refresh' }),
+          }),
+        ]),
+      ]);
+    } else {
+      const selectedLabels = toolChoices
+        .filter((t) => selectedTools.has(t.id))
+        .map((t) => t.name)
+        .join(', ');
+      stepBody = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'ALL SET · 5 OF 5' }),
+        el('div', { class: 'wizard-title', text: 'Ready to Launch SwapDeck' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Your personalized setup summary is below. You can re-open this guide anytime from System → Setup Guide.',
+        }),
+        el('div', { class: 'wizard-list' }, [
+          el('div', { class: 'kv-row' }, [
+            el('span', { class: 'kv-key', text: 'Selected Tools' }),
+            el('span', { class: 'kv-val', text: selectedLabels || 'Claude Code' }),
+          ]),
+          el('div', { class: 'kv-row' }, [
+            el('span', { class: 'kv-key', text: 'Engine Status' }),
+            el('span', {
+              class: `badge ${state.binaryMissing ? 'warn' : 'ok'}`,
+              text: state.binaryMissing
+                ? 'Not installed yet'
+                : ccEntry?.installed && cswapEntry?.installed
+                  ? 'Both Ready'
+                  : 'Ready',
+            }),
+          ]),
+          el('div', { class: 'kv-row' }, [
+            el('span', { class: 'kv-key', text: 'Quota Labels' }),
+            el('span', {
+              class: 'kv-val',
+              text: `${state.quotaDisplay === 'remaining' ? '% Remaining' : '% Used'} · ${state.sortOrder}`,
+            }),
+          ]),
+        ]),
+        el('div', { class: 'section-title', text: 'Quick Usage Guide' }),
+        el('div', { class: 'guide-list' }, [
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '1' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: '+ Add accounts' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Sign in via browser, save your active login, or paste a setup-token (stdin only) for Claude Code, Codex, Antigravity, or OpenCode Ultra.',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '2' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Swap or Auto-Switch' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Click Use / Switch Best, click any row in Resets in the next 7 days, or toggle Auto-Switch (Next #1 shows who is up next).',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '3' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Open ▾ sessions anywhere' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Launch VS Code tabs, isolated CLI terminals, Remote Control (rc), or per-account Claude / Codex Desktop windows.',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '4' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Two views + quiet status bar' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Use the full Activity Bar panel or the compact Explorer → SwapDeck view across every project.',
+              }),
+            ]),
+          ]),
+        ]),
+        el('div', { class: 'onboarding-cta' }, [
+          el('button', {
+            class: 'btn primary',
+            text: state.binaryMissing ? '↻ Open SwapDeck & Check' : 'Launch SwapDeck →',
+            onClick: () => {
+              stayInSidebarWizard = false;
+              post({ type: 'finishOnboarding' });
+            },
+          }),
+        ]),
+      ]);
+    }
+
+    const navBar = el('div', { class: 'wizard-nav' }, [
+      interviewStep > 0
+        ? el('button', {
+            class: 'btn ghost compact',
+            text: '← Back',
+            onClick: () => {
+              interviewStep = Math.max(0, interviewStep - 1);
+              render();
+            },
+          })
+        : el('button', {
+            class: 'btn ghost compact',
+            text: 'Custom Path',
+            onClick: () => post({ type: 'openSettings' }),
+          }),
+      interviewStep < steps.length - 1
+        ? el('button', {
+            class: 'btn primary',
+            text: 'Next →',
+            onClick: () => {
+              interviewStep = Math.min(steps.length - 1, interviewStep + 1);
+              render();
+            },
+          })
+        : el('button', {
+            class: 'btn compact',
+            text: 'Settings',
+            onClick: () => post({ type: 'openSettings' }),
+          }),
+    ]);
+
+    const interviewCard = el('div', { class: 'wizard-card' }, [stepBody, navBar]);
+
+    return el('div', { class: 'welcome-page' }, [
+      hero,
+      stepperRail,
+      el('div', { class: 'welcome-grid' }, [interviewCard, renderWelcomeShowcase()]),
+    ]);
+  }
+
+  function renderBinaryMissing() {
+    const busy = Boolean(state.busyAction);
+    const pkgMgr = state.packageManager;
+    const stepCount = 4;
+    if (onboardingStep < 0) onboardingStep = 0;
+    if (onboardingStep >= stepCount) onboardingStep = stepCount - 1;
+
+    const backends =
+      state.availableBackends && state.availableBackends.length > 0
+        ? state.availableBackends
+        : [
+            {
+              id: 'ccswap',
+              name: 'ccswap',
+              tagline: 'Multi-provider: Claude Code, Codex, Antigravity & OpenCode',
+              recommended: true,
+              installed: false,
+            },
+            {
+              id: 'claude-swap',
+              name: 'claude-swap',
+              tagline: 'Original cswap: Claude Desktop windows & local tokens',
+              recommended: false,
+              installed: false,
+            },
+          ];
+    const ccEntry = backends.find((b) => b.id === 'ccswap');
+    const cswapEntry = backends.find((b) => b.id === 'claude-swap');
+    const bothMissing = !ccEntry?.installed && !cswapEntry?.installed;
+
+    const aiTools =
+      state.aiTools && state.aiTools.length > 0
+        ? state.aiTools
+        : [
+            {
+              id: 'claude',
+              name: 'Claude Code',
+              installed: false,
+              installCommand: 'official installer',
+            },
+            {
+              id: 'codex',
+              name: 'Codex CLI',
+              installed: false,
+              installCommand: 'npm install -g @openai/codex',
+            },
+          ];
+
+    const stepNames = ['Welcome', 'Engine', 'AI Tools', 'Quick Tour'];
+
+    const topProgress = el('div', { class: 'wizard-top' }, [
+      el('span', {
+        class: 'wizard-step-label',
+        text: `Step ${onboardingStep + 1} of ${stepCount} · ${stepNames[onboardingStep]}`,
+      }),
+      el(
+        'div',
+        { class: 'wizard-dots', role: 'tablist' },
+        stepNames.map((name, idx) =>
+          el('button', {
+            class: `wizard-dot${idx === onboardingStep ? ' active' : idx < onboardingStep ? ' done' : ''}`,
+            title: `Go to step ${idx + 1}: ${name}`,
+            'aria-label': `Step ${idx + 1}: ${name}`,
+            onClick: () => {
+              onboardingStep = idx;
+              render();
+            },
+          }),
+        ),
+      ),
+    ]);
+
+    let bodyNode;
+
+    if (onboardingStep === 0) {
+      bodyNode = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-eyebrow', text: 'FIRST-TIME SETUP' }),
+        el('div', { class: 'wizard-title', text: 'Welcome to SwapDeck' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Switch AI accounts, monitor live 5h/7d quotas, and launch sessions across Claude Code & Codex — without leaving VS Code.',
+        }),
+        el('div', { class: 'wizard-status-grid' }, [
+          el('div', { class: 'wizard-status-tile' }, [
+            el('span', { class: 'wizard-tile-name', text: 'ccswap' }),
+            el('span', {
+              class: `badge ${ccEntry?.installed ? 'ok' : ''}`,
+              text: ccEntry?.installed ? 'Ready' : 'Missing',
+            }),
+          ]),
+          el('div', { class: 'wizard-status-tile' }, [
+            el('span', { class: 'wizard-tile-name', text: 'claude-swap' }),
+            el('span', {
+              class: `badge ${cswapEntry?.installed ? 'ok' : ''}`,
+              text: cswapEntry?.installed ? 'Ready' : 'Missing',
+            }),
+          ]),
+          el('div', { class: 'wizard-status-tile' }, [
+            el('span', { class: 'wizard-tile-name', text: pkgMgr || 'uv / pipx' }),
+            el('span', {
+              class: `badge ${pkgMgr ? 'info' : 'warn'}`,
+              text: pkgMgr ? 'Ready' : 'Needed',
+            }),
+          ]),
+        ]),
+        el('div', {
+          class: 'wizard-note',
+          text: 'Local-only controller — SwapDeck never reads or copies your credentials.',
+        }),
+        viewMode === 'full'
+          ? el('div', { class: 'onboarding-cta' }, [
+              el('button', {
+                class: 'btn ghost compact',
+                text: 'Open Full Setup Guide',
+                onClick: () => post({ type: 'openSetupGuide' }),
+              }),
+            ])
+          : null,
+      ]);
+    } else if (onboardingStep === 1) {
+      bodyNode = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-title', text: 'Install Switching Engine' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'SwapDeck controls the official CLI engine under the hood. Pick one or install both (recommended).',
+        }),
+        !state.binaryMissing
+          ? el('div', {
+              class: 'banner success',
+              text: 'Engine ready! Click Next → to check AI tools & quick tour.',
+            })
+          : null,
+        !pkgMgr
+          ? el('div', { class: 'wizard-callout' }, [
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'No Python package manager (uv or pipx) detected yet. Install uv first to enable 1-click setup.',
+              }),
+              el('div', { class: 'toolbar-group' }, [
+                el('button', {
+                  class: 'btn primary compact',
+                  text: 'Install uv',
+                  disabled: busy,
+                  onClick: () => {
+                    if (viewMode === 'full') stayInSidebarWizard = true;
+                    post({ type: 'installUv' });
+                  },
+                }),
+                el('button', {
+                  class: 'btn ghost compact',
+                  text: '↻ Re-check',
+                  disabled: Boolean(state.loading),
+                  onClick: () => post({ type: 'refresh' }),
+                }),
+              ]),
+            ])
+          : null,
+        el('div', { class: 'wizard-list' }, [
+          ...backends.map((b) =>
+            el('div', { class: 'kv-row' }, [
+              el('div', { class: 'backend-info' }, [
+                el('div', { class: 'badge-row' }, [
+                  el('span', { class: 'account-name', text: b.id === 'ccswap' ? 'ccswap' : 'claude-swap' }),
+                  b.recommended ? el('span', { class: 'badge ok', text: 'Recommended' }) : null,
+                  b.installed
+                    ? el('span', { class: 'badge ok', text: 'Ready' })
+                    : el('span', { class: 'badge', text: 'Missing' }),
+                ]),
+                el('div', { class: 'account-sub wrap', text: b.tagline }),
+              ]),
+              !b.installed
+                ? el('button', {
+                    class: 'btn compact',
+                    text: pkgMgr ? 'Install' : 'Setup',
+                    disabled: busy,
+                    onClick: () => {
+                      if (viewMode === 'full') stayInSidebarWizard = true;
+                      post({ type: 'installCliBackend', backend: b.id });
+                    },
+                  })
+                : null,
+            ]),
+          ),
+        ]),
+        el('div', { class: 'onboarding-cta' }, [
+          bothMissing
+            ? el('button', {
+                class: 'btn primary',
+                text: pkgMgr ? 'Install Both (Recommended)' : 'Setup uv & Install Both',
+                title: 'Installs ccswap (multi-provider) and claude-swap (Claude Desktop helper)',
+                disabled: busy,
+                onClick: () => {
+                  if (viewMode === 'full') stayInSidebarWizard = true;
+                  post({ type: 'installBothBackends' });
+                },
+              })
+            : null,
+          !ccEntry?.installed
+            ? el('button', {
+                class: `btn${bothMissing ? '' : ' primary'}`,
+                text: 'Install ccswap Only',
+                disabled: busy,
+                onClick: () => {
+                  if (viewMode === 'full') stayInSidebarWizard = true;
+                  post({ type: 'installCliBackend', backend: 'ccswap' });
+                },
+              })
+            : null,
+        ]),
+      ]);
+    } else if (onboardingStep === 2) {
+      bodyNode = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-title', text: 'AI Coding Tools' }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Optional — check which AI CLIs are installed on this machine or install them in a terminal.',
+        }),
+        el('div', { class: 'wizard-list' }, [
+          ...aiTools.map((tool) =>
+            el('div', { class: 'kv-row' }, [
+              el('div', { class: 'backend-info' }, [
+                el('div', { class: 'badge-row' }, [
+                  el('span', { class: 'account-name', text: tool.name }),
+                  el('span', {
+                    class: `badge ${tool.installed ? 'ok' : ''}`,
+                    text: tool.installed ? 'Installed' : 'Not found',
+                  }),
+                ]),
+                el('div', {
+                  class: 'account-sub wrap',
+                  text: tool.installed ? tool.path || 'Detected on PATH' : tool.installCommand,
+                }),
+              ]),
+              !tool.installed
+                ? el('button', {
+                    class: 'btn compact',
+                    text: 'Install',
+                    title: `Run official installer in terminal: ${tool.installCommand}`,
+                    disabled: busy,
+                    onClick: () => post({ type: 'installAiTool', tool: tool.id }),
+                  })
+                : null,
+            ]),
+          ),
+        ]),
+        el('div', { class: 'toolbar-group' }, [
+          el('button', {
+            class: 'btn ghost compact',
+            text: '↻ Re-check Tools',
+            disabled: Boolean(state.loading),
+            onClick: () => post({ type: 'refresh' }),
+          }),
+        ]),
+      ]);
+    } else {
+      bodyNode = el('div', { class: 'wizard-body' }, [
+        el('div', { class: 'wizard-title', text: "You're Ready to Go" }),
+        el('div', {
+          class: 'wizard-desc',
+          text: 'Here is everything you need to start using SwapDeck in 30 seconds:',
+        }),
+        el('div', { class: 'guide-list' }, [
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '1' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Add your accounts' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Click + Add to sign in via browser, save your active login, or paste a token.',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '2' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Swap or Auto-Switch' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Click Use to switch immediately, or toggle Auto-Switch to rotate before limits fill.',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '3' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Open sessions anywhere' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Click Open ▾ on any account for VS Code tabs, isolated terminals, or Desktop windows.',
+              }),
+            ]),
+          ]),
+          el('div', { class: 'guide-step' }, [
+            el('span', { class: 'guide-num', text: '4' }),
+            el('div', { class: 'guide-copy' }, [
+              el('div', { class: 'account-name', text: 'Track 7-day resets & Explorer mini-view' }),
+              el('div', {
+                class: 'account-sub wrap',
+                text: 'Click any row in Resets in the next 7 days to switch, or enable SwapDeck in Explorer.',
+              }),
+            ]),
+          ]),
+        ]),
+        el('div', { class: 'onboarding-cta' }, [
+          el('button', {
+            class: 'btn primary',
+            text: state.binaryMissing ? '↻ Check & Launch SwapDeck' : 'Launch SwapDeck →',
+            disabled: Boolean(state.loading),
+            onClick: () => {
+              stayInSidebarWizard = false;
+              post({ type: 'finishOnboarding' });
+            },
+          }),
+        ]),
+      ]);
+    }
+
+    const navBar = el('div', { class: 'wizard-nav' }, [
+      onboardingStep > 0
+        ? el('button', {
+            class: 'btn ghost compact',
+            text: '← Back',
+            onClick: () => {
+              onboardingStep = Math.max(0, onboardingStep - 1);
+              render();
+            },
+          })
+        : el('button', {
+            class: 'btn ghost compact',
+            text: 'Custom Path',
+            title: 'Set ccswap.executablePath manually in VS Code Settings',
+            onClick: () => post({ type: 'openSettings' }),
+          }),
+      onboardingStep === 0
+        ? el('button', {
+            class: 'btn primary',
+            text: 'Get Started →',
+            onClick: () => {
+              onboardingStep = 1;
+              render();
+            },
+          })
+        : onboardingStep < stepCount - 1
+          ? el('button', {
+              class: 'btn primary',
+              text: 'Next →',
+              onClick: () => {
+                onboardingStep = Math.min(stepCount - 1, onboardingStep + 1);
+                render();
+              },
+            })
+          : el('button', {
+              class: 'btn compact',
+              text: 'Settings',
+              onClick: () => post({ type: 'openSettings' }),
+            }),
+    ]);
+
+    return el('div', { class: 'wizard-shell' }, [
+      el('div', { class: 'wizard-card' }, [topProgress, bodyNode, navBar]),
+    ]);
+  }
+
+  function getAddableProviders(snapshot, caps) {
+    const seen = new Set();
+    const list = [];
+    const push = (id, label) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      list.push({ id, label });
+    };
+    for (const p of snapshot?.providers || []) {
+      push(p.id, p.label || p.id);
+    }
+    push('claude', 'Claude Code');
+    if (caps.codex) push('codex', 'Codex');
+    if (caps.agy) push('agy', 'Antigravity');
+    if (caps.opencodeUltra) push('opencode-ultra', 'OpenCode Ultra');
+    return list;
+  }
+
+  function renderAddAccountDrawer(current, caps, snapshot) {
+    if (!addDrawerOpen) return null;
+    const addable = getAddableProviders(snapshot, caps);
+    const target =
+      addable.find((p) => p.id === addProviderId) ||
+      addable.find((p) => p.id === current.id) ||
+      addable[0] ||
+      current;
+    const options = [];
+
+    if (caps.login && (target.id === 'claude' || target.id === 'opencode-ultra')) {
+      options.push(
+        el(
+          'button',
+          {
+            class: 'option-card',
+            onClick: () => {
+              addDrawerOpen = false;
+              post({ type: 'loginAccount', provider: target.id });
+            },
+          },
+          [
+            el('span', { class: 'option-title', text: 'Browser Login (Recommended)' }),
+            el('span', {
+              class: 'option-desc',
+              text: 'Sign in to another account in terminal without replacing your active login.',
+            }),
+          ],
+        ),
+      );
+    }
+
+    if (caps.add) {
+      const saveDesc =
+        target.id === 'codex'
+          ? 'Runs ccswap codex add to save whichever Codex account is signed in right now (run codex login first if needed).'
+          : target.id === 'agy'
+            ? 'Runs ccswap agy add to save the currently signed-in Antigravity account.'
+            : `Register whichever ${target.label} account is signed in right now.`;
+      options.push(
+        el(
+          'button',
+          {
+            class: 'option-card',
+            onClick: () => {
+              addDrawerOpen = false;
+              post({ type: 'addCurrentAccount', provider: target.id });
+            },
+          },
+          [
+            el('span', { class: 'option-title', text: `Save Current ${target.label} Login` }),
+            el('span', {
+              class: 'option-desc',
+              text: saveDesc,
+            }),
+          ],
+        ),
+      );
+    }
+
+    if (target.id === 'claude' && caps.addTokenStdin) {
+      options.push(
+        el(
+          'button',
+          {
+            class: 'option-card',
+            onClick: () => {
+              addDrawerOpen = false;
+              post({ type: 'addTokenAccount' });
+            },
+          },
+          [
+            el('span', { class: 'option-title', text: 'Setup-Token or API Key' }),
+            el('span', {
+              class: 'option-desc',
+              text: 'Paste a sk-ant-... token via masked stdin prompt (never logged).',
+            }),
+          ],
+        ),
+      );
+    }
+
+    const pickerRow =
+      addable.length > 1
+        ? el(
+            'div',
+            { class: 'providers' },
+            addable.map((p) =>
+              el('button', {
+                class: `provider-pill${p.id === target.id ? ' active' : ''}`,
+                text: p.label,
+                onClick: () => {
+                  addProviderId = p.id;
+                  render();
+                },
+              }),
+            ),
+          )
+        : null;
+
+    return el('div', { class: 'drawer' }, [
+      el('div', { class: 'drawer-head' }, [
+        el('span', { text: 'Add Account' }),
+        el('button', {
+          class: 'btn ghost compact',
+          text: 'Close',
+          onClick: () => {
+            addDrawerOpen = false;
+            render();
+          },
+        }),
+      ]),
+      pickerRow,
+      target.id === 'agy' && state.compatibility?.platform === 'win32'
+        ? el('div', {
+            class: 'banner info',
+            text: 'Antigravity on Windows: ccswap currently supports native Antigravity switching on macOS Keychain or Linux/SSH file backends only.',
+          })
+        : null,
+      ...(options.length > 0
+        ? options
+        : [el('div', { class: 'account-sub wrap', text: 'No add methods reported by this CLI.' })]),
+    ]);
+  }
+
+  function renderAutoSwitchBar(current, caps) {
+    const auto = state.autoSwitch || { running: false, provider: null, lastMessage: null };
+    const isRunningHere = Boolean(auto.running && auto.provider === current.id);
+    const canAuto = Boolean(caps.auto && (current.capabilities?.autoSwitch ?? true));
+    const nextItem =
+      isRunningHere && state.autoQueue && state.autoQueue.provider === current.id
+        ? (state.autoQueue.items || [])[0] || null
+        : null;
+    const statusText = isRunningHere
+      ? nextItem
+        ? `On · Next: #${nextItem.accountNumber} ${nextItem.label} (${nextItem.reason})`
+        : 'On · No eligible backup'
+      : auto.running
+        ? `On for ${auto.provider}`
+        : auto.lastMessage
+          ? `Off · ${auto.lastMessage}`
+          : 'Off · manual switching';
+
+    const primaryStrategy = (current.capabilities?.strategies || [])[0];
+
+    return el('div', { class: `autoswitch-bar${isRunningHere ? ' is-on' : ''}` }, [
+      el('div', { class: 'autoswitch-left' }, [
+        el('button', {
+          class: 'switch',
+          role: 'switch',
+          'aria-checked': isRunningHere ? 'true' : 'false',
+          title: canAuto
+            ? isRunningHere
+              ? `Stop auto-switch for ${current.label}`
+              : `Start auto-switch for ${current.label}`
+            : 'Auto-switch is not supported for this provider/CLI',
+          disabled: !canAuto || Boolean(state.busyAction),
+          onClick: () =>
+            post({
+              type: 'toggleAutoSwitch',
+              provider: current.id,
+              enabled: !isRunningHere,
+            }),
+        }),
+        el('div', { class: 'autoswitch-meta' }, [
+          el('span', { class: 'autoswitch-title', text: 'Auto-Switch' }),
+          el('span', { class: 'autoswitch-sub', text: statusText, title: statusText }),
+        ]),
+      ]),
+      primaryStrategy && caps.switch
+        ? el('button', {
+            class: 'btn compact primary',
+            text: primaryStrategy === 'best' ? 'Switch Best' : primaryStrategy,
+            title: `Run ccswap switch --strategy ${primaryStrategy}`,
+            disabled: Boolean(state.busyAction),
+            onClick: () =>
+              post({
+                type: 'switchStrategy',
+                provider: current.id,
+                strategy: primaryStrategy,
+              }),
+          })
+        : null,
+    ]);
+  }
+
+  function renderCompactWindow(win, mode) {
+    const pct = typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
+    const isExhausted = pct !== null && pct >= 100;
+    const fillWidth = pct === null ? 0 : Math.max(0, 100 - pct);
+    const reset = formatReset(win);
+    const rightParts = [formatPct(pct, mode)];
+    if (reset) rightParts.push(reset);
+    if (win.aheadOfPace) rightParts.push('!');
+
+    return el('div', { class: 'win-cell', title: `${win.label}: ${formatPct(pct, mode)} ${mode}${reset ? ` · resets ${reset}` : ''}${win.aheadOfPace ? ' · ahead of pace' : ''}` }, [
+      el('div', { class: 'win-meta' }, [
+        el('span', { class: 'win-label', text: win.label }),
+        el('span', { class: `win-right${isExhausted ? ' exhausted' : ''}`, text: rightParts.join(' · ') }),
+      ]),
+      el('progress', {
+        class: `quota-bar ${isExhausted ? 'exhausted' : barLevel(pct)}`,
+        max: 100,
+        value: Math.round(fillWidth),
+      }),
+    ]);
+  }
+
+  function actionChip(label, desc, onClick, opts = {}) {
+    return el('button', {
+      class: `action-chip${opts.danger ? ' danger' : ''}`,
+      text: label,
+      title: desc,
+      disabled: Boolean(opts.disabled),
+      onClick: () => {
+        expandedCardKey = null;
+        onClick();
+      },
+    });
+  }
+
+  function getSessionOptionsFor(provider, account, caps) {
+    const launchers = state.sessionLaunchers || {};
+    const pCaps = provider.capabilities || {};
+    const opts = [];
+
+    if (provider.id === 'claude') {
+      if (launchers.claudeCodeExt) {
+        opts.push({
+          target: 'vscode-chat',
+          label: 'VS Code Tab',
+          desc: account.active
+            ? 'Open a new Claude Code session tab in VS Code'
+            : 'Switch to this account and open a new Claude Code tab in VS Code',
+        });
+      }
+      if (pCaps.sessionMode && caps.runSession) {
+        opts.push({
+          target: 'terminal-run',
+          label: 'Terminal CLI',
+          desc: 'Run isolated Claude CLI in terminal without changing active default',
+        });
+      }
+      opts.push({
+        target: 'desktop-app',
+        label: 'Claude Desktop',
+        desc: launchers.claudeDesktop
+          ? 'Open Claude Desktop (isolated profile — sign in once per account)'
+          : 'Asks you to locate Claude Desktop if not auto-detected (sign in once per account)',
+      });
+      if (caps.rc) {
+        opts.push({
+          target: 'terminal-rc',
+          label: 'Remote Control',
+          desc: 'Start Claude Code Remote Control (rc) in terminal',
+        });
+      }
+    } else if (provider.id === 'codex') {
+      if (launchers.codexExt) {
+        opts.push({
+          target: 'vscode-chat',
+          label: 'VS Code Codex',
+          desc: account.active
+            ? 'Open a new Codex Agent panel in VS Code'
+            : 'Switch to this account and open a new Codex Agent panel in VS Code',
+        });
+      }
+      if (pCaps.sessionMode && caps.runSession) {
+        opts.push({
+          target: 'terminal-run',
+          label: 'Terminal CLI',
+          desc: 'Run isolated Codex CLI in terminal without changing active default',
+        });
+      }
+      opts.push({
+        target: 'desktop-app',
+        label: 'Codex Desktop',
+        desc: launchers.codexDesktop
+          ? 'Open ChatGPT / Codex Desktop (isolated profile — sign in once per account)'
+          : 'Asks you to locate Codex / ChatGPT Desktop if not auto-detected (sign in once per account)',
+      });
+    } else if (provider.id === 'opencode-ultra') {
+      if (pCaps.sessionMode && caps.runSession) {
+        opts.push({
+          target: 'terminal-run',
+          label: 'Terminal CLI',
+          desc: 'Run isolated OpenCode CLI session in terminal',
+        });
+      }
+    } else if (provider.id === 'agy') {
+      opts.push({
+        target: 'desktop-app',
+        label: 'Antigravity IDE',
+        desc: launchers.agyApp
+          ? 'Open Antigravity window in current workspace'
+          : 'Asks you to locate Antigravity executable if not auto-detected',
+      });
+    }
+
+    return opts;
+  }
+
+  function renderAccountCard(provider, account, caps) {
+    const cardKey = `${provider.id}:${account.number}`;
+    const isExpanded = expandedCardKey === cardKey;
+    const isSessionOpen = openSessionCardKey === cardKey;
+    const displayName = account.alias || account.email;
+    const busy = Boolean(state.busyAction);
+    const pCaps = provider.capabilities || {};
+    const sessionOptions = getSessionOptionsFor(provider, account, caps);
+
+    const dotClass = account.active
+      ? 'ok'
+      : isAttentionAccount(account)
+        ? 'danger'
+        : account.standby
+          ? 'info'
+          : account.windowsSource === 'lastGood'
+            ? 'warn'
+            : 'ok';
+
+    const microBadges = [];
+    const isAutoRunningHere = Boolean(state.autoSwitch?.running && state.autoSwitch.provider === provider.id);
+    if (isAutoRunningHere) {
+      const qItem = queueMapFor(provider.id).get(account.number);
+      if (qItem) {
+        microBadges.push(
+          el('span', {
+            class: `badge ${qItem.rank === 1 ? 'ok' : 'info'}`,
+            text: qItem.rank === 1 ? 'Next #1' : `Queue #${qItem.rank}`,
+            title: `Auto-switch priority #${qItem.rank} (${qItem.reason})`,
+          }),
+        );
+      }
+    }
+    if (account.usePlan?.state === 'use-now') {
+      microBadges.push(el('span', { class: 'badge ok', text: 'use now' }));
+    } else if (account.usePlan?.state === 'blocked') {
+      microBadges.push(el('span', { class: 'badge danger', text: 'blocked' }));
+    } else if (account.usePlan?.state === 'waiting') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'waiting' }));
+    }
+    if (account.planLabel) {
+      microBadges.push(
+        el('span', { class: `badge ${account.planExpired ? 'danger' : 'info'}`, text: account.planLabel }),
+      );
+    }
+    if (typeof account.threshold === 'number') {
+      microBadges.push(el('span', { class: 'badge', text: `limit ${account.threshold}%` }));
+    }
+    if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
+    if (account.standby) microBadges.push(el('span', { class: 'badge info', text: 'standby' }));
+    if (account.usageStatus === 'token_expired' || account.usageStatus === 'relogin_required') {
+      microBadges.push(el('span', { class: 'badge danger', text: 'relogin' }));
+    } else if (account.usageStatus === 'pilot_expired') {
+      microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
+    } else if (account.usageStatus === 'refresh_conflict') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
+    } else if (account.windowsSource === 'lastGood') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
+    }
+    if (account.session && account.session.state !== 'absent') {
+      microBadges.push(el('span', { class: 'badge info', text: account.session.state }));
+    }
+    if (account.resetCredits && account.resetCredits.available > 0) {
+      microBadges.push(el('span', { class: 'badge ok', text: `${account.resetCredits.available} reset` }));
+    }
+    if (account.spend && account.spend.used !== null && account.spend.used !== undefined) {
+      const cap = account.spend.limit ? `/${account.spend.limit}` : '';
+      microBadges.push(
+        el('span', {
+          class: `badge ${account.spend.limitReached ? 'danger' : ''}`,
+          text: `${account.spend.currency || '$'}${account.spend.used}${cap}`,
+        }),
+      );
+    }
+
+    const subParts = [];
+    if (account.alias) subParts.push(account.email);
+    if (account.organizationName) subParts.push(account.organizationName);
+    if (account.planType) subParts.push(account.planType);
+    if (account.usageError) subParts.push(`err: ${account.usageError}`);
+
+    const windowNodes =
+      account.windows && account.windows.length > 0
+        ? el(
+            'div',
+            { class: 'window-grid' },
+            account.windows.map((w) => renderCompactWindow(w, state.quotaDisplay)),
+          )
+        : el('div', {
+            class: 'account-sub',
+            text: account.error || `No quota data (${account.usageStatus}).`,
+          });
+
+    const sessionActions = [];
+    const rotationActions = [];
+    const accountActions = [];
+    let removeAction = null;
+
+    if (!account.active && pCaps.switch && caps.switch) {
+      sessionActions.push(
+        actionChip(
+          'Switch Active',
+          'Make this the active default login',
+          () =>
+            post({
+              type: 'switchAccount',
+              provider: provider.id,
+              accountNumber: account.number,
+              label: displayName,
+            }),
+          { disabled: busy },
+        ),
+      );
+    }
+    for (const opt of sessionOptions) {
+      sessionActions.push(
+        actionChip(
+          opt.label,
+          opt.desc,
+          () => {
+            openSessionCardKey = null;
+            post({
+              type: 'openSession',
+              provider: provider.id,
+              accountNumber: account.number,
+              label: displayName,
+              target: opt.target,
+            });
+          },
+          { disabled: busy },
+        ),
+      );
+    }
+    if (provider.id === 'claude' && caps.map) {
+      sessionActions.push(
+        actionChip(
+          state.workspaceFolder ? 'Pin Folder' : 'Map Folder',
+          'Map a folder so terminal `run` auto-picks this account',
+          () => post({ type: 'mapWorkspaceToAccount', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+
+    if (pCaps.disable && caps.disableEnable) {
+      rotationActions.push(
+        actionChip(
+          account.disabled ? 'Resume Rotation' : 'Pause Rotation',
+          account.disabled
+            ? 'Include this login in automatic switching again'
+            : 'Keep saved login, skip it during auto-switching',
+          () =>
+            post({
+              type: 'toggleDisable',
+              provider: provider.id,
+              accountNumber: account.number,
+              disable: !account.disabled,
+              label: displayName,
+            }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (pCaps.standby && caps.standby) {
+      rotationActions.push(
+        actionChip(
+          account.standby ? 'Make Regular' : 'Move to Standby',
+          account.standby
+            ? 'Return to normal rotation order'
+            : 'Reserve for when all regular accounts are exhausted',
+          () =>
+            post({
+              type: 'toggleStandby',
+              provider: provider.id,
+              accountNumber: account.number,
+              standby: !account.standby,
+              label: displayName,
+            }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (provider.id === 'claude' && caps.threshold) {
+      rotationActions.push(
+        actionChip(
+          'Switch Threshold',
+          'Override switch-away % just for this account (40–99.9%)',
+          () => post({ type: 'setAccountThreshold', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (provider.id === 'claude' && caps.priority) {
+      rotationActions.push(
+        actionChip(
+          'Priority Tier',
+          'Higher tier (0–1000) is picked first with priority strategy',
+          () => post({ type: 'setAccountPriority', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+
+    if (provider.id === 'claude' && caps.alias) {
+      accountActions.push(
+        actionChip(
+          account.alias ? 'Edit Alias' : 'Set Alias',
+          'Short nickname shown instead of email (e.g. work, dev)',
+          () =>
+            post({
+              type: 'setAlias',
+              accountNumber: account.number,
+              currentAlias: account.alias,
+              label: displayName,
+            }),
+          { disabled: busy },
+        ),
+      );
+      if (account.alias) {
+        accountActions.push(
+          actionChip(
+            'Clear Alias',
+            'Remove nickname and show email address',
+            () => post({ type: 'unsetAlias', accountNumber: account.number, label: displayName }),
+            { disabled: busy },
+          ),
+        );
+      }
+    }
+    if (provider.id === 'claude' && caps.move) {
+      accountActions.push(
+        actionChip(
+          'Change Slot #',
+          'Move or swap this account to another slot number',
+          () => post({ type: 'moveAccount', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (provider.id === 'claude' && (caps.relogin || caps.login) && !account.active) {
+      accountActions.push(
+        actionChip(
+          'Re-authenticate',
+          'Renew expired browser OAuth login in terminal without switching',
+          () => post({ type: 'reloginAccount', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (provider.id === 'codex' && caps.codexRedeemReset && account.resetCredits?.available > 0) {
+      accountActions.push(
+        actionChip(
+          'Redeem Reset',
+          'Consume 1 banked ChatGPT limit reset (asks confirmation)',
+          () => post({ type: 'redeemCodexReset', accountNumber: account.number, label: displayName }),
+          { disabled: busy },
+        ),
+      );
+    }
+    if (caps.remove) {
+      removeAction = actionChip(
+        'Remove Account',
+        'Delete this saved slot from ccswap (asks confirmation)',
+        () =>
+          post({
+            type: 'removeAccount',
+            provider: provider.id,
+            accountNumber: account.number,
+            label: displayName,
+          }),
+        { danger: true, disabled: busy },
+      );
+    }
+
+    const actionGroups = [
+      sessionActions.length > 0 ? { label: 'Session', items: sessionActions } : null,
+      rotationActions.length > 0 ? { label: 'Rotation', items: rotationActions } : null,
+      accountActions.length > 0 ? { label: 'Account', items: accountActions } : null,
+    ].filter(Boolean);
+    const hasMenuActions = actionGroups.length > 0 || removeAction !== null;
+
+    const actionMenuNode =
+      isExpanded && hasMenuActions
+        ? el('div', { class: 'action-menu' }, [
+            ...actionGroups.map((group) =>
+              el('div', { class: 'action-group' }, [
+                el('div', { class: 'action-group-label', text: group.label }),
+                el('div', { class: 'action-grid' }, group.items),
+              ]),
+            ),
+            removeAction ? el('div', { class: 'action-footer' }, [removeAction]) : null,
+          ])
+        : null;
+
+    const sessionStripNode =
+      isSessionOpen && sessionOptions.length > 0
+        ? el('div', { class: 'session-strip' }, [
+            el('div', { class: 'action-group-label', text: 'Open Session In' }),
+            el(
+              'div',
+              { class: 'action-grid' },
+              sessionOptions.map((opt) =>
+                el('button', {
+                  class: 'action-chip session-chip',
+                  text: opt.label,
+                  title: opt.desc,
+                  disabled: busy,
+                  onClick: () => {
+                    openSessionCardKey = null;
+                    post({
+                      type: 'openSession',
+                      provider: provider.id,
+                      accountNumber: account.number,
+                      label: displayName,
+                      target: opt.target,
+                    });
+                  },
+                }),
+              ),
+            ),
+          ])
+        : null;
+
+    return el(
+      'div',
+      {
+        class: `card${account.active ? ' active-card' : ''}${account.disabled ? ' disabled-card' : ''}`,
+      },
+      [
+        el('div', { class: 'card-top' }, [
+          el('div', { class: 'card-identity', title: `${account.email}${account.organizationName ? ` · ${account.organizationName}` : ''}` }, [
+            el('span', { class: `status-dot ${dotClass}` }),
+            el('span', { class: 'slot-num', text: `#${account.number}` }),
+            el('span', { class: 'account-name', text: displayName }),
+          ]),
+          el('div', { class: 'card-top-actions' }, [
+            sessionOptions.length > 0
+              ? el('button', {
+                  class: `btn compact${isSessionOpen ? ' primary' : ' ghost'}`,
+                  text: sessionOptions.length > 1 ? (isSessionOpen ? 'Open ▴' : 'Open ▾') : 'Open',
+                  title:
+                    sessionOptions.length > 1
+                      ? 'Choose where to open a session (VS Code tab, terminal, desktop app)'
+                      : sessionOptions[0].desc,
+                  disabled: busy,
+                  onClick: () => {
+                    if (sessionOptions.length === 1) {
+                      post({
+                        type: 'openSession',
+                        provider: provider.id,
+                        accountNumber: account.number,
+                        label: displayName,
+                        target: sessionOptions[0].target,
+                      });
+                      return;
+                    }
+                    expandedCardKey = null;
+                    openSessionCardKey = isSessionOpen ? null : cardKey;
+                    render();
+                  },
+                })
+              : null,
+            account.active
+              ? el('span', { class: 'badge active', text: 'Active' })
+              : pCaps.switch && caps.switch
+                ? el('button', {
+                    class: 'btn primary compact',
+                    text: 'Use',
+                    title: `Switch to #${account.number} (${displayName})`,
+                    disabled: busy,
+                    onClick: () =>
+                      post({
+                        type: 'switchAccount',
+                        provider: provider.id,
+                        accountNumber: account.number,
+                        label: displayName,
+                      }),
+                  })
+                : null,
+            hasMenuActions
+              ? el('button', {
+                  class: `btn icon-btn compact${isExpanded ? ' primary' : ' ghost'}`,
+                  text: isExpanded ? '▾' : '⋯',
+                  title: 'Account options (hover any option for details)',
+                  onClick: () => {
+                    openSessionCardKey = null;
+                    expandedCardKey = isExpanded ? null : cardKey;
+                    render();
+                  },
+                })
+              : null,
+          ]),
+        ]),
+        subParts.length > 0 || microBadges.length > 0
+          ? el('div', { class: 'badge-row' }, [
+              ...microBadges,
+              subParts.length > 0
+                ? el('span', { class: 'account-sub', text: subParts.join(' · ') })
+                : null,
+            ])
+          : null,
+        windowNodes,
+        sessionStripNode,
+        actionMenuNode,
+      ],
+    );
+  }
+
+  function parseCountdownMs(text) {
+    if (!text || typeof text !== 'string') return null;
+    const raw = text.trim().toLowerCase();
+    if (!raw) return null;
+    if (raw === 'now' || raw === 'reset' || raw === 'soon') return 0;
+    let totalMs = 0;
+    let matched = false;
+    const pattern = /(\d+)\s*(d|h|m|s)\b/g;
+    let m;
+    while ((m = pattern.exec(raw)) !== null) {
+      matched = true;
+      const val = Number(m[1]);
+      const unit = m[2];
+      if (unit === 'd') totalMs += val * 86400000;
+      else if (unit === 'h') totalMs += val * 3600000;
+      else if (unit === 'm') totalMs += val * 60000;
+      else if (unit === 's') totalMs += val * 1000;
+    }
+    return matched ? totalMs : null;
+  }
+
+  function findWeeklyWindow(account) {
+    const wins = account?.windows || [];
+    for (const win of wins) {
+      const id = String(win.id || '');
+      const label = String(win.label || '');
+      if (/7d|week|weekly/i.test(id) || /7d|week|weekly/i.test(label)) {
+        return win;
+      }
+      if (typeof win.durationS === 'number' && win.durationS >= 5 * 86400) {
+        return win;
+      }
+    }
+    return null;
+  }
+
+  function formatInDuration(ms) {
+    if (ms < 60000) return 'now';
+    const mins = Math.floor(ms / 60000);
+    if (mins < 60) return `in ${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hrs < 24) return remMins > 0 ? `in ${hrs}h ${remMins}m` : `in ${hrs}h`;
+    const days = Math.floor(hrs / 24);
+    const remHrs = hrs % 24;
+    return remHrs > 0 ? `in ${days}d ${remHrs}h` : `in ${days}d`;
+  }
+
+  function buildResetTimelineSvg(fraction, level, isActive) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('class', 'rt-track-svg');
+    svg.setAttribute('height', '20');
+
+    const axis = document.createElementNS(svgNS, 'line');
+    axis.setAttribute('x1', '0%');
+    axis.setAttribute('y1', '10');
+    axis.setAttribute('x2', '100%');
+    axis.setAttribute('y2', '10');
+    axis.setAttribute('class', 'rt-axis');
+    svg.appendChild(axis);
+
+    for (let i = 0; i <= 7; i += 1) {
+      const xPct = `${((i * 100) / 7).toFixed(3)}%`;
+      const tick = document.createElementNS(svgNS, 'line');
+      tick.setAttribute('x1', xPct);
+      tick.setAttribute('y1', '5.5');
+      tick.setAttribute('x2', xPct);
+      tick.setAttribute('y2', '14.5');
+      tick.setAttribute('class', 'rt-tick');
+      svg.appendChild(tick);
+    }
+
+    const clamped = Math.max(0, Math.min(1, fraction));
+    const cxPct = `${(clamped * 100).toFixed(3)}%`;
+
+    if (isActive) {
+      const ring = document.createElementNS(svgNS, 'circle');
+      ring.setAttribute('cx', cxPct);
+      ring.setAttribute('cy', '10');
+      ring.setAttribute('r', '6.2');
+      ring.setAttribute('class', 'rt-active-ring');
+      svg.appendChild(ring);
+
+      const dot = document.createElementNS(svgNS, 'circle');
+      dot.setAttribute('cx', cxPct);
+      dot.setAttribute('cy', '10');
+      dot.setAttribute('r', '3');
+      dot.setAttribute('class', `rt-dot ${level}`);
+      svg.appendChild(dot);
+    } else {
+      const halo = document.createElementNS(svgNS, 'circle');
+      halo.setAttribute('cx', cxPct);
+      halo.setAttribute('cy', '10');
+      halo.setAttribute('r', '4.4');
+      halo.setAttribute('class', 'rt-dot-halo');
+      svg.appendChild(halo);
+
+      const dot = document.createElementNS(svgNS, 'circle');
+      dot.setAttribute('cx', cxPct);
+      dot.setAttribute('cy', '10');
+      dot.setAttribute('r', '3.1');
+      dot.setAttribute('class', `rt-dot ${level}`);
+      svg.appendChild(dot);
+    }
+
+    return svg;
+  }
+
+  function renderResetTimeline(provider, caps) {
+    const accounts = provider?.accounts || [];
+    const nowMs = Date.now();
+    const maxWindowMs = 7.5 * 86400 * 1000;
+    const sevenDaysMs = 7 * 86400 * 1000;
+    const entries = [];
+
+    for (const account of accounts) {
+      const win = findWeeklyWindow(account);
+      if (!win) continue;
+      let remainingMs = null;
+      if (win.resetsAt) {
+        const parsed = Date.parse(win.resetsAt);
+        if (!Number.isNaN(parsed)) {
+          remainingMs = Math.max(0, parsed - nowMs);
+        }
+      }
+      if (remainingMs === null && win.countdown) {
+        remainingMs = parseCountdownMs(win.countdown);
+      }
+      if (remainingMs === null || remainingMs > maxWindowMs) continue;
+
+      const remainingPct =
+        typeof win.pct === 'number' ? Math.round(Math.max(0, Math.min(100, 100 - win.pct))) : null;
+      const level =
+        remainingPct === 0
+          ? 'danger'
+          : remainingPct !== null && remainingPct <= 15
+            ? 'warn'
+            : 'ok';
+      const fraction = Math.max(0, Math.min(1, remainingMs / sevenDaysMs));
+      const label = account.alias || account.email;
+      const inText = formatInDuration(remainingMs);
+      const clock = formatResetClock(win);
+      entries.push({
+        account,
+        remainingMs,
+        remainingPct,
+        level,
+        fraction,
+        label,
+        inText,
+        clock,
+      });
+    }
+
+    if (entries.length === 0) return null;
+    entries.sort((a, b) => a.remainingMs - b.remainingMs);
+
+    const canSwitch = Boolean(provider.capabilities?.switch && caps.switch);
+    const busy = Boolean(state.busyAction);
+
+    const title = el('div', { class: 'rt-title', text: 'Resets in the next 7 days' });
+
+    const axisRow = el('div', { class: 'rt-axis-row' }, [
+      el('span', { class: 'rt-axis-spacer' }),
+      el('div', { class: 'rt-axis-labels' }, [
+        el('span', { text: 'now' }),
+        el('span', { text: '+7 days' }),
+      ]),
+      el('span', { class: 'rt-axis-spacer' }),
+      el('span', { class: 'rt-axis-spacer' }),
+    ]);
+
+    const rows = entries.map((entry) => {
+      const { account, remainingPct, level, fraction, label, inText, clock } = entry;
+      const isActive = Boolean(account.active);
+      const pctText = remainingPct === null ? '—' : `${remainingPct}% left`;
+      const tooltipParts = [`#${account.number} ${label}`, pctText, `resets ${inText}`];
+      if (clock) tooltipParts.push(`(${clock})`);
+      if (!isActive && canSwitch) tooltipParts.push('Click to switch');
+
+      const clickable = !isActive && canSwitch && !busy;
+      return el(
+        'div',
+        {
+          class: `rt-row${isActive ? ' is-active' : ''}${clickable ? ' is-clickable' : ''}`,
+          role: clickable ? 'button' : undefined,
+          tabindex: clickable ? '0' : undefined,
+          title: tooltipParts.join(' · '),
+          onClick: clickable
+            ? () =>
+                post({
+                  type: 'switchAccount',
+                  provider: provider.id,
+                  accountNumber: account.number,
+                  label,
+                })
+            : undefined,
+          onKeydown: clickable
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  post({
+                    type: 'switchAccount',
+                    provider: provider.id,
+                    accountNumber: account.number,
+                    label,
+                  });
+                }
+              }
+            : undefined,
+        },
+        [
+          el('span', { class: 'rt-time', text: inText }),
+          el('div', { class: 'rt-track' }, [buildResetTimelineSvg(fraction, level, isActive)]),
+          el('div', { class: 'rt-account' }, [
+            el('span', { class: 'rt-slot', text: String(account.number) }),
+            el('span', { class: 'rt-name', text: label }),
+          ]),
+          el('span', {
+            class: `rt-pct${remainingPct === 0 ? ' exhausted' : ''}`,
+            text: pctText,
+          }),
+        ],
+      );
+    });
+
+    return el('div', { class: 'reset-timeline-card' }, [
+      title,
+      el('div', { class: 'rt-grid' }, [axisRow, ...rows]),
+    ]);
+  }
+
+  function renderAccountsTab() {
+    if (state.binaryMissing) return renderBinaryMissing();
+    const snapshot = state.snapshot;
+    if (!snapshot) {
+      return el('div', {
+        class: 'empty-state',
+        text: state.loading ? 'Loading accounts...' : 'No account data yet.',
+      });
+    }
+
+    const caps = state.compatibility?.capabilities || {};
+    const providers = snapshot.providers || [];
+    const current = providers.find((p) => p.id === state.selectedProvider) || providers[0];
+    if (!current) {
+      return el('div', { class: 'empty-state', text: 'No providers reported by CLI.' });
+    }
+
+    const providerBar =
+      providers.length > 1
+        ? el(
+            'div',
+            { class: 'providers' },
+            providers.map((p) =>
+              el('button', {
+                class: `provider-pill${p.id === current.id ? ' active' : ''}${p.error ? ' has-error' : ''}`,
+                text: `${p.label} ${p.accounts.length}`,
+                title: p.capabilities?.restartAfterSwitch
+                  ? `${p.label} (restart CLI/IDE session after switch)`
+                  : p.label,
+                onClick: () => {
+                  expandedCardKey = null;
+                  post({ type: 'selectProvider', providerId: p.id });
+                },
+              }),
+            ),
+          )
+        : null;
+
+    const liveCount =
+      (state.autoSwitch?.running ? 1 : 0) +
+      (state.trackedInstances || []).length +
+      (state.desktopWindows || []).filter((w) => w.open).length +
+      (snapshot.providers || []).reduce(
+        (sum, p) =>
+          sum +
+          (p.accounts || []).filter((a) => a.session?.state === 'live' || a.liveSession).length,
+        0,
+      );
+
+    const filterBar = el('div', { class: 'toolbar' }, [
+      el('div', { class: 'toolbar-group' }, [
+        el('button', {
+          class: 'btn compact ghost',
+          text: state.quotaDisplay === 'remaining' ? 'View: Left' : 'View: Used',
+          title: 'Toggle between used and remaining quota percentage',
+          onClick: () =>
+            post({
+              type: 'setQuotaDisplay',
+              quotaDisplay: state.quotaDisplay === 'remaining' ? 'used' : 'remaining',
+            }),
+        }),
+        liveCount > 0
+          ? el('button', {
+              class: 'badge ok',
+              text: `${liveCount} running`,
+              title: 'View running sessions & instances in Auto tab',
+              onClick: () => post({ type: 'selectTab', tab: 'auto' }),
+            })
+          : null,
+      ]),
+      el(
+        'select',
+        {
+          class: 'select',
+          title: 'Sort order',
+          onChange: (e) => post({ type: 'setSortOrder', sortOrder: e.target.value }),
+        },
+        [
+          el('option', { value: 'default', text: 'Slot order', selected: state.sortOrder === 'default' }),
+          caps.usableFirstFlag
+            ? el('option', {
+                value: 'usable-first',
+                text: 'Usable first',
+                selected: state.sortOrder === 'usable-first',
+              })
+            : null,
+          caps.sortFlag
+            ? el('option', { value: 'reset', text: 'Soonest reset', selected: state.sortOrder === 'reset' })
+            : null,
+        ],
+      ),
+    ]);
+
+    const groups = groupAccounts(current.accounts || []);
+
+    return el('div', { class: 'account-list' }, [
+      renderAddAccountDrawer(current, caps, snapshot),
+      renderAutoSwitchBar(current, caps),
+      providerBar,
+      current.id === 'agy' && state.compatibility?.platform === 'win32'
+        ? el('div', {
+            class: 'banner info',
+            text: 'Antigravity on Windows: ccswap currently supports native Antigravity switching on macOS Keychain or Linux/SSH file backends only.',
+          })
+        : null,
+      current.error
+        ? el('div', { class: 'banner warning' }, [
+            el('span', { text: `${current.label}: ${current.error}` }),
+          ])
+        : null,
+      filterBar,
+      current.accounts.length === 0
+        ? el('div', { class: 'empty-state' }, [
+            el('div', { text: `No saved accounts for ${current.label}.` }),
+            el('button', {
+              class: 'btn primary compact',
+              text: `+ Add ${current.label} Account`,
+              onClick: () => {
+                addProviderId = current.id;
+                addDrawerOpen = true;
+                render();
+              },
+            }),
+          ])
+        : el(
+            'div',
+            { class: 'account-list' },
+            groups.map((group) => {
+              const gKey = `${current.id}:${group.id}`;
+              const isCollapsed = collapsedGroups.has(gKey);
+              return el('div', { class: 'group-block' }, [
+                el(
+                  'button',
+                  {
+                    class: 'group-header',
+                    onClick: () => {
+                      if (isCollapsed) collapsedGroups.delete(gKey);
+                      else collapsedGroups.add(gKey);
+                      render();
+                    },
+                  },
+                  [
+                    el('span', { class: 'group-header-left' }, [
+                      el('span', { text: isCollapsed ? '▸' : '▾' }),
+                      el('span', { text: group.label }),
+                    ]),
+                    el('span', { class: 'badge', text: String(group.items.length) }),
+                  ],
+                ),
+                !isCollapsed
+                  ? el(
+                      'div',
+                      { class: 'account-list' },
+                      group.items.map((acc) => renderAccountCard(current, acc, caps)),
+                    )
+                  : null,
+              ]);
+            }),
+          ),
+      renderResetTimeline(current, caps),
+    ]);
+  }
+
+  function renderSparkline(points) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 120 26');
+    svg.setAttribute('class', 'sparkline');
+    if (!points || points.length < 2) {
+      return svg;
+    }
+    const coords = points.map((p, idx) => {
+      const x = (idx / (points.length - 1)) * 116 + 2;
+      const y = 24 - (Math.max(0, Math.min(100, p.pct)) / 100) * 22;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const polyline = document.createElementNS(svgNS, 'polyline');
+    polyline.setAttribute('fill', 'none');
+    polyline.setAttribute('stroke', 'currentColor');
+    polyline.setAttribute('stroke-width', '1.8');
+    polyline.setAttribute('points', coords.join(' '));
+    svg.appendChild(polyline);
+    return svg;
+  }
+
+  function renderAutoTab() {
+    if (state.binaryMissing) return renderBinaryMissing();
+    const caps = state.compatibility?.capabilities || {};
+    const auto = state.lastAutoResult;
+    const history = state.history;
+    const tokenStats = state.tokenStats;
+    const provider = state.selectedProvider || 'claude';
+    const live = state.autoSwitch || {};
+    const busy = Boolean(state.busyAction);
+    const isRunningHere = Boolean(live.running && live.provider === provider);
+    const canAuto = Boolean(caps.auto);
+
+    // 1. Live Auto-Switch Toggle
+    const liveCard = el('div', { class: `card${isRunningHere ? ' active-card' : ''}` }, [
+      el('div', { class: 'toolbar' }, [
+        el('div', { class: 'autoswitch-left' }, [
+          el('button', {
+            class: 'switch',
+            role: 'switch',
+            'aria-checked': isRunningHere ? 'true' : 'false',
+            disabled: !canAuto || busy,
+            onClick: () =>
+              post({
+                type: 'toggleAutoSwitch',
+                provider,
+                enabled: !isRunningHere,
+              }),
+          }),
+          el('div', { class: 'autoswitch-meta' }, [
+            el('span', { class: 'account-name', text: `Auto-Switch (${provider})` }),
+            el('span', {
+              class: 'autoswitch-sub',
+              text: isRunningHere
+                ? `Running · ${live.lastMessage || 'monitoring quota'}`
+                : live.lastMessage
+                  ? `Off · ${live.lastMessage}`
+                  : 'Off · switches manually only',
+            }),
+          ]),
+        ]),
+        el('span', {
+          class: `badge ${isRunningHere ? 'ok' : ''}`,
+          text: isRunningHere ? 'ON' : 'OFF',
+        }),
+      ]),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Watches your active account in the background and switches automatically before hitting a rate limit.',
+      }),
+    ]);
+
+    // 1b. Live Switch Order / Next-Up Queue
+    const queue = state.autoQueue && state.autoQueue.provider === provider ? state.autoQueue : null;
+    const queueItems = queue?.items || [];
+    const queueCard = el('div', { class: 'card' }, [
+      el('div', { class: 'toolbar' }, [
+        el('span', { class: 'account-name', text: 'Switch Order' }),
+        el('span', { class: 'badge info', text: `strategy: ${queue?.strategy || 'best'}` }),
+      ]),
+      ...(queueItems.length > 0
+        ? queueItems.map((item) =>
+            el('div', { class: 'kv-row' }, [
+              el('div', { class: 'queue-left' }, [
+                el('span', {
+                  class: `queue-rank${item.rank === 1 ? ' is-next' : ''}`,
+                  text: `#${item.rank}`,
+                }),
+                el('span', { class: 'slot-num', text: `#${item.accountNumber}` }),
+                el('span', { class: 'account-name', text: item.label }),
+                item.standby ? el('span', { class: 'badge info', text: 'standby' }) : null,
+              ]),
+              el('span', { class: 'kv-val', text: item.reason }),
+            ]),
+          )
+        : [el('div', { class: 'account-sub wrap', text: 'No eligible backup accounts right now.' })]),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Order mirrors autoswitch.strategy (standby ranked last); live cooldown and hysteresis are enforced by ccswap auto.',
+      }),
+    ]);
+
+    // 2. Editable Auto-Switch Rules
+    const thresholdEntry = configValueOf('autoswitch.threshold');
+    const weeklyEntry = configValueOf('autoswitch.weeklyThreshold') || configValueOf('autoswitch.threshold7d');
+    const strategyEntry = configValueOf('autoswitch.strategy');
+    const intervalEntry = configValueOf('autoswitch.intervalSeconds');
+    const cooldownEntry = configValueOf('autoswitch.cooldownSeconds');
+    const modelEntry = configValueOf('autoswitch.model');
+    const apiKeyEntry = configValueOf('autoswitch.includeApiKeyAccounts');
+
+    const rulesRows = [];
+    if (thresholdEntry) {
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: '5-Hour Limit' }),
+            el('div', { class: 'account-sub wrap', text: 'Switch away when 5h usage hits this %' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'kv-val', text: `${thresholdEntry.displayValue}%` }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Edit',
+              disabled: busy,
+              onClick: () =>
+                post({ type: 'setConfig', key: thresholdEntry.key, currentValue: thresholdEntry.displayValue }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    if (weeklyEntry) {
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'Weekly / Model Limit' }),
+            el('div', { class: 'account-sub wrap', text: 'Separate switch line for 7d & model windows' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'kv-val', text: weeklyEntry.isSet ? `${weeklyEntry.displayValue}%` : 'same' }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Edit',
+              disabled: busy,
+              onClick: () =>
+                post({ type: 'setConfig', key: weeklyEntry.key, currentValue: weeklyEntry.isSet ? weeklyEntry.displayValue : '95' }),
+            }),
+            weeklyEntry.isSet
+              ? el('button', {
+                  class: 'btn compact ghost',
+                  text: 'Reset',
+                  disabled: busy,
+                  onClick: () => post({ type: 'unsetConfig', key: weeklyEntry.key }),
+                })
+              : null,
+          ]),
+        ]),
+      );
+    }
+    if (strategyEntry) {
+      const currentStrat = strategyEntry.displayValue || 'best';
+      const stratKeys = Object.keys(STRATEGY_LABELS);
+      if (!stratKeys.includes(currentStrat)) stratKeys.push(currentStrat);
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'Pick Next Account By' }),
+            el('div', { class: 'account-sub wrap', text: 'Rule for choosing the target account' }),
+          ]),
+          el(
+            'select',
+            {
+              class: 'select',
+              disabled: busy,
+              onChange: (e) => post({ type: 'setConfigDirect', key: strategyEntry.key, value: e.target.value }),
+            },
+            stratKeys.map((k) =>
+              el('option', {
+                value: k,
+                text: STRATEGY_LABELS[k] || k,
+                selected: k === currentStrat,
+              }),
+            ),
+          ),
+        ]),
+      );
+    }
+    if (intervalEntry) {
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'Check Every' }),
+            el('div', { class: 'account-sub wrap', text: 'Seconds between automatic quota checks' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'kv-val', text: `${intervalEntry.displayValue}s` }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Edit',
+              disabled: busy,
+              onClick: () =>
+                post({ type: 'setConfig', key: intervalEntry.key, currentValue: intervalEntry.displayValue }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    if (cooldownEntry) {
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'Switch Cooldown' }),
+            el('div', { class: 'account-sub wrap', text: 'Minimum wait before switching again' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'kv-val', text: `${cooldownEntry.displayValue}s` }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Edit',
+              disabled: busy,
+              onClick: () =>
+                post({ type: 'setConfig', key: cooldownEntry.key, currentValue: cooldownEntry.displayValue }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    if (modelEntry) {
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'Watched Models' }),
+            el('div', { class: 'account-sub wrap', text: 'Also switch on model weekly limits (e.g. Fable)' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'kv-val', text: modelEntry.isSet ? modelEntry.displayValue : 'none' }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Edit',
+              disabled: busy,
+              onClick: () =>
+                post({ type: 'setConfig', key: modelEntry.key, currentValue: modelEntry.isSet ? modelEntry.displayValue : 'Fable' }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    if (apiKeyEntry) {
+      const enabled = apiKeyEntry.value === true || apiKeyEntry.displayValue === 'true';
+      rulesRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: 'API-Key Fallback' }),
+            el('div', { class: 'account-sub wrap', text: 'Allow switching onto pay-per-token API keys' }),
+          ]),
+          el('button', {
+            class: 'switch',
+            role: 'switch',
+            'aria-checked': enabled ? 'true' : 'false',
+            disabled: busy,
+            onClick: () => post({ type: 'setConfigDirect', key: apiKeyEntry.key, value: enabled ? 'false' : 'true' }),
+          }),
+        ]),
+      );
+    }
+
+    const rulesCard = caps.config
+      ? el('div', { class: 'card' }, [
+          el('div', { class: 'toolbar' }, [
+            el('span', { class: 'account-name', text: 'Auto-Switch Rules' }),
+            el('button', {
+              class: 'btn compact ghost',
+              text: state.config ? 'Reload' : 'Load Rules',
+              disabled: busy,
+              onClick: () => post({ type: 'loadConfig' }),
+            }),
+          ]),
+          ...(rulesRows.length > 0
+            ? rulesRows
+            : [
+                el('div', {
+                  class: 'account-sub wrap',
+                  text: state.config ? 'No autoswitch.* keys reported by this CLI.' : 'Click Load Rules to view and edit thresholds.',
+                }),
+              ]),
+          caps.map && state.workspaceFolder
+            ? el('div', { class: 'toolbar-group' }, [
+                el('button', {
+                  class: 'btn compact ghost',
+                  text: 'Unpin Workspace Folder',
+                  disabled: busy,
+                  onClick: () => post({ type: 'unmapWorkspace' }),
+                }),
+              ])
+            : null,
+        ])
+      : null;
+
+    // 3. Plain-English One-Time Check (replaces cryptic Dry Run / Run Once)
+    const outcomeSummary = auto ? formatAutoOutcome(auto) : null;
+    const checkCard = el('div', { class: 'card' }, [
+      el('div', { class: 'account-name', text: 'Test or Check Now' }),
+      el(
+        'button',
+        {
+          class: 'option-card',
+          disabled: busy || !canAuto,
+          onClick: () => post({ type: 'runAutoOnce', provider, dryRun: true }),
+        },
+        [
+          el('span', { class: 'option-title', text: 'Preview Decision (Safe — No Switch)' }),
+          el('span', {
+            class: 'option-desc',
+            text: 'Checks quotas right now and tells you what Auto-Switch would do, without changing your active account.',
+          }),
+        ],
+      ),
+      el(
+        'button',
+        {
+          class: 'option-card',
+          disabled: busy || !canAuto,
+          onClick: () => post({ type: 'runAutoOnce', provider, dryRun: false }),
+        },
+        [
+          el('span', { class: 'option-title', text: 'Check & Switch Now' }),
+          el('span', {
+            class: 'option-desc',
+            text: 'Evaluates your quotas once right now and switches only if your active account is past its limit.',
+          }),
+        ],
+      ),
+      auto && outcomeSummary
+        ? el('div', { class: `banner ${outcomeSummary.cls === 'ok' ? 'success' : outcomeSummary.cls === 'warn' ? 'warning' : outcomeSummary.cls === 'danger' ? 'error' : 'info'}` }, [
+            el('div', {}, [
+              el('div', { class: 'account-name', text: outcomeSummary.text }),
+              ...(auto.events || []).slice(0, 3).map((ev) =>
+                el('div', {
+                  class: 'account-sub wrap',
+                  text: `${ev.event}: ${ev.reason || ev.message || (ev.to ? `-> #${ev.to}` : ev.ts || 'ok')}`,
+                }),
+              ),
+            ]),
+          ])
+        : null,
+    ]);
+
+    // 4. Running Instances (terminals, desktop windows, Codex/OpenCode live sessions, Auto-Switch loop)
+    const instanceRows = [];
+    if (live.running) {
+      instanceRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: `Auto-Switch Loop (${live.provider})` }),
+            el('div', { class: 'account-sub', text: live.lastMessage || 'monitoring quota' }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'badge ok', text: 'running' }),
+            el('button', {
+              class: 'btn compact ghost',
+              text: 'Stop',
+              onClick: () => post({ type: 'toggleAutoSwitch', provider: live.provider, enabled: false }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    for (const inst of state.trackedInstances || []) {
+      instanceRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', {
+              class: 'account-name',
+              text: `#${inst.accountNumber} ${inst.label} (${inst.kind === 'remote-control' ? 'RC' : 'Session'})`,
+            }),
+            el('div', { class: 'account-sub', text: `${inst.provider} terminal launched from panel` }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: 'badge info', text: 'terminal' }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Focus',
+              onClick: () => post({ type: 'focusTrackedInstance', id: inst.id }),
+            }),
+          ]),
+        ]),
+      );
+    }
+    for (const win of state.desktopWindows || []) {
+      const claudeNum = win.accountHint && /^\d+$/.test(win.accountHint) ? Number(win.accountHint) : null;
+      const codexMatch = win.accountHint && /^codex-(\d+)$/.exec(win.accountHint);
+      const codexNum = codexMatch ? Number(codexMatch[1]) : null;
+      instanceRows.push(
+        el('div', { class: 'kv-row' }, [
+          el('div', {}, [
+            el('div', { class: 'account-name', text: `Desktop · ${win.label}` }),
+            el('div', { class: 'account-sub wrap', text: win.detail }),
+          ]),
+          el('div', { class: 'toolbar-group' }, [
+            el('span', { class: `badge ${win.open ? 'ok' : ''}`, text: win.open ? 'open' : 'closed' }),
+            claudeNum !== null
+              ? el('button', {
+                  class: 'btn compact',
+                  text: win.open ? 'Focus' : 'Open',
+                  onClick: () => post({ type: 'openSession', provider: 'claude', accountNumber: claudeNum, label: win.label, target: 'desktop-app' }),
+                })
+              : codexNum !== null
+                ? el('button', {
+                    class: 'btn compact',
+                    text: win.open ? 'Focus' : 'Open',
+                    onClick: () => post({ type: 'openSession', provider: 'codex', accountNumber: codexNum, label: win.label, target: 'desktop-app' }),
+                  })
+                : null,
+          ]),
+        ]),
+      );
+    }
+    for (const prov of state.snapshot?.providers || []) {
+      for (const acc of prov.accounts || []) {
+        if (acc.session?.state === 'live' || acc.liveSession) {
+          instanceRows.push(
+            el('div', { class: 'kv-row' }, [
+              el('div', {}, [
+                el('div', { class: 'account-name', text: `${prov.label} · #${acc.number} ${acc.alias || acc.email}` }),
+                el('div', {
+                  class: 'account-sub',
+                  text: acc.session ? `${acc.session.runCount || 1} active supervisor(s)` : 'active isolated session',
+                }),
+              ]),
+              el('span', { class: 'badge ok', text: 'live' }),
+            ]),
+          );
+        }
+      }
+    }
+
+    const hasDesktopRefresh = Boolean(
+      caps.desktop ||
+        (state.availableBackends || []).some((b) => b.id === 'claude-swap' && b.installed),
+    );
+    const instancesCard = el('div', { class: 'card' }, [
+      el('div', { class: 'toolbar' }, [
+        el('span', { class: 'account-name', text: `Running Instances (${instanceRows.length})` }),
+        hasDesktopRefresh
+          ? el('button', {
+              class: 'btn compact ghost',
+              text: 'Refresh',
+              disabled: busy,
+              onClick: () => post({ type: 'refreshInstances' }),
+            })
+          : null,
+      ]),
+      ...(instanceRows.length > 0
+        ? instanceRows
+        : [el('div', { class: 'account-sub wrap', text: 'No active sessions or desktop windows detected.' })]),
+    ]);
+
+    // 5. Usage History (v1.9+) or Local Prompt Tokens (v1.7+)
+    const dataCard = caps.history
+      ? el('div', { class: 'card' }, [
+          el('div', { class: 'toolbar' }, [
+            el('span', { class: 'account-name', text: 'Usage History' }),
+            el('div', { class: 'toolbar-group' }, [
+              ...[7, 14, 30].map((d) =>
+                el('button', {
+                  class: `btn compact${state.historyDays === d ? ' primary' : ''}`,
+                  text: `${d}d`,
+                  onClick: () => post({ type: 'loadHistory', days: d }),
+                }),
+              ),
+            ]),
+          ]),
+          history && history.projections.length > 0
+            ? el(
+                'div',
+                { class: 'account-list' },
+                history.projections.map((proj) =>
+                  el('div', { class: 'card' }, [
+                    el('div', { class: 'win-meta' }, [
+                      el('span', {
+                        class: 'win-label',
+                        text: `${proj.provider} #${proj.accountNumber} · ${proj.window}`,
+                      }),
+                      el('span', {
+                        class: 'win-right',
+                        text: proj.latestPct !== null ? `${Math.round(proj.latestPct)}%` : '?',
+                      }),
+                    ]),
+                    renderSparkline(proj.points),
+                    proj.summary ? el('div', { class: 'account-sub', text: proj.summary }) : null,
+                  ]),
+                ),
+              )
+            : el('div', {
+                class: 'empty-state',
+                text: history ? 'No history readings recorded yet.' : 'Choose a range to load history.',
+              }),
+        ])
+      : caps.tokens
+        ? el('div', { class: 'card' }, [
+            el('div', { class: 'toolbar' }, [
+              el('span', { class: 'account-name', text: 'Local Prompt Tokens' }),
+              el('div', { class: 'toolbar-group' }, [
+                ...[24, 72, 168].map((h) =>
+                  el('button', {
+                    class: `btn compact${state.tokenStatsHours === h ? ' primary' : ''}`,
+                    text: h === 168 ? '7d' : `${h}h`,
+                    onClick: () => post({ type: 'loadTokenStats', hours: h }),
+                  }),
+                ),
+              ]),
+            ]),
+            tokenStats
+              ? el('div', { class: 'account-sub wrap', text: tokenStats.summary })
+              : el('div', { class: 'account-sub wrap', text: 'Select a time range to read local Claude Code prompt token totals.' }),
+          ])
+        : null;
+
+    return el('div', { class: 'account-list' }, [liveCard, queueCard, instancesCard, rulesCard, checkCard, dataCard]);
+  }
+
+  function renderConfigTab() {
+    if (state.binaryMissing) return renderBinaryMissing();
+    const caps = state.compatibility?.capabilities || {};
+    if (!caps.config) {
+      return el('div', { class: 'card' }, [
+        el('div', { class: 'account-name', text: 'Configuration' }),
+        el('div', { class: 'account-sub wrap', text: 'The installed CLI does not advertise `config`.' }),
+      ]);
+    }
+    const cfg = state.config;
+    const filterInput = el('input', {
+      class: 'input',
+      type: 'search',
+      placeholder: 'Filter settings...',
+      value: configFilter,
+      onInput: (e) => {
+        configFilter = e.target.value;
+        render();
+      },
+    });
+
+    const filtered = (cfg?.entries || []).filter((entry) =>
+      entry.key.toLowerCase().includes(configFilter.trim().toLowerCase()),
+    );
+
+    const groups = new Map();
+    for (const entry of filtered) {
+      if (!groups.has(entry.group)) groups.set(entry.group, []);
+      groups.get(entry.group).push(entry);
+    }
+
+    return el('div', { class: 'account-list' }, [
+      el('div', { class: 'toolbar' }, [
+        el('button', {
+          class: 'btn compact',
+          text: 'Reload Config',
+          disabled: Boolean(state.busyAction),
+          onClick: () => post({ type: 'loadConfig' }),
+        }),
+        cfg ? el('span', { class: 'badge', text: `format: ${cfg.format}` }) : null,
+      ]),
+      filterInput,
+      !cfg
+        ? el('div', { class: 'empty-state', text: 'Click Reload Config to read CLI settings.' })
+        : filtered.length === 0
+          ? el('div', { class: 'empty-state', text: 'No matching settings.' })
+          : el(
+              'div',
+              { class: 'account-list' },
+              Array.from(groups.entries()).map(([group, entries]) =>
+                el('div', { class: 'card' }, [
+                  el('div', { class: 'section-title', text: group }),
+                  ...entries.map((entry) =>
+                    el('div', { class: 'kv-row' }, [
+                      el('div', {}, [
+                        el('div', { class: 'kv-key', text: entry.key }),
+                        CONFIG_DESCRIPTIONS[entry.key]
+                          ? el('div', { class: 'account-sub wrap', text: CONFIG_DESCRIPTIONS[entry.key] })
+                          : null,
+                        el('div', {
+                          class: 'account-sub',
+                          text: entry.isSet ? 'custom' : 'default',
+                        }),
+                      ]),
+                      el('div', { class: 'toolbar-group' }, [
+                        el('span', { class: 'kv-val', text: entry.displayValue }),
+                        el('button', {
+                          class: 'btn compact',
+                          text: 'Edit',
+                          onClick: () =>
+                            post({
+                              type: 'setConfig',
+                              key: entry.key,
+                              currentValue: entry.displayValue,
+                            }),
+                        }),
+                        entry.isSet
+                          ? el('button', {
+                              class: 'btn compact',
+                              text: 'Reset',
+                              onClick: () => post({ type: 'unsetConfig', key: entry.key }),
+                            })
+                          : null,
+                      ]),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+    ]);
+  }
+
+  function renderSystemTab() {
+    const compat = state.compatibility;
+    const plan = state.updatePlan;
+    const lastUpd = state.lastUpdateResult;
+    const notices = state.notices || [];
+
+    const versionCard = el('div', { class: 'card' }, [
+      el('div', { class: 'account-name', text: 'Versions & Tool' }),
+      el('div', { class: 'kv-row' }, [
+        el('span', { class: 'kv-key', text: 'Extension' }),
+        el('span', { class: 'kv-val', text: `SwapDeck v${state.extensionVersion || '0.6.0'}` }),
+      ]),
+      compat
+        ? el('div', {}, [
+            el('div', { class: 'kv-row' }, [
+              el('span', { class: 'kv-key', text: 'CLI Version' }),
+              el('span', { class: 'kv-val', text: compat.versionRaw }),
+            ]),
+            el('div', { class: 'kv-row' }, [
+              el('span', { class: 'kv-key', text: 'Binary' }),
+              el('span', { class: 'kv-val mono', text: compat.binary.path }),
+            ]),
+            el('div', { class: 'kv-row' }, [
+              el('span', { class: 'kv-key', text: 'Compatibility' }),
+              el('span', {
+                class: `badge ${tierClass(compat.tier)}`,
+                text: compat.tierLabel,
+              }),
+            ]),
+            el('div', { class: 'kv-row' }, [
+              el('span', { class: 'kv-key', text: 'JSON Schema' }),
+              el('span', {
+                class: 'kv-val',
+                text: compat.schemaVersion !== null ? `v${compat.schemaVersion}` : 'n/a',
+              }),
+            ]),
+          ])
+        : renderBinaryMissing(),
+      compat
+        ? el('div', { class: 'toolbar-group' }, [
+            el('button', {
+              class: 'btn primary compact',
+              text: 'Check / Update CLI',
+              disabled: Boolean(state.busyAction),
+              onClick: () => post({ type: 'checkAndUpgradeTool' }),
+            }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Re-run Diagnostics',
+              disabled: Boolean(state.busyAction),
+              onClick: () => post({ type: 'loadDiagnostics' }),
+            }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Output Log',
+              onClick: () => post({ type: 'openOutput' }),
+            }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Setup Guide',
+              onClick: () => post({ type: 'openSetupGuide' }),
+            }),
+            el('button', {
+              class: 'btn compact',
+              text: 'Settings',
+              onClick: () => post({ type: 'openSettings' }),
+            }),
+          ])
+        : null,
+      plan ? el('div', { class: 'account-sub wrap mono', text: `Update cmd: ${plan.displayCommand}` }) : null,
+      lastUpd
+        ? el('div', {
+            class: `banner ${lastUpd.success ? 'success' : 'error'}`,
+            text: lastUpd.success
+              ? `${lastUpd.beforeVersion} -> ${lastUpd.afterVersion || 'unchanged'}`
+              : lastUpd.error || 'Update failed',
+          })
+        : null,
+    ]);
+
+    const activityCard = el('div', { class: 'card' }, [
+      el('div', { class: 'toolbar' }, [
+        el('span', { class: 'account-name', text: `Recent Activity (${notices.length})` }),
+        notices.length > 0
+          ? el('button', {
+              class: 'btn compact ghost',
+              text: 'Clear All',
+              onClick: () => post({ type: 'clearNotices' }),
+            })
+          : null,
+      ]),
+      notices.length === 0
+        ? el('div', { class: 'account-sub', text: 'No recent notices.' })
+        : el(
+            'div',
+            { class: 'account-list' },
+            notices.map((n) =>
+              el('div', { class: 'kv-row' }, [
+                el('span', { class: `badge ${n.severity === 'error' ? 'danger' : n.severity === 'warning' ? 'warn' : n.severity === 'success' ? 'ok' : 'info'}`, text: n.severity }),
+                el('span', { class: 'kv-val', text: n.message }),
+              ]),
+            ),
+          ),
+    ]);
+
+    const capItems = compat
+      ? [
+          ['list', compat.capabilities.list],
+          ['status', compat.capabilities.status],
+          ['switch', compat.capabilities.switch],
+          ['add-token', compat.capabilities.addTokenStdin],
+          ['standby', compat.capabilities.standby],
+          ['relogin', compat.capabilities.relogin],
+          ['history', compat.capabilities.history],
+          ['config', compat.capabilities.config],
+          ['codex', compat.capabilities.codex],
+          ['agy', compat.capabilities.agy],
+          ['opencode-ultra', compat.capabilities.opencodeUltra],
+          ['upgrade', compat.capabilities.upgrade],
+        ]
+      : [];
+
+    const capsCard = compat
+      ? el('div', { class: 'card' }, [
+          el('div', { class: 'account-name', text: 'Probed Capabilities' }),
+          el(
+            'div',
+            { class: 'cap-grid' },
+            capItems.map(([name, ok]) =>
+              el('div', { class: 'cap-item' }, [
+                el('span', { class: 'mono', text: String(name) }),
+                el('span', { class: `badge ${ok ? 'ok' : ''}`, text: ok ? 'yes' : 'no' }),
+              ]),
+            ),
+          ),
+        ])
+      : null;
+
+    const gapsCard = compat
+      ? el('div', { class: 'card' }, [
+          el('div', { class: 'account-name', text: 'Compatibility Notes & Gaps' }),
+          ...(compat.gaps || []).map((g) =>
+            el('div', { class: `banner ${g.severity === 'warning' ? 'warning' : 'info'}` }, [
+              el('div', {}, [
+                el('div', { class: 'account-name', text: g.title }),
+                el('div', { text: g.detail }),
+              ]),
+            ]),
+          ),
+        ])
+      : null;
+
+    const unclaimedCard =
+      state.unclaimed && state.unclaimed.length > 0
+        ? el('div', { class: 'card' }, [
+            el('div', { class: 'account-name', text: 'Unclaimed Entries' }),
+            ...state.unclaimed.map((u) =>
+              el('div', { class: 'kv-row' }, [
+                el('span', { class: 'kv-key', text: u.rawLine }),
+                el('button', {
+                  class: 'btn danger compact',
+                  text: 'Drop',
+                  onClick: () => post({ type: 'purgeUnclaimed', id: u.id }),
+                }),
+              ]),
+            ),
+          ])
+        : null;
+
+    return el('div', { class: 'account-list' }, [versionCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
+  }
+
+  function renderCompactExplorerView() {
+    if (state.binaryMissing) {
+      return [
+        el('div', { class: 'mini-bar' }, [
+          el('span', { class: 'badge warn', text: 'Setup needed' }),
+          el('div', { class: 'mini-actions' }, [
+            el('button', {
+              class: 'btn compact primary',
+              text: 'Setup ↗',
+              onClick: () => post({ type: 'openFullPanel' }),
+            }),
+            el('button', {
+              class: 'btn compact ghost',
+              text: 'Settings',
+              onClick: () => post({ type: 'openSettings' }),
+            }),
+          ]),
+        ]),
+      ];
+    }
+
+    const snapshot = state.snapshot;
+    const caps = state.compatibility?.capabilities || {};
+    const providers = snapshot?.providers || [];
+    const current = providers.find((p) => p.id === state.selectedProvider) || providers[0];
+    const auto = state.autoSwitch || { running: false, provider: null };
+    const isRunningHere = Boolean(current && auto.running && auto.provider === current.id);
+    const canAuto = Boolean(current && caps.auto && (current.capabilities?.autoSwitch ?? true));
+    const primaryStrategy = current ? (current.capabilities?.strategies || [])[0] : null;
+    const busy = Boolean(state.busyAction);
+    const queueMap = current && isRunningHere ? queueMapFor(current.id) : new Map();
+    const nextQueueItem =
+      current && isRunningHere && state.autoQueue && state.autoQueue.provider === current.id
+        ? (state.autoQueue.items || [])[0] || null
+        : null;
+
+    const topBar = el('div', { class: 'mini-bar' }, [
+      el('div', { class: 'mini-auto' }, [
+        el('button', {
+          class: 'switch',
+          role: 'switch',
+          'aria-checked': isRunningHere ? 'true' : 'false',
+          title: canAuto ? 'Toggle auto-switch' : 'Auto-switch not supported',
+          disabled: !canAuto || busy || !current,
+          onClick: () =>
+            current &&
+            post({
+              type: 'toggleAutoSwitch',
+              provider: current.id,
+              enabled: !isRunningHere,
+            }),
+        }),
+        el('span', { text: isRunningHere ? 'Auto ON' : 'Auto' }),
+        nextQueueItem
+          ? el('span', {
+              class: 'badge ok',
+              text: `→ #${nextQueueItem.accountNumber}`,
+              title: `Next up: #${nextQueueItem.accountNumber} ${nextQueueItem.label} (${nextQueueItem.reason})`,
+            })
+          : null,
+      ]),
+      el('div', { class: 'mini-actions' }, [
+        el('button', {
+          class: 'btn compact ghost',
+          text: state.quotaDisplay === 'remaining' ? 'Left' : 'Used',
+          title: 'Toggle used vs remaining percentage',
+          onClick: () =>
+            post({
+              type: 'setQuotaDisplay',
+              quotaDisplay: state.quotaDisplay === 'remaining' ? 'used' : 'remaining',
+            }),
+        }),
+        current && primaryStrategy && caps.switch
+          ? el('button', {
+              class: 'btn compact primary',
+              text: primaryStrategy === 'best' ? 'Best' : primaryStrategy,
+              title: `Quick switch (--strategy ${primaryStrategy})`,
+              disabled: busy,
+              onClick: () =>
+                post({
+                  type: 'switchStrategy',
+                  provider: current.id,
+                  strategy: primaryStrategy,
+                }),
+            })
+          : null,
+        el('button', {
+          class: 'btn compact ghost',
+          text: 'Full ↗',
+          title: 'Open full SwapDeck panel',
+          onClick: () => post({ type: 'openFullPanel' }),
+        }),
+      ]),
+    ]);
+
+    const providerChips =
+      providers.length > 1
+        ? el(
+            'div',
+            { class: 'providers' },
+            providers.map((p) =>
+              el('button', {
+                class: `provider-pill${current && p.id === current.id ? ' active' : ''}`,
+                text: `${p.label} ${p.accounts.length}`,
+                onClick: () => post({ type: 'selectProvider', providerId: p.id }),
+              }),
+            ),
+          )
+        : null;
+
+    const statusLine = state.busyAction
+      ? el('div', { class: 'busy-bar', text: state.busyAction })
+      : state.lastError
+        ? el('div', { class: 'toast error' }, [
+            el('span', { class: 'toast-msg', text: state.lastError, title: state.lastError }),
+            el('button', {
+              class: 'toast-link',
+              text: '×',
+              onClick: () => post({ type: 'clearNotices' }),
+            }),
+          ])
+        : null;
+
+    if (!current || current.accounts.length === 0) {
+      return [
+        topBar,
+        providerChips,
+        statusLine,
+        el('div', {
+          class: 'empty-state',
+          text: state.loading ? 'Loading...' : 'No saved accounts.',
+        }),
+      ];
+    }
+
+    const ordered = groupAccounts(current.accounts).flatMap((g) => g.items);
+    const list = el(
+      'div',
+      { class: 'mini-list' },
+      ordered.map((acc) => {
+        const displayName = acc.alias || acc.email;
+        const windows = acc.windows || [];
+        const dotClass = acc.active
+          ? 'ok'
+          : isAttentionAccount(acc)
+            ? 'danger'
+            : acc.standby
+              ? 'info'
+              : acc.windowsSource === 'lastGood'
+                ? 'warn'
+                : 'ok';
+        const stateTag = acc.disabled
+          ? 'paused'
+          : acc.usageStatus === 'token_expired' || acc.usageStatus === 'relogin_required'
+            ? 'relogin'
+            : acc.usageStatus === 'pilot_expired'
+              ? 'expired'
+              : acc.standby
+                ? 'standby'
+                : acc.windowsSource === 'lastGood'
+                  ? 'stale'
+                  : null;
+
+        const windowGrid =
+          windows.length > 0
+            ? el(
+                'div',
+                { class: 'mini-win-grid' },
+                windows.map((win) => {
+                  const pct =
+                    typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
+                  const isExhausted = pct !== null && pct >= 100;
+                  const fillWidth = pct === null ? 0 : Math.max(0, 100 - pct);
+                  const reset = formatReset(win);
+                  const clock = formatResetClock(win);
+                  const tooltipParts = [
+                    `${win.label}: ${formatPct(pct, state.quotaDisplay)} ${state.quotaDisplay}`,
+                  ];
+                  if (reset) tooltipParts.push(`resets in ${reset}`);
+                  if (clock) tooltipParts.push(`(${clock})`);
+                  if (win.aheadOfPace) tooltipParts.push('ahead of pace');
+
+                  return el(
+                    'div',
+                    { class: 'mini-win-cell', title: tooltipParts.join(' · ') },
+                    [
+                      el('div', { class: 'mini-win-meta' }, [
+                        el('span', { class: 'mini-win-label', text: win.label }),
+                        el('span', { class: 'mini-win-vals' }, [
+                          el('span', {
+                            class: `mini-quota${isExhausted ? ' exhausted' : ''}`,
+                            text: `${formatPct(pct, state.quotaDisplay)}${win.aheadOfPace ? '!' : ''}`,
+                          }),
+                          reset
+                            ? el('span', { class: 'mini-win-reset', text: `↻ ${reset}` })
+                            : null,
+                        ]),
+                      ]),
+                      el('progress', {
+                        class: `quota-bar mini ${isExhausted ? 'exhausted' : barLevel(pct)}`,
+                        max: 100,
+                        value: Math.round(fillWidth),
+                      }),
+                    ],
+                  );
+                }),
+              )
+            : el('div', {
+                class: 'account-sub',
+                text: acc.usageError
+                  ? `last error: ${acc.usageError}`
+                  : acc.error || `No quota data (${acc.usageStatus})`,
+              });
+
+        return el(
+          'div',
+          {
+            class: `mini-row${acc.active ? ' active' : ''}${acc.disabled ? ' muted' : ''}`,
+            title: acc.email,
+          },
+          [
+            el('div', { class: 'mini-row-top' }, [
+              el('div', { class: 'mini-id' }, [
+                el('span', { class: `status-dot ${dotClass}` }),
+                el('span', { class: 'slot-num', text: `#${acc.number}` }),
+                el('span', { class: 'mini-name', text: displayName }),
+                queueMap.get(acc.number)?.rank === 1
+                  ? el('span', {
+                      class: 'badge ok',
+                      text: 'Next',
+                      title: `Auto-switch next up (${queueMap.get(acc.number).reason})`,
+                    })
+                  : null,
+                stateTag
+                  ? el('span', {
+                      class: `badge ${stateTag === 'standby' ? 'info' : 'warn'}`,
+                      text: stateTag,
+                    })
+                  : null,
+              ]),
+              el('div', { class: 'mini-right' }, [
+                getSessionOptionsFor(current, acc, caps).length > 0
+                  ? el('button', {
+                      class: 'btn compact ghost',
+                      text: 'Open',
+                      title: 'Open session (VS Code tab, terminal, desktop app)',
+                      disabled: busy,
+                      onClick: () =>
+                        post({
+                          type: 'openSessionPicker',
+                          provider: current.id,
+                          accountNumber: acc.number,
+                          label: displayName,
+                        }),
+                    })
+                  : null,
+                acc.active
+                  ? el('span', { class: 'badge active', text: 'Active' })
+                  : current.capabilities?.switch && caps.switch
+                    ? el('button', {
+                        class: 'btn compact primary',
+                        text: 'Swap',
+                        disabled: busy,
+                        onClick: () =>
+                          post({
+                            type: 'switchAccount',
+                            provider: current.id,
+                            accountNumber: acc.number,
+                            label: displayName,
+                          }),
+                      })
+                    : null,
+              ]),
+            ]),
+            windowGrid,
+          ],
+        );
+      }),
+    );
+
+    return [topBar, providerChips, statusLine, list];
+  }
+
+  function render() {
+    if (!root || !state) return;
+    root.replaceChildren();
+
+    if (viewMode === 'compact') {
+      for (const node of renderCompactExplorerView()) {
+        if (node) root.appendChild(node);
+      }
+      return;
+    }
+
+    if (viewMode === 'wizard') {
+      const wizardNodes = [...renderSingleToast(), renderWelcomeInterviewPage()];
+      for (const node of wizardNodes) {
+        if (node) root.appendChild(node);
+      }
+      return;
+    }
+
+    const tabContent =
+      state.activeTab === 'accounts'
+        ? renderAccountsTab()
+        : state.activeTab === 'auto'
+          ? renderAutoTab()
+          : state.activeTab === 'config'
+            ? renderConfigTab()
+            : renderSystemTab();
+
+    const footer = state.lastRefreshedAt
+      ? el('div', {
+          class: 'footer-meta',
+          text: `Updated ${new Date(state.lastRefreshedAt).toLocaleTimeString()} · Read-only poll`,
+        })
+      : null;
+
+    const nodes =
+      state.binaryMissing || stayInSidebarWizard
+        ? [renderHeader(), ...renderSingleToast(), renderBinaryMissing()]
+        : [renderHeader(), renderTabs(), ...renderSingleToast(), tabContent, footer];
+    for (const node of nodes) {
+      if (node) root.appendChild(node);
+    }
+  }
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg && msg.type === 'state' && msg.state) {
+      state = msg.state;
+      if (!firstStateLoaded) {
+        firstStateLoaded = true;
+        const firstNotice = (state.notices || [])[0];
+        if (firstNotice && firstNotice.severity !== 'error') {
+          dismissedNoticeId = firstNotice.id;
+        }
+      }
+      render();
+    }
+  });
+
+  post({ type: 'ready' });
+})();

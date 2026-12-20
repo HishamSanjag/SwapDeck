@@ -1,0 +1,139 @@
+# SwapDeck — Complete User, Multi-Device & Publishing Guide
+
+This guide walks through setting up, using, deploying across devices/WSL, and publishing **SwapDeck — AI Account Switcher** (`ccswap-tools.ccswap-vscode`).
+
+---
+
+## 1. First-Time Setup & 5-Step Interview
+
+When SwapDeck is installed for the first time, the **SwapDeck Setup** tab automatically opens inside VS Code. You can reopen it anytime by clicking **`?`** in the header, clicking **System → Setup Guide**, or running `Ctrl+Shift+P` → **`SwapDeck: Open Setup Guide`**.
+
+The 5-step interview walks you through:
+
+1. **Your Tools** — Select the AI coding tools you use (`Claude Code`, `OpenAI Codex`, `Antigravity`, `OpenCode Ultra`). SwapDeck tailors the engine recommendation automatically.
+2. **Preferences** — Pick **`% Used`** or **`% Remaining`** labels and default account sorting (**Usable First**, **Soonest Reset**, or **Slot Order**).
+3. **Engine** — Check the status of **`ccswap`** (recommended multi-provider) and **`claude-swap`** (original `cswap`, Claude Desktop windows & local tokens). If `uv`/`pipx` is missing, click **Install uv** first, then click **Install Both (Recommended)** or install either engine individually. Every install command asks for confirmation first.
+4. **AI CLIs** — Optional detection and one-click terminal install links for `claude` and `codex` CLIs.
+5. **Launch** — Review your summary and a quick 4-step cheat sheet, then launch straight into the sidebar.
+
+> **Tip:** Both `ccswap` and `claude-swap` automatically share your Claude accounts on disk — no credential copying needed.
+
+---
+
+## 2. Adding & Organizing Accounts
+
+Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
+
+1. Choose the provider (**Claude Code**, **Codex**, **Antigravity**, or **OpenCode Ultra**).
+2. Choose how to enroll:
+   - **Browser Login (Recommended):** Opens the official login command in a VS Code terminal without overwriting your active account.
+   - **Save Current Login:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
+   - **Setup-Token or API Key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
+
+> **Antigravity on Windows:** Upstream `ccswap` currently supports native Antigravity switching on **macOS Keychain** or **Linux/SSH file backends** only.
+
+### Organizing Accounts (`⋯` Menu)
+
+Every account card has a **`⋯`** button grouped into three clear sections:
+
+- **Session:** `VS Code Tab`, `Terminal CLI`, `Claude Desktop` / `Codex Desktop`, `Remote Control (rc)`, `Pin Folder` (map the current workspace folder to this account for isolated `run` sessions).
+- **Rotation:** `Pause Rotation` / `Resume Rotation`, `Move to Standby` / `Make Regular`, `Switch Threshold` (per-account override, 40–99.9%), `Priority Tier` (0–1000 for priority strategy).
+- **Account:** `Set Alias` / `Edit Alias`, `Clear Alias`, `Change Slot #`, `Re-authenticate`, `Redeem Reset` (banked resets), and `Remove Account` (modal-confirmed).
+
+---
+
+## 3. Quotas & the 7-Day Weekly Reset Timeline
+
+- **Battery-Style Bars:** Progress bars always represent **remaining capacity**, draining from full (green) → amber → orange → empty red border (`100%` used / `0%` left). Single-window plans (such as Weekly-only plans with no `5h` window) automatically span full width.
+- **`View: Used` / `View: Left`:** Toggle percentage labels anytime without changing bar direction.
+- **Pace Warning (`!`):** Appears when current usage is ahead of pace for that reset window.
+- **Resets in the next 7 days:** Located below the account groups in the **Accounts** tab. Shows every account with a weekly reset in the next 7 days on a unified `now` → `+7 days` axis with daily tick marks:
+  - Sorted soonest-first (`in 1h 25m`, `in 11h 20m`, `in 3d 5h`, …).
+  - Active account row is highlighted with a **blue ring** and blue-bordered slot badge.
+  - Right column displays `% left` (red when `0% left`).
+  - **Click any non-active row** to switch straight to that account.
+
+---
+
+## 4. Manual Switching, Auto-Switch & Queue Order
+
+- **Manual Switch:** Click **`Use`** on any card, **`Swap`** in the compact Explorer view, **`Switch Best`** in the top bar, or run `SwapDeck: Switch Account` / `SwapDeck: Switch to Best Account`.
+- **Auto-Switch Toggle:** Starts **OFF by default**. Turn it ON to monitor quota in the background and rotate before limits fill.
+  - The top bar and account badges show the exact upcoming order (**`Next #1`**, **`Queue #2`**), mirrored in the **Auto → Switch Order** card.
+- **Auto-Switch Rules (Auto tab):** Plain-English controls for `5-Hour Limit`, `Weekly / Model Limit`, `Pick Next Account By` (`best`, `consume-first`, `weekly-first`, `priority-consume-first`), `Check Every`, `Switch Cooldown`, `Watched Models`, and `API-Key Fallback`.
+- **Safe Testing:**
+  - **Preview Decision (Safe — No Switch):** Runs `auto --once --dry-run --json` and tells you what Auto-Switch *would* do without changing your active account.
+  - **Check & Switch Now:** Runs `auto --once --json` once right now.
+
+---
+
+## 5. Opening Sessions Anywhere (`Open ▾`)
+
+Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer view) to choose where to launch:
+
+| Target | What It Does |
+| --- | --- |
+| **VS Code Tab** | Switches active account if needed and opens a new **Claude Code** (`anthropic.claude-code`) or **Codex** (`openai.chatgpt`) tab inside VS Code. |
+| **Terminal CLI** | Runs an isolated `ccswap [provider] run <N>` session in a VS Code terminal, tracked under **Running Instances** with 1-click **Focus**. |
+| **Remote Control** | Starts Claude Code Remote Control (`rc`) in a tracked terminal. |
+| **Claude Desktop / Codex Desktop** | Launches the Desktop app with an isolated `--user-data-dir` profile for that account. Automatically detects per-user installs, Windows Store/MSIX `WindowsApps` aliases, and macOS `.app` bundles. |
+| **Antigravity IDE** | Opens an Antigravity window in the current workspace. |
+
+### Why Desktop Apps Ask You to Sign In Once
+
+Desktop apps (**Claude Desktop** and **ChatGPT / Codex Desktop**) store their login inside separate browser cookies rather than sharing the CLI OAuth token. SwapDeck launches each account with its own isolated profile folder (MSIX-safe on Windows: `%LOCALAPPDATA%\Claude-Data\SwapDeck\account-<N>` and `%LOCALAPPDATA%\OpenAI\SwapDeck\account-<N>`). Sign in **once per account** in the new Desktop window and it stays signed in every time you open it afterward.
+
+### App Not Auto-Detected?
+
+If SwapDeck cannot find a Desktop executable automatically, it offers three quick choices:
+1. **Search Installed Apps...** — Lists Start Menu / MSIX apps (Windows `Get-StartApps`) or `/Applications` (macOS).
+2. **Browse for Executable…** — Standard file picker.
+3. **Paste Path…** — Paste a full path or `shell:AppsFolder\<AppID>`.
+
+Saved paths are stored per-machine (`ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, `ccswap.agyDesktopPath`).
+
+---
+
+## 6. Notifications & Activity History
+
+SwapDeck keeps the panel calm by default:
+
+- Routine actions (switching accounts, toggling Auto-Switch, changing aliases) are recorded quietly inside **System → Recent Activity** without popping banner toasts.
+- Errors and requested info (update checks, first-time Desktop sign-in notice) appear in a single top strip with one-click dismiss (`×`) and automatic fade-out for non-errors.
+- Turn on **`ccswap.showActionToasts`** in Settings if you prefer banner toasts for routine actions too.
+
+---
+
+## 7. Using SwapDeck on Another Device or WSL
+
+1. **Install the `.vsix` on the target machine/WSL:**
+   ```bash
+   code --install-extension ccswap-vscode-0.6.0.vsix --force
+   ```
+2. **Install or verify the CLI backend** inside that machine/WSL directly from **SwapDeck Setup** or **System → CLI Backend**.
+3. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
+4. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.
+
+---
+
+## 8. Publishing & Updating on the VS Code Marketplace
+
+1. **Create a publisher** on the [Visual Studio Marketplace Manage page](https://marketplace.visualstudio.com/manage) and generate an Azure DevOps **Personal Access Token (PAT)** with **Marketplace → Manage** scope.
+2. **Update `package.json` metadata** before publishing:
+   - Replace `"publisher": "ccswap-tools"` with your real publisher ID.
+   - Add `"repository"`, `"bugs"`, and `"homepage"` pointing to your GitHub repo.
+3. **Install dependencies & publish:**
+   ```bash
+   npm install
+   npm run typecheck
+   npm test
+   npx @vscode/vsce login <your-publisher-id>
+   npx @vscode/vsce publish
+   ```
+4. **Pushing future updates:**
+   - Bump `"version"` in `package.json`, add notes to `CHANGELOG.md`, and run `npx @vscode/vsce publish` (or `npx @vscode/vsce publish patch` / `minor`).
+   - Users on VS Code receive updates automatically.
+5. **Open VSX (Cursor / Windsurf / VSCodium):**
+   - Publish the same `.vsix` with `npx ovsx publish ccswap-vscode-0.6.0.vsix -p <OPEN_VSX_TOKEN>`.
+6. **GitHub Releases (no store account needed):**
+   - Attach `ccswap-vscode-<version>.vsix` to a GitHub Release; anyone can install it via `code --install-extension`.

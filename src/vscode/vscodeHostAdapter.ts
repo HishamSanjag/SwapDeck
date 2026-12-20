@@ -1,0 +1,240 @@
+import * as vscode from 'vscode';
+import { redactSecrets } from '../core/redactor.ts';
+import type {
+  DesktopAppProvider,
+  ExtensionConfig,
+  HostToWebviewMessage,
+  QuotaDisplayMode,
+  SortOrder,
+  StatusBarSummary,
+} from '../core/types.ts';
+import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../host/hostAdapter.ts';
+import type { StatusBarController } from './statusBar.ts';
+
+export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
+  private readonly output: vscode.OutputChannel;
+  private readonly statusBar: StatusBarController;
+  private readonly extensionVersion: string;
+  private readonly postListeners = new Set<(message: HostToWebviewMessage) => void>();
+  private readonly trackedTerminals = new Map<string, { terminal: vscode.Terminal; onClosed?: () => void }>();
+  private readonly terminalCloseSub: vscode.Disposable;
+  private terminalSeq = 0;
+  private onOpenSetup: (() => void) | null = null;
+  private onCloseSetup: (() => void) | null = null;
+
+  constructor(statusBar: StatusBarController, extensionVersion: string) {
+    this.output = vscode.window.createOutputChannel('SwapDeck');
+    this.statusBar = statusBar;
+    this.extensionVersion = extensionVersion;
+    this.terminalCloseSub = vscode.window.onDidCloseTerminal((closed) => {
+      for (const [id, entry] of this.trackedTerminals.entries()) {
+        if (entry.terminal === closed) {
+          this.trackedTerminals.delete(id);
+          entry.onClosed?.();
+        }
+      }
+    });
+  }
+
+  getExtensionVersion(): string {
+    return this.extensionVersion;
+  }
+
+  getWorkspaceFolder(): string | null {
+    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null;
+  }
+
+  addPostMessageListener(fn: (message: HostToWebviewMessage) => void): () => void {
+    this.postListeners.add(fn);
+    return () => {
+      this.postListeners.delete(fn);
+    };
+  }
+
+  setPostMessage(fn: ((message: HostToWebviewMessage) => void) | null): void {
+    this.postFn = fn;
+  }
+
+  getConfig(): ExtensionConfig {
+    const cfg = vscode.workspace.getConfiguration('ccswap');
+    const quotaDisplay = cfg.get<string>('quotaDisplay', 'used');
+    const sortOrder = cfg.get<string>('sortOrder', 'usable-first');
+    return {
+      executablePath: cfg.get<string>('executablePath', '').trim(),
+      claudeDesktopPath: cfg.get<string>('claudeDesktopPath', '').trim(),
+      codexDesktopPath: cfg.get<string>('codexDesktopPath', '').trim(),
+      agyDesktopPath: cfg.get<string>('agyDesktopPath', '').trim(),
+      autoRefreshSeconds: cfg.get<number>('autoRefreshSeconds', 60),
+      quotaDisplay: quotaDisplay === 'remaining' ? 'remaining' : ('used' as QuotaDisplayMode),
+      sortOrder:
+        sortOrder === 'default' || sortOrder === 'reset' ? sortOrder : ('usable-first' as SortOrder),
+      confirmBeforeSwitch: cfg.get<boolean>('confirmBeforeSwitch', false),
+      showStatusBar: cfg.get<boolean>('showStatusBar', true),
+      includeTokenStatus: cfg.get<boolean>('includeTokenStatus', false),
+      simulateFreshInstall: cfg.get<boolean>('simulateFreshInstall', false),
+      showActionToasts: cfg.get<boolean>('showActionToasts', false),
+    };
+  }
+
+  async setExecutablePath(executablePath: string): Promise<void> {
+    await vscode.workspace
+      .getConfiguration('ccswap')
+      .update('executablePath', executablePath, vscode.ConfigurationTarget.Global);
+  }
+
+  async setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void> {
+    const key =
+      provider === 'codex'
+        ? 'codexDesktopPath'
+        : provider === 'agy'
+          ? 'agyDesktopPath'
+          : 'claudeDesktopPath';
+    await vscode.workspace
+      .getConfiguration('ccswap')
+      .update(key, executablePath, vscode.ConfigurationTarget.Global);
+  }
+
+  async pickExecutableFile(title: string): Promise<string | undefined> {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      title,
+      openLabel: 'Select Executable',
+      filters:
+        process.platform === 'win32'
+          ? { Executables: ['exe', 'cmd', 'bat'], 'All Files': ['*'] }
+          : undefined,
+    });
+    return uris?.[0]?.fsPath;
+  }
+
+  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean } {
+    return {
+      claudeCodeExt: Boolean(vscode.extensions?.getExtension?.('anthropic.claude-code')),
+      codexExt: Boolean(vscode.extensions?.getExtension?.('openai.chatgpt')),
+    };
+  }
+
+  async openIdeSession(provider: 'claude' | 'codex'): Promise<boolean> {
+    const commands =
+      provider === 'codex'
+        ? ['chatgpt.newCodexPanel', 'chatgpt.openSidebar', 'chatgpt.newChat']
+        : ['claude-vscode.editor.open', 'claude-vscode.newConversation', 'claude-vscode.sidebar.open'];
+    for (const cmd of commands) {
+      try {
+        await vscode.commands.executeCommand(cmd);
+        return true;
+      } catch {
+        continue;
+      }
+    }
+    return false;
+  }
+
+  postMessage(message: HostToWebviewMessage): void {
+    for (const listener of this.postListeners) {
+      listener(message);
+    }
+  }
+
+  showInfo(message: string): void {
+    void vscode.window.showInformationMessage(redactSecrets(message));
+  }
+
+  showWarning(message: string): void {
+    void vscode.window.showWarningMessage(redactSecrets(message));
+  }
+
+  showError(message: string): void {
+    void vscode.window.showErrorMessage(redactSecrets(message));
+  }
+
+  async confirmModal(message: string, detail: string, confirmLabel: string): Promise<boolean> {
+    const choice = await vscode.window.showWarningMessage(
+      redactSecrets(message),
+      { modal: true, detail: redactSecrets(detail) },
+      confirmLabel,
+    );
+    return choice === confirmLabel;
+  }
+
+  async promptInput(options: PromptInputOptions): Promise<string | undefined> {
+    return vscode.window.showInputBox({
+      prompt: options.prompt,
+      placeHolder: options.placeHolder,
+      value: options.value,
+      password: options.password,
+      ignoreFocusOut: true,
+      validateInput: options.validateInput,
+    });
+  }
+
+  async pickQuickItem(items: QuickPickOption[], placeHolder: string): Promise<string | undefined> {
+    const picked = await vscode.window.showQuickPick(items, {
+      placeHolder,
+      ignoreFocusOut: true,
+    });
+    return picked?.value;
+  }
+
+  runInTerminal(title: string, command: string, args: string[], onClosed?: () => void): string {
+    this.terminalSeq += 1;
+    const id = `term-${this.terminalSeq}`;
+    const terminal = vscode.window.createTerminal({
+      name: title,
+      shellPath: command,
+      shellArgs: args,
+    });
+    this.trackedTerminals.set(id, { terminal, onClosed });
+    terminal.show(true);
+    return id;
+  }
+
+  focusTerminal(id: string): void {
+    const entry = this.trackedTerminals.get(id);
+    if (entry) {
+      entry.terminal.show(true);
+    }
+  }
+
+  log(level: 'info' | 'warn' | 'error', message: string): void {
+    const ts = new Date().toISOString();
+    this.output.appendLine(`[${ts}] [${level.toUpperCase()}] ${redactSecrets(message)}`);
+  }
+
+  updateStatusBar(summary: StatusBarSummary): void {
+    this.statusBar.update(summary);
+  }
+
+  setSetupHandlers(onOpen: () => void, onClose: () => void): void {
+    this.onOpenSetup = onOpen;
+    this.onCloseSetup = onClose;
+  }
+
+  openFullPanel(): void {
+    void vscode.commands.executeCommand('workbench.view.extension.ccswap');
+  }
+
+  openSetupGuide(): void {
+    this.onOpenSetup?.();
+  }
+
+  closeSetupGuide(): void {
+    this.onCloseSetup?.();
+  }
+
+  openSettings(): void {
+    void vscode.commands.executeCommand('workbench.action.openSettings', 'ccswap');
+  }
+
+  openOutput(): void {
+    this.output.show(true);
+  }
+
+  dispose(): void {
+    this.terminalCloseSub.dispose();
+    this.trackedTerminals.clear();
+    this.output.dispose();
+  }
+}

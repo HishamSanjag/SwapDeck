@@ -1,0 +1,49 @@
+{
+  "claude": { "schemaVersion": 1, "activeAccountNumber": 1, "accounts": [] },
+  "codex": null,
+  "providers": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best"],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": false,
+        "sessionMode": true
+      },
+      "activeAccountNumber": 1,
+      "error": null,
+      "accounts": [
+        {
+          "number": 1,
+          "email": "ok@example.com",
+          "active": true,
+          "usageStatus": "ok",
+          "windowsSource": "usage",
+          "windows": [{ "id": "5h", "label": "5h", "pct": 15.0, "durationS": 18000, "scope": null }]
+        }
+      ]
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "schemaVersion": 1,
+      "capabilities": {
+        "switch": true,
+        "strategies": ["best"],
+        "disable": true,
+        "standby": true,
+        "autoSwitch": true,
+        "restartAfterSwitch": true,
+        "sessionMode": true
+      },
+      "activeAccountNumber": null,
+      "error": "Failed to read Codex snapshot (sk-ant-oat01-secretshouldberedacted)",
+      "accounts": []
+    }
+  ]
+}

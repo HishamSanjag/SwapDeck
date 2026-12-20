@@ -1,0 +1,560 @@
+export type QuotaDisplayMode = 'used' | 'remaining';
+export type SortOrder = 'default' | 'usable-first' | 'reset';
+export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
+export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app';
+export type DesktopAppProvider = 'claude' | 'codex' | 'agy';
+
+export interface AvailableSessionLaunchers {
+  claudeCodeExt: boolean;
+  codexExt: boolean;
+  claudeDesktop: boolean;
+  codexDesktop: boolean;
+  agyApp: boolean;
+}
+
+export type BinaryKind = 'ccswap' | 'claude-swap' | 'cswap' | 'custom';
+export type CliBackendId = 'ccswap' | 'claude-swap';
+export type PackageManagerKind = 'uv' | 'pipx' | null;
+export type AiToolId = 'claude' | 'codex';
+
+export interface AiToolStatus {
+  id: AiToolId;
+  name: string;
+  installed: boolean;
+  path: string | null;
+  installCommand: string;
+}
+
+export interface CliBackendStatus {
+  id: CliBackendId;
+  name: string;
+  tagline: string;
+  repoUrl: string;
+  recommended: boolean;
+  installed: boolean;
+  active: boolean;
+  path: string | null;
+  version: string | null;
+}
+
+export interface InstallBackendPlan {
+  backend: CliBackendId;
+  canInstall: boolean;
+  packageManager: PackageManagerKind;
+  command: string;
+  args: string[];
+  displayCommand: string;
+  reason: string;
+}
+
+export type CompatibilityTier =
+  | 'tested'
+  | 'legacy-compatible'
+  | 'forward-unverified'
+  | 'unsupported-schema'
+  | 'unknown';
+
+export interface ParsedVersion {
+  raw: string;
+  release: number[];
+  preRank: number;
+  preNumber: number;
+}
+
+export interface DetectedBinary {
+  path: string;
+  kind: BinaryKind;
+  isLegacyBinary: boolean;
+  source: 'configured' | 'path' | 'known-location';
+}
+
+export interface QuotaWindowScope {
+  model?: string;
+  group?: string;
+  bucket?: string;
+}
+
+export interface QuotaWindow {
+  id: string;
+  label: string;
+  pct: number | null;
+  resetsAt?: string | null;
+  countdown?: string | null;
+  clock?: string | null;
+  durationS?: number | null;
+  scope?: QuotaWindowScope | null;
+  expectedPct?: number | null;
+  aheadOfPace?: boolean | null;
+  projectedExhaustionAt?: string | null;
+  willLastToReset?: boolean | null;
+  share?: number | null;
+  probeAfter?: string | null;
+}
+
+export interface UsePlan {
+  state: 'use-now' | 'waiting' | 'blocked' | 'unused' | 'later' | string;
+  until: string | null;
+  unusedPct: number | null;
+}
+
+export interface SpendInfo {
+  used?: number | null;
+  limit?: number | null;
+  pct?: number | null;
+  currency?: string | null;
+  limitReached?: boolean;
+  unlimited?: boolean;
+}
+
+export interface SpendOffInfo {
+  reason?: string;
+  userDisabled?: boolean;
+}
+
+export interface ResetCredits {
+  available: number;
+  earliestExpiresAt?: string | null;
+}
+
+export interface EarlyResetInfo {
+  window: string;
+  due?: number | string | null;
+  seenAt?: number | string | null;
+}
+
+export interface CodexSessionInfo {
+  state: 'absent' | 'idle' | 'live' | 'uncertain' | 'stale' | 'conflict' | string;
+  capturePending: boolean;
+  runCount: number;
+  shared: boolean;
+}
+
+export interface TokenDiagnostics {
+  source?: string;
+  status?: string;
+  expiresAt?: string;
+  [key: string]: unknown;
+}
+
+export interface AccountRow {
+  number: number;
+  email: string;
+  alias?: string;
+  organizationName?: string;
+  authMode?: string;
+  planType?: string;
+  planLabel?: string;
+  planExpired?: boolean;
+  threshold?: number | null;
+  usableAt?: string | null;
+  label?: string;
+  active: boolean;
+  disabled: boolean;
+  standby: boolean;
+  usageStatus: string;
+  windows: QuotaWindow[];
+  windowsSource: 'usage' | 'lastGood' | null;
+  binding?: string | null;
+  usePlan?: UsePlan | null;
+  spend?: SpendInfo | null;
+  spendOff?: SpendOffInfo | null;
+  credits?: number | string | null;
+  creditAllowance?: number | string | null;
+  resetCredits?: ResetCredits | null;
+  earlyResets?: EarlyResetInfo[];
+  session?: CodexSessionInfo | null;
+  usageFetchedAt?: string | null;
+  usageAgeSeconds?: number | null;
+  lastGoodFetchedAt?: string | null;
+  lastGoodAgeSeconds?: number | null;
+  usageError?: string | null;
+  usageRetryAt?: string | null;
+  usageNextPollAt?: string | null;
+  usageLast429At?: string | null;
+  usageBackoffUntil?: string | null;
+  loginExpiresAt?: string | null;
+  liveSession?: boolean;
+  learnedCapUsd?: number | null;
+  resetsAt?: string | null;
+  tokens30d?: Record<string, number> | null;
+  tokenStatus?: TokenDiagnostics | null;
+  error?: string | null;
+}
+
+export interface ProviderCapabilities {
+  switch: boolean;
+  strategies: string[];
+  disable: boolean;
+  standby: boolean;
+  autoSwitch: boolean;
+  restartAfterSwitch: boolean;
+  sessionMode: boolean;
+}
+
+export interface ProviderSnapshot {
+  id: string;
+  label: string;
+  schemaVersion: number;
+  capabilities: ProviderCapabilities;
+  activeAccountNumber: number | null;
+  accounts: AccountRow[];
+  error: string | null;
+}
+
+export type ListPayloadFormat = 'providers-array' | 'merged-keys' | 'legacy-bare';
+
+export interface ListSnapshot {
+  format: ListPayloadFormat;
+  schemaVersion: number;
+  providers: ProviderSnapshot[];
+  partialError: boolean;
+  fetchedAt: string;
+}
+
+export interface StatusSnapshot {
+  schemaVersion: number;
+  provider: string;
+  activeAccountNumber: number | null;
+  account: AccountRow | null;
+  sessions?: Array<{ number: number; session: CodexSessionInfo }>;
+  rawError?: string | null;
+}
+
+export interface SwitchResult {
+  schemaVersion: number;
+  switched: boolean;
+  from: number | string | null;
+  to: number | string | null;
+  reason?: string | null;
+  message?: string | null;
+  restartRequired?: boolean;
+}
+
+export interface HistoryProjection {
+  provider: string;
+  accountNumber: number;
+  window: string;
+  latestPct: number | null;
+  resetsAt?: string | null;
+  ratePerDay?: number | null;
+  projectedFullAt?: string | null;
+  willHitBeforeReset?: boolean | null;
+  summary?: string | null;
+  points: Array<{ ts: string; pct: number }>;
+}
+
+export interface HistorySnapshot {
+  schemaVersion: number;
+  days: number;
+  projections: HistoryProjection[];
+  rowCount: number;
+}
+
+export interface ConfigEntry {
+  key: string;
+  value: unknown;
+  displayValue: string;
+  isSet: boolean;
+  group: string;
+  source?: string;
+}
+
+export interface ConfigSnapshot {
+  schemaVersion: number;
+  entries: ConfigEntry[];
+  unrecognizedKeys: string[];
+  format: 'json' | 'text';
+}
+
+export interface AutoEvent {
+  schemaVersion: number;
+  event: string;
+  ts?: string;
+  provider?: string;
+  message?: string;
+  from?: number | string;
+  to?: number | string;
+  account?: number | string;
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface AutoOnceResult {
+  provider: string;
+  dryRun: boolean;
+  exitCode: number;
+  outcome: 'switched' | 'no-action' | 'blocked' | 'error';
+  events: AutoEvent[];
+  errorMessage?: string | null;
+}
+
+export interface TokenStatsSnapshot {
+  hours: number;
+  summary: string;
+  totals: Record<string, number> | null;
+  format: 'json' | 'text';
+}
+
+export interface DesktopWindowEntry {
+  label: string;
+  accountHint?: string;
+  open: boolean;
+  detail: string;
+  rawLine: string;
+}
+
+export interface TrackedTerminalInstance {
+  id: string;
+  kind: 'session' | 'remote-control';
+  provider: string;
+  accountNumber: number;
+  label: string;
+  startedAt: string;
+}
+
+export interface UnclaimedEntry {
+  id: string;
+  slot?: number | string;
+  reason?: string;
+  rawLine: string;
+}
+
+export interface CliCapabilities {
+  list: boolean;
+  status: boolean;
+  switch: boolean;
+  switchStrategies: string[];
+  add: boolean;
+  addTokenStdin: boolean;
+  remove: boolean;
+  disableEnable: boolean;
+  standby: boolean;
+  alias: boolean;
+  move: boolean;
+  relogin: boolean;
+  login: boolean;
+  runSession: boolean;
+  rc: boolean;
+  auto: boolean;
+  config: boolean;
+  configJson: boolean;
+  history: boolean;
+  tokens: boolean;
+  threshold: boolean;
+  priority: boolean;
+  map: boolean;
+  desktop: boolean;
+  unclaimed: boolean;
+  hub: boolean;
+  guard: boolean;
+  upgrade: boolean;
+  codex: boolean;
+  codexRedeemReset: boolean;
+  agy: boolean;
+  opencodeUltra: boolean;
+  sortFlag: boolean;
+  usableFirstFlag: boolean;
+  tokenStatusFlag: boolean;
+  providers: Record<string, ProviderCapabilities>;
+}
+
+export interface CompatibilityGap {
+  id: string;
+  severity: 'info' | 'warning' | 'limitation';
+  title: string;
+  detail: string;
+}
+
+export interface CompatibilityReport {
+  binary: DetectedBinary;
+  versionRaw: string;
+  parsedVersion: ParsedVersion | null;
+  schemaVersion: number | null;
+  tier: CompatibilityTier;
+  tierLabel: string;
+  platform: NodeJS.Platform;
+  capabilities: CliCapabilities;
+  notices: string[];
+  gaps: CompatibilityGap[];
+  probedAt: string;
+}
+
+export interface UpdatePlan {
+  currentVersion: string;
+  binary: DetectedBinary;
+  platform: NodeJS.Platform;
+  canRunDirectly: boolean;
+  command: string;
+  args: string[];
+  displayCommand: string;
+  reason: string;
+  legacyMigrationNote?: string | null;
+  heldBackNotice?: string | null;
+}
+
+export interface UpdateExecutionResult {
+  success: boolean;
+  beforeVersion: string;
+  afterVersion: string | null;
+  changed: boolean;
+  command: string;
+  output: string;
+  error?: string | null;
+}
+
+export interface CliErrorEnvelope {
+  type?: string;
+  code?: string;
+  message: string;
+  disposition?: string;
+}
+
+export interface ExtensionConfig {
+  executablePath: string;
+  claudeDesktopPath?: string;
+  codexDesktopPath?: string;
+  agyDesktopPath?: string;
+  autoRefreshSeconds: number;
+  quotaDisplay: QuotaDisplayMode;
+  sortOrder: SortOrder;
+  confirmBeforeSwitch: boolean;
+  showStatusBar: boolean;
+  includeTokenStatus: boolean;
+  simulateFreshInstall?: boolean;
+  showActionToasts?: boolean;
+}
+
+export interface StatusBarSummary {
+  text: string;
+  tooltip: string;
+  state: 'ok' | 'warning' | 'error' | 'idle';
+}
+
+export interface SidebarNotice {
+  id: string;
+  severity: 'info' | 'warning' | 'error' | 'success';
+  message: string;
+  quiet?: boolean;
+}
+
+export interface AutoSwitchLiveState {
+  running: boolean;
+  provider: string | null;
+  startedAt: string | null;
+  lastEvent: AutoEvent | null;
+  lastMessage: string | null;
+  pid: number | null;
+}
+
+export interface AutoSwitchQueueItem {
+  rank: number;
+  accountNumber: number;
+  label: string;
+  standby: boolean;
+  headroomPct: number | null;
+  reason: string;
+}
+
+export interface AutoSwitchQueue {
+  strategy: string;
+  provider: string;
+  items: AutoSwitchQueueItem[];
+}
+
+export interface SidebarState {
+  extensionVersion: string;
+  activeTab: SidebarTab;
+  selectedProvider: string;
+  quotaDisplay: QuotaDisplayMode;
+  sortOrder: SortOrder;
+  loading: boolean;
+  busyAction: string | null;
+  binaryMissing: boolean;
+  lastError: string | null;
+  notices: SidebarNotice[];
+  autoSwitch: AutoSwitchLiveState;
+  autoQueue: AutoSwitchQueue | null;
+  compatibility: CompatibilityReport | null;
+  snapshot: ListSnapshot | null;
+  history: HistorySnapshot | null;
+  historyDays: number;
+  tokenStats: TokenStatsSnapshot | null;
+  tokenStatsHours: number;
+  workspaceFolder: string | null;
+  desktopWindows: DesktopWindowEntry[];
+  trackedInstances: TrackedTerminalInstance[];
+  availableBackends: CliBackendStatus[];
+  aiTools: AiToolStatus[];
+  packageManager: PackageManagerKind;
+  sessionLaunchers: AvailableSessionLaunchers;
+  config: ConfigSnapshot | null;
+  lastAutoResult: AutoOnceResult | null;
+  unclaimed: UnclaimedEntry[];
+  hubStatus: string | null;
+  guardStatus: string | null;
+  updatePlan: UpdatePlan | null;
+  lastUpdateResult: UpdateExecutionResult | null;
+  lastRefreshedAt: string | null;
+}
+
+export type WebviewToHostMessage =
+  | { type: 'ready' }
+  | { type: 'refresh' }
+  | { type: 'selectTab'; tab: SidebarTab }
+  | { type: 'selectProvider'; providerId: string }
+  | { type: 'setSortOrder'; sortOrder: SortOrder }
+  | { type: 'setQuotaDisplay'; quotaDisplay: QuotaDisplayMode }
+  | { type: 'dismissNotice'; id: string }
+  | { type: 'clearNotices' }
+  | { type: 'toggleAutoSwitch'; provider: string; enabled: boolean }
+  | { type: 'switchAccount'; provider: string; accountNumber: number; label: string }
+  | { type: 'switchStrategy'; provider: string; strategy: string }
+  | { type: 'toggleDisable'; provider: string; accountNumber: number; disable: boolean; label: string }
+  | { type: 'toggleStandby'; provider: string; accountNumber: number; standby: boolean; label: string }
+  | { type: 'setAlias'; accountNumber: number; currentAlias?: string; label: string }
+  | { type: 'unsetAlias'; accountNumber: number; label: string }
+  | { type: 'moveAccount'; accountNumber: number; label: string }
+  | { type: 'addCurrentAccount'; provider: string }
+  | { type: 'addTokenAccount' }
+  | { type: 'removeAccount'; provider: string; accountNumber: number; label: string }
+  | { type: 'reloginAccount'; accountNumber: number; label: string }
+  | { type: 'loginAccount'; provider: string }
+  | { type: 'runSession'; provider: string; accountNumber: number; label: string }
+  | { type: 'launchRemoteControl'; accountNumber: number; label: string }
+  | { type: 'openSession'; provider: string; accountNumber: number; label: string; target: SessionLaunchTarget }
+  | { type: 'openSessionPicker'; provider: string; accountNumber: number; label: string }
+  | { type: 'refreshInstances' }
+  | { type: 'focusTrackedInstance'; id: string }
+  | { type: 'redeemCodexReset'; accountNumber: number; label: string }
+  | { type: 'runAutoOnce'; provider: string; dryRun: boolean }
+  | { type: 'loadHistory'; days: number; provider?: string }
+  | { type: 'loadTokenStats'; hours: number }
+  | { type: 'setAccountThreshold'; accountNumber: number; label: string }
+  | { type: 'unsetAccountThreshold'; accountNumber: number; label: string }
+  | { type: 'setAccountPriority'; accountNumber: number; label: string }
+  | { type: 'unsetAccountPriority'; accountNumber: number; label: string }
+  | { type: 'mapWorkspaceToAccount'; accountNumber: number; label: string }
+  | { type: 'unmapWorkspace' }
+  | { type: 'openDesktopWindow'; accountNumber: number; label: string }
+  | { type: 'loadConfig' }
+  | { type: 'setConfig'; key: string; currentValue: string }
+  | { type: 'setConfigDirect'; key: string; value: string }
+  | { type: 'unsetConfig'; key: string }
+  | { type: 'loadDiagnostics' }
+  | { type: 'purgeUnclaimed'; id: string }
+  | { type: 'checkAndUpgradeTool' }
+  | { type: 'selectCliBackend'; backend: 'auto' | CliBackendId }
+  | { type: 'installCliBackend'; backend: CliBackendId }
+  | { type: 'installBothBackends' }
+  | { type: 'installAiTool'; tool: AiToolId }
+  | { type: 'installUv' }
+  | { type: 'openFullPanel' }
+  | { type: 'openSetupGuide' }
+  | { type: 'finishOnboarding' }
+  | { type: 'openSettings' }
+  | { type: 'openOutput' };
+
+export type HostToWebviewMessage = {
+  type: 'state';
+  state: SidebarState;
+};

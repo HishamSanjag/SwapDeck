@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to **SwapDeck — AI Account Switcher** (`ccswap-tools.ccswap-vscode`) are documented here.
+
+## [0.6.0] — 2026-12-20
+
+### Added
+- **1-click `?` Guide button** in the header to open the **SwapDeck Setup & Quick Guide** from any tab.
+- **Complete `GUIDE.md`** covering first-run setup, account organization, 7-day reset timeline, Auto-Switch queue, `Open ▾` session launching, Desktop profile isolation, multi-device/WSL usage, and Marketplace publishing.
+- **Live 7-Day Reset Timeline preview** inside the **SwapDeck Setup** welcome showcase and a 4-step **Quick Usage Guide** on Step 5.
+- **Full `CHANGELOG.md` bundled into the VSIX** (`Microsoft.VisualStudio.Services.Content.Changelog` asset) and `assets/**` added to `.vscodeignore`.
+- **Refreshed `v0.6.0` screenshots** in `assets/screenshots/`, including the new `setup-guide.png` and updated `hero-showcase.png` showing the 7-day reset ruler.
+
+### Changed
+- Updated Marketplace categories to `["AI", "Other"]` and refreshed `README.md` & `COMPATIBILITY.md` for `v0.6.0` and `ccswap v1.10.0`.
+- `scripts/capture-screenshots.mjs` now preserves the custom `resources/icon.png` instead of overwriting it.
+
+## [0.5.5] — 2026-12-20
+
+### Fixed
+- **Redesigned "Resets in the next 7 days" timeline** to remove SVG circle distortion (uses percentage `x` coordinates with fixed pixel `y`/radii), align all rows and axis labels on a unified `subgrid`, match reference mint/amber/coral dot colors, add a hollow `#3b8eea` active ring, and keep `% left` visible down to `210px`.
+- **Quieter notifications by default:** added `ccswap.showActionToasts` (default `false`); routine action notices stay in **System → Recent Activity**, duplicate corner popups were removed for panel actions, non-error toasts auto-dismiss (`3.2s` info/success, `5.5s` warning), and `×` hides the toast slot in one click.
+
+## [0.5.4] — 2026-12-20
+
+### Added
+- **7-Day Weekly Reset Timeline** card below account groups in the **Accounts** tab with click-to-switch support.
+- **`ccswap.simulateFreshInstall` preview setting** (and `SWAPDECK_SIMULATE_FRESH=1`) to test the zero-CLI first-run setup flow directly on Windows without WSL.
+
+## [0.5.0 – 0.5.3] — 2026-12-20
+
+### Added
+- **Interactive `SwapDeck Setup` Welcome & 5-Step Interview tab** (`Your Tools`, `Preferences`, `Engine`, `AI CLIs`, `Launch`) with horizontal stepper rail, live sidebar preview card, and 1-click auto-open on first install (`swapdeck.onboardingShown`).
+- **AI CLI detection & install actions** (`claude` / `codex`), plus `installBothBackends` and `installUv`.
+- **Redesigned monochrome Activity Bar icon** (`resources/ccswap-icon.svg`: fanned card deck + AI spark + swap arc).
+- **Cross-OS path safety:** `isForeignOsPath()` and `"scope": "machine-overridable"` prevent synced Windows paths from breaking Linux/WSL setups.
+
+## [0.4.0 – 0.4.2] — 2026-12-20
+
+### Added
+- **Unified `Open ▾` session launcher** across all providers: VS Code Tabs (`anthropic.claude-code`, `openai.chatgpt`), isolated CLI terminals (`run` / `rc`), and isolated Desktop app profiles.
+- **Multi-install Desktop detection:** Windows Squirrel, Windows Store/MSIX `WindowsApps` aliases (`fs.lstatSync` reparse-point check), macOS `.app`, and custom path settings.
+- **Interactive app fallback picker:** `Search Installed Apps...` (`Get-StartApps` / `/Applications`, supporting `shell:AppsFolder\<AppID>`), **Browse for Executable…**, and **Paste Path…**.
+- **First-time Desktop sign-in notice** explaining separate browser cookie storage per profile.
+
+## [0.3.0 – 0.3.4] — 2026-12-20
+
+### Added
+- **Rebrand to SwapDeck — AI Account Switcher** with custom `256×256` icon (`resources/icon.png`).
+- **Single-window full-width layout** for Weekly-only plans (no `5h` window).
+- **Cross-engine Claude Desktop delegation** so `ccswap` users can launch Desktop windows via installed `claude-swap`.
+- **Wrapping multi-line toast notifications** with `More` / `Less` expand toggle.
+
+## [0.2.7 – 0.2.9] — 2026-12-20
+
+### Added
+- **Auto-Switch Queue / Next-Up Order** (`Next #1`, `Queue #2` badges, top bar preview, and **Auto → Switch Order** card).
+- **Battery-style draining quota bars** (full → empty with red-bordered exhausted state).
+- **Multi-provider `+ Add` picker** (`Claude Code`, `Codex`, `Antigravity`, `OpenCode Ultra`).
+- **Automatic Codex usage refresh** (`ccswap codex usage --json`) and Windows Antigravity compatibility note.
+
+## [0.1.0 – 0.2.6] — 2026-12-20
+
+### Added
+- Initial release of the SwapDeck VS Code Viewer/Controller wrapping both [`errhythm/ccswap`](https://github.com/errhythm/ccswap) and [`realiti4/claude-swap`](https://github.com/realiti4/claude-swap).
+- Dual synchronized views (compact Explorer switcher + full 4-tab Activity Bar panel) + cross-workspace status bar.
+- Capability probing, forward-version tolerance, strict nonce-CSP pure-DOM webview UI, secret redaction, command allowlisting, and offline build/test/VSIX pipeline.

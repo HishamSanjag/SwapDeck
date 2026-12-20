@@ -1,0 +1,46 @@
+{
+  "claude": {
+    "schemaVersion": 1,
+    "activeAccountNumber": 2,
+    "accounts": [
+      {
+        "number": 1,
+        "email": "a@example.com",
+        "active": false,
+        "usageStatus": "ok",
+        "usage": {
+          "fiveHour": { "pct": 10.0, "resetsAt": "2026-12-20T14:00:00Z" },
+          "sevenDay": { "pct": 40.0, "resetsAt": "2026-12-24T08:00:00Z" }
+        }
+      },
+      {
+        "number": 2,
+        "email": "b@example.com",
+        "active": true,
+        "usageStatus": "ok",
+        "usage": {
+          "fiveHour": { "pct": 82.0, "resetsAt": "2026-12-20T12:15:00Z" },
+          "sevenDay": { "pct": 70.0, "resetsAt": "2026-12-23T08:00:00Z" }
+        }
+      }
+    ]
+  },
+  "codex": {
+    "provider": "codex",
+    "schemaVersion": 1,
+    "activeAccountNumber": 1,
+    "accounts": [
+      {
+        "number": 1,
+        "email": "codex@example.com",
+        "authMode": "chatgpt",
+        "planType": "team",
+        "active": true,
+        "usageStatus": "ok",
+        "usage": {
+          "weekly": { "pct": 44.0, "resetsAt": "2026-12-27T00:00:00Z" }
+        }
+      }
+    ]
+  }
+}

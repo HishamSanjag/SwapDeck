@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "days": 7,
+  "rows": [
+    { "ts": "2026-12-18T00:00:00Z", "pct": 20 },
+    { "ts": "2026-12-19T00:00:00Z", "pct": 40 },
+    { "ts": "2026-12-20T00:00:00Z", "pct": 58 }
+  ],
+  "projections": [
+    {
+      "provider": "claude",
+      "accountNumber": 1,
+      "window": "7d",
+      "latestPct": 58,
+      "resetsAt": "2026-12-24T08:00:00Z",
+      "ratePerDay": 19,
+      "willHitBeforeReset": true,
+      "summary": "19%/day, full before reset",
+      "points": [
+        { "ts": "2026-12-18T00:00:00Z", "pct": 20 },
+        { "ts": "2026-12-19T00:00:00Z", "pct": 40 },
+        { "ts": "2026-12-20T00:00:00Z", "pct": 58 }
+      ]
+    }
+  ]
+}
