@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to **SwapDeck — AI Account Switcher** (`ccswap-tools.ccswap-vscode`) are documented here.
+All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
+
+## [1.0.0]
+
+- Prepared the first Marketplace release under `hishamsanjag.swapdeck`. Existing `ccswap.*` settings and commands retain their names.
+- Added author information and a portfolio link to the setup guide and extension listing.
+- If you installed the earlier VSIX, uninstall `ccswap-tools.ccswap-vscode` before installing this version to avoid duplicate commands.
 
 ## [0.6.0] — 2026-12-20
 

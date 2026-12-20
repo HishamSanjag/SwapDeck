@@ -118,9 +118,9 @@ test('compiled dist/extension.js registers full + compact Explorer views, all co
     },
   };
 
-  const originalResolve = (Module as unknown as { _resolveFilename: (...args: unknown[]) => string })._resolveFilename;
+  const originalResolve = (Module as unknown as { _resolveFilename: (request: string, ...args: unknown[]) => string })._resolveFilename;
   const req = createRequire(import.meta.url);
-  (Module as unknown as { _resolveFilename: (...args: unknown[]) => string })._resolveFilename = function (
+  (Module as unknown as { _resolveFilename: (request: string, ...args: unknown[]) => string })._resolveFilename = function (
     request: string,
     ...rest: unknown[]
   ) {
@@ -200,7 +200,7 @@ test('compiled dist/extension.js registers full + compact Explorer views, all co
     }
     assert.ok(disposedCount >= 2);
   } finally {
-    (Module as unknown as { _resolveFilename: (...args: unknown[]) => string })._resolveFilename = originalResolve;
+    (Module as unknown as { _resolveFilename: (request: string, ...args: unknown[]) => string })._resolveFilename = originalResolve;
     delete (Module as unknown as { _cache: Record<string, unknown> })._cache.vscode;
   }
 });

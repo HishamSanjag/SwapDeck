@@ -10,7 +10,7 @@ let controller: SidebarController | null = null;
 
 export function activate(context: vscode.ExtensionContext): void {
   const pkgJson = context.extension?.packageJSON as { version?: unknown } | undefined;
-  const extensionVersion = typeof pkgJson?.version === 'string' ? pkgJson.version : '0.6.0';
+  const extensionVersion = typeof pkgJson?.version === 'string' ? pkgJson.version : '';
   const statusBar = new StatusBarController();
   const adapter = new VscodeHostAdapter(statusBar, extensionVersion);
   const runner = new NodeCliRunner();

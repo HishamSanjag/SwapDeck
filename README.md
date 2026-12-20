@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Extension-v0.6.0-4FA67B?labelColor=173F33" alt="Extension v0.6.0" />
+  <img src="https://img.shields.io/badge/Extension-v1.0.0-4FA67B?labelColor=173F33" alt="Extension v1.0.0" />
   <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
   <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
   <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
@@ -95,7 +95,7 @@ Built to work seamlessly with both upstream projects:
 - **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Ready**, **Standby**, and **Paused & Attention** groups with self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v0.6.0` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.0` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
@@ -117,9 +117,9 @@ Built to work seamlessly with both upstream projects:
 
 ## Quick Start
 
-1. **Install SwapDeck** from the `.vsix`:
+1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension ccswap-vscode-0.6.0.vsix --force
+   code --install-extension swapdeck-1.0.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -178,18 +178,26 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 
 ---
 
+## About the author
+
+I’m [Hisham Sanjag](https://www.hishamsanjag.com/), an AI engineer and software developer based in Jordan. I built SwapDeck to make it easier to check usage limits and switch accounts while coding in VS Code.
+
+I also build [Keepfin](https://keepfin.hishamsanjag.com/) for managing and playing media and [Tabulary](https://tabulary.hishamsanjag.com/) for organizing browser tabs. [Explore my portfolio](https://www.hishamsanjag.com/#work) or [report a SwapDeck issue](https://github.com/HishamSanjag/SwapDeck/issues).
+
+---
+
 ## Development & Offline Testing
 
 Core modules (`src/core/*`) and the controller (`src/host/*`) have zero `vscode` imports and run directly on Node 26:
 
 ```bash
-npm test                               # node --test test/*.test.ts
 npm run build                          # offline build -> dist/ (delegates to esbuild if installed)
-npm run package:vsix                   # offline VSIX packager -> ccswap-vscode-<version>.vsix
+npm run package:vsix                   # offline VSIX packager -> swapdeck-<version>.vsix
+npm test                               # includes tests of the built extension and VSIX
 node scripts/capture-screenshots.mjs   # regenerate README screenshots with mock data
 ```
 
-With dev dependencies installed (`npm install`):
+With dev dependencies installed (`npm ci`):
 
 ```bash
 npm run typecheck                      # tsc --noEmit

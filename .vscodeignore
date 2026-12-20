@@ -11,4 +11,7 @@ esbuild.config.mjs
 **/*.map
 **/*.ts
 *.vsix
-!dist/**
+.github/**
+package-lock.json
+dist/**
+!dist/extension.js

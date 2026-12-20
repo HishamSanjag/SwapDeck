@@ -68,15 +68,20 @@ with zipfile.ZipFile(vsix_path, 'r') as zf:
     'extension/media/sidebar.css',
     'extension/media/sidebar.js',
     'extension/resources/ccswap-icon.svg',
-    'extension/README.md',
+    'extension/resources/icon.png',
     'extension/COMPATIBILITY.md',
-    'extension/LICENSE',
+    'extension/GUIDE.md',
   ]) {
     assert.equal(nameSet.has(required), true, `Missing required VSIX entry: ${required}`);
   }
 
+  // vsce normalizes filenames, while the offline packager preserves them.
+  assert.ok(nameSet.has('extension/README.md') || nameSet.has('extension/readme.md'));
+  assert.ok(nameSet.has('extension/LICENSE') || nameSet.has('extension/LICENSE.txt'));
+
   // Verify dev-only/forbidden paths are excluded.
   for (const name of result.names) {
+    assert.equal(name.startsWith('extension/.github/'), false, `Workflow leaked: ${name}`);
     assert.equal(name.startsWith('extension/src/'), false, `Dev file leaked: ${name}`);
     assert.equal(name.startsWith('extension/test/'), false, `Dev file leaked: ${name}`);
     assert.equal(name.startsWith('extension/scripts/'), false, `Dev file leaked: ${name}`);

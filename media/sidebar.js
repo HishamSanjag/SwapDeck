@@ -239,7 +239,7 @@
 
   function renderHeader() {
     const compat = state.compatibility;
-    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : 'v0.6.0';
+    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : '';
 
     const versionPills = [
       el('span', { class: 'ver-pill', text: `Ext ${extVer}`, title: `SwapDeck extension ${extVer}` }),
@@ -678,7 +678,7 @@
   function renderWelcomeInterviewPage() {
     const busy = Boolean(state.busyAction);
     const pkgMgr = state.packageManager;
-    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : 'v0.6.0';
+    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : '';
     const steps = ['Your Tools', 'Preferences', 'Engine', 'AI CLIs', 'Launch'];
     if (interviewStep < 0) interviewStep = 0;
     if (interviewStep >= steps.length) interviewStep = steps.length - 1;
@@ -1143,6 +1143,11 @@
       hero,
       stepperRail,
       el('div', { class: 'welcome-grid' }, [interviewCard, renderWelcomeShowcase()]),
+      el('footer', { class: 'welcome-author' }, [
+        'Built by ',
+        el('a', { href: 'https://www.hishamsanjag.com/', text: 'Hisham Sanjag', title: 'Visit Hisham Sanjag’s portfolio' }),
+        ' · AI engineer and software developer in Jordan',
+      ]),
     ]);
   }
 
@@ -3258,7 +3263,7 @@
       el('div', { class: 'account-name', text: 'Versions & Tool' }),
       el('div', { class: 'kv-row' }, [
         el('span', { class: 'kv-key', text: 'Extension' }),
-        el('span', { class: 'kv-val', text: `SwapDeck v${state.extensionVersion || '0.6.0'}` }),
+        el('span', { class: 'kv-val', text: state.extensionVersion ? `SwapDeck v${state.extensionVersion}` : 'SwapDeck' }),
       ]),
       compat
         ? el('div', {}, [

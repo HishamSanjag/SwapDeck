@@ -1,6 +1,6 @@
 # SwapDeck — Complete User, Multi-Device & Publishing Guide
 
-This guide walks through setting up, using, deploying across devices/WSL, and publishing **SwapDeck — AI Account Switcher** (`ccswap-tools.ccswap-vscode`).
+This guide walks through setting up, using, deploying across devices/WSL, and publishing **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`).
 
 ---
 
@@ -108,7 +108,7 @@ SwapDeck keeps the panel calm by default:
 
 1. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension ccswap-vscode-0.6.0.vsix --force
+   code --install-extension swapdeck-1.0.0.vsix --force
    ```
 2. **Install or verify the CLI backend** inside that machine/WSL directly from **SwapDeck Setup** or **System → CLI Backend**.
 3. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
@@ -118,22 +118,11 @@ SwapDeck keeps the panel calm by default:
 
 ## 8. Publishing & Updating on the VS Code Marketplace
 
-1. **Create a publisher** on the [Visual Studio Marketplace Manage page](https://marketplace.visualstudio.com/manage) and generate an Azure DevOps **Personal Access Token (PAT)** with **Marketplace → Manage** scope.
-2. **Update `package.json` metadata** before publishing:
-   - Replace `"publisher": "ccswap-tools"` with your real publisher ID.
-   - Add `"repository"`, `"bugs"`, and `"homepage"` pointing to your GitHub repo.
-3. **Install dependencies & publish:**
-   ```bash
-   npm install
-   npm run typecheck
-   npm test
-   npx @vscode/vsce login <your-publisher-id>
-   npx @vscode/vsce publish
-   ```
-4. **Pushing future updates:**
-   - Bump `"version"` in `package.json`, add notes to `CHANGELOG.md`, and run `npx @vscode/vsce publish` (or `npx @vscode/vsce publish patch` / `minor`).
-   - Users on VS Code receive updates automatically.
-5. **Open VSX (Cursor / Windsurf / VSCodium):**
-   - Publish the same `.vsix` with `npx ovsx publish ccswap-vscode-0.6.0.vsix -p <OPEN_VSX_TOKEN>`.
-6. **GitHub Releases (no store account needed):**
-   - Attach `ccswap-vscode-<version>.vsix` to a GitHub Release; anyone can install it via `code --install-extension`.
+SwapDeck uses [Marketplace Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing) from GitHub Actions. No personal access token is required.
+
+1. In [publisher settings](https://marketplace.visualstudio.com/manage/publishers/hishamsanjag), open **Trusted Publishing** and create a policy for owner `HishamSanjag`, repository `SwapDeck`, workflow `release.yml`. Leave the environment blank.
+2. Set the release version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`. Update the changelog.
+3. Run `npm ci`, `npm run typecheck`, `npm run build:esbuild`, `npm run package:marketplace`, then `npm test`. Install the generated VSIX locally for a final check.
+4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.0` followed by `git push origin v1.0.0` **publishes version 1.0.0**. Review the release run in GitHub Actions.
+
+If migrating from the preview package, uninstall `ccswap-tools.ccswap-vscode` before installing `hishamsanjag.swapdeck`. VS Code treats them as distinct extensions.

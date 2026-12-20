@@ -51,10 +51,6 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     };
   }
 
-  setPostMessage(fn: ((message: HostToWebviewMessage) => void) | null): void {
-    this.postFn = fn;
-  }
-
   getConfig(): ExtensionConfig {
     const cfg = vscode.workspace.getConfiguration('ccswap');
     const quotaDisplay = cfg.get<string>('quotaDisplay', 'used');

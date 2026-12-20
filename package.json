@@ -1,9 +1,13 @@
 {
-  "name": "ccswap-vscode",
+  "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "0.6.0",
-  "publisher": "ccswap-tools",
+  "version": "1.0.0",
+  "author": {
+    "name": "Hisham Sanjag",
+    "url": "https://www.hishamsanjag.com/"
+  },
+  "publisher": "hishamsanjag",
   "icon": "resources/icon.png",
   "license": "MIT",
   "repository": {
@@ -251,6 +255,7 @@
     }
   },
   "scripts": {
+    "package:marketplace": "vsce package --no-dependencies",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
@@ -261,6 +266,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.25.0",
     "typescript": "^5.8.0"
   }

@@ -305,7 +305,7 @@ function normalizeEarlyResets(usage: Record<string, unknown> | null): EarlyReset
           typeof rec.seenAt === 'number' || typeof rec.seenAt === 'string' ? rec.seenAt : null,
       };
     })
-    .filter((item): item is EarlyResetInfo => item !== null);
+    .filter((item) => item !== null);
 }
 
 function normalizeSession(raw: unknown): CodexSessionInfo | null {
@@ -645,7 +645,7 @@ export function parseHistoryOutput(stdout: string): HistorySnapshot {
         points,
       };
     })
-    .filter((p): p is HistoryProjection => p !== null);
+    .filter((p) => p !== null);
 
   return {
     schemaVersion,

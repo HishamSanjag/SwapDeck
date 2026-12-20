@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const { version } = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
 const sidebarCss = readFileSync(join(rootDir, 'media', 'sidebar.css'), 'utf8');
@@ -174,7 +175,7 @@ const VSCODE_DARK_VARS = `
 `;
 
 const MOCK_STATE_BASE = {
-  extensionVersion: '0.6.0',
+  extensionVersion: version,
   activeTab: 'accounts',
   selectedProvider: 'claude',
   quotaDisplay: 'remaining',
@@ -670,7 +671,7 @@ function buildHeroHtml() {
           <div class="canvas-sub">Compact Explorer switcher beside your files + full 4-tab Activity Bar panel with visual reset ruler</div>
         </div>
       </div>
-      <span class="pill">Ext v0.6.0 · ccswap v1.10.0</span>
+      <span class="pill">Ext v${version} · ccswap v1.10.0</span>
     </div>
     <div class="grid two">
       <div class="pane">
@@ -707,7 +708,7 @@ function buildSetupGuideHtml() {
           <div class="canvas-sub">Auto-opens on first install · Pick your tools, quota style, engines &amp; AI CLIs with a live preview</div>
         </div>
       </div>
-      <span class="pill">v0.6.0</span>
+      <span class="pill">v${version}</span>
     </div>
     <div class="pane" style="flex:1">
       <div class="pane-chrome"><span>SwapDeck Setup</span><span>Editor Tab</span></div>
@@ -800,7 +801,7 @@ function buildAutoAndInstancesHtml() {
           <div class="canvas-sub">Plain-English rules, switch order queue, safe preview check, terminals &amp; Desktop windows</div>
         </div>
       </div>
-      <span class="pill">v0.6.0</span>
+      <span class="pill">v${version}</span>
     </div>
     <div class="wrap-grid">
       <div class="pane" style="flex:1">

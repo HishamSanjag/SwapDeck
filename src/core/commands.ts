@@ -145,7 +145,7 @@ export function buildAliasArgs(
   target: number | string,
   aliasOrUnset: string | { unset: true },
 ): string[] {
-  if (typeof aliasOrUnset === 'object' && aliasOrUnset.unset) {
+  if (typeof aliasOrUnset === 'object') {
     return assertAllowedArgs(['alias', String(target), '--unset']);
   }
   return assertAllowedArgs(['alias', String(target), aliasOrUnset.trim()]);
@@ -159,7 +159,7 @@ export function buildThresholdArgs(
   target: number | string,
   pctOrUnset: number | { unset: true },
 ): string[] {
-  if (typeof pctOrUnset === 'object' && pctOrUnset.unset) {
+  if (typeof pctOrUnset === 'object') {
     return assertAllowedArgs(['threshold', String(target), '--unset']);
   }
   return assertAllowedArgs(['threshold', String(target), String(pctOrUnset)]);
@@ -169,7 +169,7 @@ export function buildPriorityArgs(
   target: number | string,
   tierOrUnset: number | { unset: true },
 ): string[] {
-  if (typeof tierOrUnset === 'object' && tierOrUnset.unset) {
+  if (typeof tierOrUnset === 'object') {
     return assertAllowedArgs(['priority', String(target), '--unset']);
   }
   return assertAllowedArgs(['priority', String(target), String(Math.round(tierOrUnset))]);

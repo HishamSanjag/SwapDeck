@@ -85,7 +85,7 @@ class MockHost implements HostAdapter {
   logs: string[] = [];
 
   getExtensionVersion(): string {
-    return '0.6.0';
+    return '1.0.0';
   }
   getWorkspaceFolder(): string | null {
     return 'F:\\dev\\sample';
@@ -177,7 +177,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
 
   const controller = new SidebarController(client, host);
   await controller.handleMessage({ type: 'ready' });
-  assert.equal(controller.getState().extensionVersion, '0.6.0');
+  assert.equal(controller.getState().extensionVersion, '1.0.0');
   assert.equal(controller.getState().autoSwitch.running, false);
   assert.equal(controller.getState().snapshot?.providers.length, 3);
   assert.ok(host.lastStatusBar?.text.includes('#1 primary'));
