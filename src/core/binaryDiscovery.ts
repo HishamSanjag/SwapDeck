@@ -1,6 +1,6 @@
 import { existsSync as nodeExistsSync } from 'node:fs';
 import { homedir as nodeHomedir } from 'node:os';
-import { basename, join, delimiter as pathDelimiter } from 'node:path';
+import { posix, win32 } from 'node:path';
 import type { AiToolStatus, BinaryKind, CliBackendId, DetectedBinary } from './types.ts';
 
 export interface DiscoverBinaryOptions {
@@ -17,8 +17,12 @@ const CANDIDATE_NAMES: ReadonlyArray<{ base: string; kind: BinaryKind; isLegacyB
   { base: 'cswap', kind: 'cswap', isLegacyBinary: true },
 ];
 
-export function inferBinaryKind(filePath: string): { kind: BinaryKind; isLegacyBinary: boolean } {
-  const lower = basename(filePath).toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
+function pathsFor(platform: NodeJS.Platform) {
+  return platform === 'win32' ? win32 : posix;
+}
+
+export function inferBinaryKind(filePath: string, platform: NodeJS.Platform = process.platform): { kind: BinaryKind; isLegacyBinary: boolean } {
+  const lower = pathsFor(platform).basename(filePath).toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
   if (lower === 'ccswap') {
     return { kind: 'ccswap', isLegacyBinary: false };
   }
@@ -39,6 +43,7 @@ function executableExtensions(platform: NodeJS.Platform): string[] {
 }
 
 function knownDirectories(platform: NodeJS.Platform, homeDir: string, env: Record<string, string | undefined>): string[] {
+  const { join } = pathsFor(platform);
   if (platform === 'win32') {
     const dirs = [join(homeDir, '.local', 'bin')];
     if (env.LOCALAPPDATA) {
@@ -57,7 +62,7 @@ function findNamedCandidates(
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? nodeHomedir();
   const exists = options.existsSync ?? nodeExistsSync;
-  const delimiter = platform === 'win32' ? ';' : pathDelimiter;
+  const { delimiter, join } = pathsFor(platform);
 
   const pathEnv = env.PATH ?? env.Path ?? '';
   const pathDirs = pathEnv
@@ -120,7 +125,7 @@ export function detectPackageManager(
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? nodeHomedir();
   const exists = options.existsSync ?? nodeExistsSync;
-  const delimiter = platform === 'win32' ? ';' : pathDelimiter;
+  const { delimiter, join } = pathsFor(platform);
 
   const pathDirs = (env.PATH ?? env.Path ?? '')
     .split(delimiter)
@@ -158,7 +163,7 @@ export function discoverAiTools(options: DiscoverBinaryOptions = {}): AiToolStat
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? nodeHomedir();
   const exists = options.existsSync ?? nodeExistsSync;
-  const delimiter = platform === 'win32' ? ';' : pathDelimiter;
+  const { delimiter, join } = pathsFor(platform);
 
   const pathDirs = (env.PATH ?? env.Path ?? '')
     .split(delimiter)
@@ -213,7 +218,7 @@ export function discoverBinary(options: DiscoverBinaryOptions = {}): DetectedBin
   const configured = options.configuredPath?.trim();
   if (configured && !isForeignOsPath(configured, platform)) {
     if (exists(configured)) {
-      const { kind, isLegacyBinary } = inferBinaryKind(configured);
+      const { kind, isLegacyBinary } = inferBinaryKind(configured, platform);
       return { path: configured, kind, isLegacyBinary, source: 'configured' };
     }
     return null;

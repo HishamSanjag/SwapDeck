@@ -128,24 +128,35 @@ test('discoverBinary ignores foreign-OS configuredPath and discoverAiTools finds
   assert.equal(isForeignOsPath('/usr/local/bin/ccswap', 'linux'), false);
 
   const linuxFiles = new Set(['/home/dev/.local/bin/ccswap', '/home/dev/.local/bin/claude']);
-  const normExists = (p: string): boolean => linuxFiles.has(p.replaceAll('\\', '/'));
+  const linuxExists = (p: string): boolean => linuxFiles.has(p);
   const detectedOnLinux = discoverBinary({
     configuredPath: 'C:\\Users\\hisha\\.local\\bin\\ccswap.exe',
     platform: 'linux',
     homeDir: '/home/dev',
     env: { PATH: '' },
-    existsSync: normExists,
+    existsSync: linuxExists,
   });
-  assert.equal(detectedOnLinux?.path.replaceAll('\\', '/'), '/home/dev/.local/bin/ccswap');
+  assert.equal(detectedOnLinux?.path, '/home/dev/.local/bin/ccswap');
 
   const tools = discoverAiTools({
     platform: 'linux',
     homeDir: '/home/dev',
     env: { PATH: '' },
-    existsSync: normExists,
+    existsSync: linuxExists,
   });
   const claude = tools.find((t) => t.id === 'claude');
   const codex = tools.find((t) => t.id === 'codex');
   assert.equal(claude?.installed, true);
   assert.equal(codex?.installed, false);
+});
+
+test('discoverBinary splits POSIX PATH independently of the host OS', () => {
+  const result = discoverBinary({
+    platform: 'linux',
+    env: { PATH: '/usr/bin:/custom/bin' },
+    homeDir: '/home/dev',
+    existsSync: (p) => p === '/custom/bin/ccswap',
+  });
+  assert.equal(result?.path, '/custom/bin/ccswap');
+  assert.equal(result?.source, 'path');
 });
