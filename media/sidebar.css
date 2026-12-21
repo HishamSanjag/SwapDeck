@@ -2057,3 +2057,79 @@ body[data-mode='wizard'] #app {
     grid-template-columns: 1fr;
   }
 }
+
+/* Config and inline auto-switch controls */
+.settings { font-size: 12px; }
+.setting-tools {
+  position: sticky;
+  top: 0;
+  background: var(--vscode-sideBar-background);
+  z-index: 3;
+  padding: 6px 0 10px;
+  display: flex;
+  gap: 5px;
+}
+.setting-tools input.input { min-width: 0; padding: 7px 9px; font-size: 12px; }
+.setting-tools button.btn { border: 1px solid var(--border); font-size: 11px; }
+.setting-tools button:last-child { font-size: 17px; }
+.setting-tools button[aria-pressed=true] { background: var(--accent); color: var(--accent-fg); }
+.settings :focus-visible, .setting-row :focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--info)); outline-offset: 1px; }
+.claude-tip {
+  background: color-mix(in srgb, var(--high) 9%, var(--card-bg));
+  border: 1px solid color-mix(in srgb, var(--high) 42%, transparent);
+  padding: 11px 13px 13px;
+  border-radius: 9px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.tip-caption {
+  color: color-mix(in srgb, var(--high) 65%, var(--vscode-foreground));
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  font-size: 10px;
+}
+.account-tip, .wizard-body .claude-tip { margin-bottom: 0; }
+.account-tip .tip-title { display: block; margin-top: 3px; }
+.account-tip .setting-line { margin-top: 9px; }
+.account-tip button.btn { padding: 5px 10px; font-size: 12px; }
+.tip-state { margin-left: auto; font-size: 11px; }
+.tip-title { flex: 1 1 175px; font-size: 14px; margin: 7px 0 3px; }
+.setting-group {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card-bg);
+  margin-bottom: 5px;
+}
+.setting-group summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: inherit;
+}
+.setting-group summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  transform: rotate(-45deg);
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+}
+.setting-group[open] summary::after { transform: rotate(45deg); }
+.setting-group summary:hover { background: var(--card-hover); }
+.setting-group summary span { margin-left: auto; color: var(--muted); font-size: 11px; }
+.setting-group .provider-settings { border: 0; border-top: 1px solid var(--border); padding: 12px; }
+.setting-row { padding: 11px 12px; border-top: 1px solid var(--border); font-size: 12px; }
+.card > .setting-row { padding: 8px 0; }
+.setting-line, .setting-row form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.setting-line label { flex: 1 1 90px; font-weight: 600; overflow-wrap: anywhere; }
+.setting-line select.select, .setting-row input.input { min-width: 0; font-size: 12px; padding: 5px 6px; max-width: 100%; }
+.setting-text { width: 100%; }
+.setting-text input.input { flex: 1; }
+.setting-number { color: var(--muted); font-size: 11px; }
+.setting-number input.input { width: 70px; }
+.setting-reset { font: inherit; font-size: 11px; border: 0; padding: 3px; background: transparent; color: var(--vscode-textLink-foreground, var(--info)); cursor: pointer; }
+.setting-reset:hover { text-decoration: underline; }
+.setting-hint { color: var(--muted); line-height: 1.45; margin-top: 5px; font-size: 11.5px; }

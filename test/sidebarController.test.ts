@@ -93,6 +93,9 @@ class MockHost implements HostAdapter {
   getConfig(): ExtensionConfig {
     return this.config;
   }
+  async dismissClaudeSwitchTip(): Promise<void> {
+    this.config.showClaudeSwitchTip = false;
+  }
   async setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void> {
     this.config.quotaDisplay = mode;
   }
@@ -238,9 +241,25 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   await controller.handleMessage({ type: 'openFullPanel' });
   assert.equal(host.openFullPanelCalled, 1);
 
+  // Hiding the recommendation must leave the CLI preference alone.
+  assert.equal(controller.getState().showClaudeSwitchTip, true);
+  const beforeDismiss = runner.calls.length;
+  await controller.handleMessage({ type: 'dismissClaudeSwitchTip' });
+  controller.onConfigChanged();
+  assert.equal(controller.getState().showClaudeSwitchTip, false);
+  assert.equal(runner.calls.length, beforeDismiss);
+
   // Direct config update from Auto tab inline controls.
   await controller.handleMessage({ type: 'setConfigDirect', key: 'autoswitch.strategy', value: 'consume-first' });
   assert.equal(runner.calls.some((c) => c.args[0] === 'config' && c.args[1] === 'set' && c.args[2] === 'autoswitch.strategy'), true);
+  for (const value of ['true', 'false']) {
+    const start = runner.calls.length;
+    await controller.handleMessage({ type: 'setConfigDirect', key: 'claude.disableAccountDialog', value });
+    const calls = runner.calls.slice(start).map(c => c.args).filter(args => args[0] === 'config');
+    assert.deepEqual(calls[0], ['config', 'set', 'claude.disableAccountDialog', value]);
+    assert.equal(calls[1]?.[1], 'list');
+  }
+
 
   // Per-account threshold and workspace map commands.
   host.promptQueue.push('85');

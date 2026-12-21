@@ -2,6 +2,12 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.0.3] — Unreleased
+
+- Find settings by name, description or key, browse collapsible groups and filter to modified CLI settings.
+- Edit settings and Auto rules inline with switches, dropdowns and numeric fields.
+- Offer an optional Claude Code switch in Setup and a dismissible Accounts tip for continuing chats after an account change.
+
 ## [1.0.2]
 
 - Quota bars and numbers now agree in both sidebars. Show used is the default for every provider. Choose Show remaining or Match each provider in Setup or Config.

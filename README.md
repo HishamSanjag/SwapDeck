@@ -155,6 +155,12 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 
 ## Configuration
 
+Open **Config** to search by name, description or CLI key. **Modified** shows explicitly set CLI options. Switches and dropdowns save immediately. For numbers and text, press Enter or click **Save**. Press Escape to discard an edit.
+
+**Claude Code** users who switch between their own accounts can enable **Continue chats after switching** (`claude.disableAccountDialog`) when the CLI supports it. This skips the account prompt. Leave it off if you need to keep conversation context separate across accounts.
+
+Find the same switch in **Setup → AI CLIs**. When the option is off, **Accounts → Claude Code** offers **Turn on** or **Don’t show again**. To restore a dismissed tip, enable `ccswap.showClaudeSwitchTip` in VS Code Settings.
+
 | Setting | Default | Scope | Description |
 | --- | --- | --- | --- |
 | `ccswap.executablePath` | `""` | machine-overridable | Optional path to `ccswap`, `claude-swap`, or `cswap` (empty = auto-discover). Foreign-OS paths are ignored automatically. |

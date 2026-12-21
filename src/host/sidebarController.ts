@@ -91,6 +91,7 @@ export class SidebarController {
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
       selectedProvider: providers[0],
+      showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
       loading: false,
@@ -174,6 +175,7 @@ export class SidebarController {
     const cfg = this.host.getConfig();
     this.state = {
       ...this.state,
+      showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
       sessionLaunchers: this.computeSessionLaunchers(),
@@ -645,6 +647,11 @@ export class SidebarController {
       if (!usageOnly) this.state = { ...this.state, sessionLaunchers: this.computeSessionLaunchers() };
       this.allProviders = snapshot.providers;
       this.applyProviders(this.state.enabledProviders);
+      // Setup and Accounts need the Claude preference before the user opens Config.
+      if (!usageOnly && !this.state.config && updatedReport.capabilities.config && this.state.enabledProviders.includes('claude')) {
+        this.pushState();
+        await this.loadConfig();
+      }
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
       this.host.log('error', `Refresh failed: ${message}`);
@@ -1488,9 +1495,14 @@ export class SidebarController {
         await this.refresh();
         return;
 
-      case 'refresh':
+      case 'refresh': {
+        const recheckClaude = this.state.config && this.state.enabledProviders.includes('claude');
         await this.refresh();
+        if (recheckClaude && !this.state.busyAction && !this.state.loading && !this.state.binaryMissing) {
+          await this.loadConfig();
+        }
         return;
+      }
 
       case 'selectTab':
         await this.openTabAndLoad(msg.tab);
@@ -1507,6 +1519,16 @@ export class SidebarController {
       case 'setSortOrder':
         this.state = { ...this.state, sortOrder: msg.sortOrder as SortOrder };
         await this.refresh();
+        return;
+
+      case 'dismissClaudeSwitchTip':
+        try {
+          await this.host.dismissClaudeSwitchTip();
+          this.state = { ...this.state, showClaudeSwitchTip: false };
+          this.pushState();
+        } catch (err) {
+          this.host.showError(`Could not hide the Claude Code tip: ${String(err)}`);
+        }
         return;
 
       case 'setQuotaDisplay':
@@ -1960,25 +1982,10 @@ export class SidebarController {
       case 'setConfigDirect':
         await this.runBusyAction(`Updating ${msg.key}`, async (binary) => {
           await this.client.configSet(binary, msg.key, msg.value);
-          this.addNotice('success', `Saved ${msg.key} = ${redactSecrets(msg.value)}`);
+          this.addNotice('success', `Saved ${msg.key}`);
           await this.loadConfig();
         });
         return;
-
-      case 'setConfig': {
-        const nextValue = await this.host.promptInput({
-          prompt: `Set value for "${msg.key}"`,
-          value: msg.currentValue,
-          validateInput: (val) => (val.trim().length === 0 ? 'Value cannot be empty.' : undefined),
-        });
-        if (nextValue === undefined) return;
-        await this.runBusyAction(`Updating ${msg.key}`, async (binary) => {
-          await this.client.configSet(binary, msg.key, nextValue.trim());
-          this.addNotice('success', `Updated ${msg.key} = ${redactSecrets(nextValue.trim())}`);
-          await this.loadConfig();
-        });
-        return;
-      }
 
       case 'unsetConfig': {
         const confirmed = await this.host.confirmModal(
@@ -2238,6 +2245,9 @@ export class SidebarController {
           this.applyProviders(ids);
           this.updateStatusBar();
           this.pushState();
+          if (ids.includes('claude') && !this.state.config && !this.state.busyAction && !this.state.loading) {
+            await this.loadConfig();
+          }
         }
         if (msg.type === 'setEnabledProviders') return;
         this.host.closeSetupGuide();

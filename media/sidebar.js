@@ -279,19 +279,24 @@
   }
 
   const CONFIG_DESCRIPTIONS = {
-    'autoswitch.threshold': 'Switch away when the 5h window reaches this % used (40–99.9).',
-    'autoswitch.weeklyThreshold': 'Separate switch-away % for 7d and per-model weekly limits.',
+    'autoswitch.threshold': 'Switch accounts when usage reaches this percentage (40–99.9%).',
+    'autoswitch.weeklyThreshold': 'Set a separate threshold for weekly and per-model limits.',
     'autoswitch.threshold5h': 'Override switch-away % for the 5h session window.',
     'autoswitch.threshold7d': 'Override switch-away % for the 7d/weekly window.',
-    'autoswitch.intervalSeconds': 'How often Auto-Switch checks usage (seconds, min 15).',
-    'autoswitch.cooldownSeconds': 'Minimum wait between automatic switches (seconds).',
+    'autoswitch.intervalSeconds': 'Check usage at least 15 seconds apart.',
+    'autoswitch.cooldownSeconds': 'Wait this long before switching again.',
     'autoswitch.hysteresisPct': 'New account must have this much more headroom before switching.',
-    'autoswitch.strategy': 'How Auto-Switch picks the next account.',
+    'autoswitch.strategy': 'Choose which available account to use next.',
     'autoswitch.includeApiKeyAccounts': 'Allow switching onto pay-per-token API-key accounts.',
     'autoswitch.unhealthyTicks': 'Failed checks before an account is marked unhealthy.',
     'autoswitch.model': 'Also switch when these model weekly limits fill (e.g. Fable, all).',
     'autoswitch.modelThresholds': 'Per-model switch thresholds (e.g. Fable=40,Opus=60).',
     'autoswitch.windows': 'Which windows trigger switching: both, 5h, or 7d.',
+    'claude.mod': 'Use the ccswap plugin in Claude Code.',
+    'claude.statusline': 'Show ccswap in Claude Code. Turn off to restore your previous status line.',
+    'autoswitch.refreshAheadMinutes': 'Refresh your Claude login before it expires. Reset to turn this off.',
+    'autoswitch.warmupFiveHour': 'Start idle 5-hour windows with a small Haiku request. This uses quota.',
+    'autoswitch.codexWarmup': 'Start idle 5-hour windows with a small Codex request. This uses quota.',
     'claude.disableAccountDialog': 'Continue open Claude Code sessions after switch without prompting.',
     'ui.theme': 'Terminal dashboard color theme (auto follows terminal background).',
     'ui.orgTag': 'Show [org] tag beside accounts when emails overlap.',
@@ -306,10 +311,8 @@
   };
 
   const STRATEGY_LABELS = {
-    best: 'Most quota left (best)',
-    'consume-first': 'Soonest weekly reset (consume-first)',
-    'weekly-first': 'Weekly reset at threshold (weekly-first)',
-    'priority-consume-first': 'By priority tier (priority-consume-first)',
+    best: 'Most quota left',
+    'consume-first': 'Soonest weekly reset',
   };
 
   function configValueOf(key) {
@@ -1037,6 +1040,7 @@
           class: 'wizard-desc',
           text: 'Optional — install missing CLIs directly in a terminal so SwapDeck can manage and launch them.',
         }),
+        selectedTools.has('claude') && claudeRecommendation('setup'),
         el('div', { class: 'wizard-list' }, [
           ...aiTools.filter((tool) => selectedTools.has(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
@@ -1424,6 +1428,7 @@
           class: 'wizard-desc',
           text: 'Optional — check which AI CLIs are installed on this machine or install them in a terminal.',
         }),
+        selectedTools.has('claude') && claudeRecommendation('setup'),
         el('div', { class: 'wizard-list' }, [
           ...aiTools.filter((tool) => providerEnabled(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
@@ -2628,6 +2633,7 @@
       renderAddAccountDrawer(current, caps, snapshot),
       renderAutoSwitchBar(current, caps),
       providerBar,
+      current.id === 'claude' && claudeRecommendation('accounts'),
       current.id === 'agy' && state.compatibility?.platform === 'win32'
         ? el('div', {
             class: 'banner info',
@@ -2807,162 +2813,12 @@
     const modelEntry = configValueOf('autoswitch.model');
     const apiKeyEntry = configValueOf('autoswitch.includeApiKeyAccounts');
 
-    const rulesRows = [];
-    if (thresholdEntry) {
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: '5-Hour Limit' }),
-            el('div', { class: 'account-sub wrap', text: 'Switch away when 5h usage hits this %' }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'kv-val', text: `${thresholdEntry.displayValue}%` }),
-            el('button', {
-              class: 'btn compact',
-              text: 'Edit',
-              disabled: busy,
-              onClick: () =>
-                post({ type: 'setConfig', key: thresholdEntry.key, currentValue: thresholdEntry.displayValue }),
-            }),
-          ]),
-        ]),
-      );
+    const rulesRows = [thresholdEntry, weeklyEntry, strategyEntry, intervalEntry, cooldownEntry, modelEntry, apiKeyEntry]
+      .filter(Boolean).map(renderSettingRow);
+    const dialog = configValueOf('claude.disableAccountDialog');
+    if (provider === 'claude' && providerEnabled('claude') && dialog && !isOn(dialog)) {
+      rulesRows.unshift(claudeTip(dialog));
     }
-    if (weeklyEntry) {
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'Weekly / Model Limit' }),
-            el('div', { class: 'account-sub wrap', text: 'Separate switch line for 7d & model windows' }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'kv-val', text: weeklyEntry.isSet ? `${weeklyEntry.displayValue}%` : 'same' }),
-            el('button', {
-              class: 'btn compact',
-              text: 'Edit',
-              disabled: busy,
-              onClick: () =>
-                post({ type: 'setConfig', key: weeklyEntry.key, currentValue: weeklyEntry.isSet ? weeklyEntry.displayValue : '95' }),
-            }),
-            weeklyEntry.isSet
-              ? el('button', {
-                  class: 'btn compact ghost',
-                  text: 'Reset',
-                  disabled: busy,
-                  onClick: () => post({ type: 'unsetConfig', key: weeklyEntry.key }),
-                })
-              : null,
-          ]),
-        ]),
-      );
-    }
-    if (strategyEntry) {
-      const currentStrat = strategyEntry.displayValue || 'best';
-      const stratKeys = Object.keys(STRATEGY_LABELS);
-      if (!stratKeys.includes(currentStrat)) stratKeys.push(currentStrat);
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'Pick Next Account By' }),
-            el('div', { class: 'account-sub wrap', text: 'Rule for choosing the target account' }),
-          ]),
-          el(
-            'select',
-            {
-              class: 'select',
-              disabled: busy,
-              onChange: (e) => post({ type: 'setConfigDirect', key: strategyEntry.key, value: e.target.value }),
-            },
-            stratKeys.map((k) =>
-              el('option', {
-                value: k,
-                text: STRATEGY_LABELS[k] || k,
-                selected: k === currentStrat,
-              }),
-            ),
-          ),
-        ]),
-      );
-    }
-    if (intervalEntry) {
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'Check Every' }),
-            el('div', { class: 'account-sub wrap', text: 'Seconds between automatic quota checks' }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'kv-val', text: `${intervalEntry.displayValue}s` }),
-            el('button', {
-              class: 'btn compact',
-              text: 'Edit',
-              disabled: busy,
-              onClick: () =>
-                post({ type: 'setConfig', key: intervalEntry.key, currentValue: intervalEntry.displayValue }),
-            }),
-          ]),
-        ]),
-      );
-    }
-    if (cooldownEntry) {
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'Switch Cooldown' }),
-            el('div', { class: 'account-sub wrap', text: 'Minimum wait before switching again' }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'kv-val', text: `${cooldownEntry.displayValue}s` }),
-            el('button', {
-              class: 'btn compact',
-              text: 'Edit',
-              disabled: busy,
-              onClick: () =>
-                post({ type: 'setConfig', key: cooldownEntry.key, currentValue: cooldownEntry.displayValue }),
-            }),
-          ]),
-        ]),
-      );
-    }
-    if (modelEntry) {
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'Watched Models' }),
-            el('div', { class: 'account-sub wrap', text: 'Also switch on model weekly limits (e.g. Fable)' }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'kv-val', text: modelEntry.isSet ? modelEntry.displayValue : 'none' }),
-            el('button', {
-              class: 'btn compact',
-              text: 'Edit',
-              disabled: busy,
-              onClick: () =>
-                post({ type: 'setConfig', key: modelEntry.key, currentValue: modelEntry.isSet ? modelEntry.displayValue : 'Fable' }),
-            }),
-          ]),
-        ]),
-      );
-    }
-    if (apiKeyEntry) {
-      const enabled = apiKeyEntry.value === true || apiKeyEntry.displayValue === 'true';
-      rulesRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: 'API-Key Fallback' }),
-            el('div', { class: 'account-sub wrap', text: 'Allow switching onto pay-per-token API keys' }),
-          ]),
-          el('button', {
-            class: 'switch',
-            role: 'switch',
-            'aria-checked': enabled ? 'true' : 'false',
-            disabled: busy,
-            onClick: () => post({ type: 'setConfigDirect', key: apiKeyEntry.key, value: enabled ? 'false' : 'true' }),
-          }),
-        ]),
-      );
-    }
-
     const rulesCard = caps.config
       ? el('div', { class: 'card' }, [
           el('div', { class: 'toolbar' }, [
@@ -3222,7 +3078,6 @@
   function providerSettings() {
     const enabled = Object.keys(providerNames).filter(providerEnabled);
     return el('div', { class: 'card provider-settings' }, [
-      el('strong', { text: 'Visible providers' }),
       el('div', { class: 'account-sub wrap', text: 'Choose at least one. Hiding a provider keeps its accounts and stops its auto-switch loop.' }),
       ...Object.entries(providerNames).map(([id, name]) =>
         el('label', { class: 'provider-choice' }, [
@@ -3241,97 +3096,246 @@
     ]);
   }
 
-  function renderConfigTab() {
-    if (state.binaryMissing) return renderBinaryMissing();
-    const caps = state.compatibility?.capabilities || {};
-    if (!caps.config) {
-      return el('div', { class: 'card' }, [
-        el('div', { class: 'account-name', text: 'Configuration' }),
-        el('div', { class: 'account-sub wrap', text: 'The installed CLI does not advertise `config`.' }),
+  const configDrafts = new Map();
+  const expandedSettings = new Set();
+  let modifiedOnly = false;
+  const sections = {
+    providers: 'Visible providers', quota: 'Quota display', autoswitch: 'Auto-switch',
+    claude: 'Claude Code', usage: 'Usage tracking', run: 'Sessions', history: 'Usage history',
+    ui: 'Terminal display', guard: 'Spending guard', notify: 'Notifications',
+    credentials: 'Credentials', updates: 'CLI updates', telemetry: 'Telemetry',
+    menubar: 'Menu bar', burn: 'Quota burn',
+  };
+  const names = {
+    'claude.disableAccountDialog': 'Continue chats after switching',
+    'claude.statusline': 'Claude Code status line',
+    'claude.mod': 'Claude Code plugin',
+    'autoswitch.threshold': 'Usage threshold',
+    'autoswitch.weeklyThreshold': 'Weekly limit',
+    'autoswitch.intervalSeconds': 'Check every',
+    'autoswitch.cooldownSeconds': 'Switch cooldown',
+    'autoswitch.strategy': 'Next account',
+    'autoswitch.includeApiKeyAccounts': 'Include API key accounts',
+    'autoswitch.warmupFiveHour': 'Warm up Claude sessions',
+    'autoswitch.codexWarmup': 'Warm up Codex sessions',
+    'ui.mask': 'Hide emails and organizations',
+    'ui.orgTag': 'Organization tags',
+  };
+  const choices = {
+    'autoswitch.strategy': Object.keys(STRATEGY_LABELS), 'autoswitch.windows': ['both', '5h', '7d'],
+    'ui.theme': ['auto', 'dark', 'light'], 'ui.orgTag': ['auto', 'on', 'off'],
+    'ui.quotaDisplay': ['used', 'remaining'], 'ui.quotaLabels': ['none', 'used', 'left', 'both'],
+    'ui.view': ['combined', ...Object.keys(providerNames)], 'credentials.backend': ['auto', 'file'],
+    'menubar.style': ['popover', 'classic'], 'menubar.titleProvider': ['auto', ...Object.keys(providerNames)],
+    'menubar.titlePct': ['off', '5h', '7d', 'both'],
+  };
+  const ranges = {
+    'autoswitch.threshold': [40, 99.9, '%'], 'autoswitch.weeklyThreshold': [50, 99.9, '%'],
+    'autoswitch.threshold5h': [1, 99.9, '%'], 'autoswitch.threshold7d': [1, 99.9, '%'],
+    'autoswitch.codexThreshold': [1, 99.9, '%'], 'autoswitch.hysteresisPct': [0, 50, '%'],
+    'autoswitch.intervalSeconds': [15, 3600, 'sec'], 'autoswitch.cooldownSeconds': [0, 86400, 'sec'],
+    'autoswitch.unhealthyTicks': [1, 100], 'autoswitch.refreshAheadMinutes': [10, 240, 'min'],
+  };
+  function settingName(key) {
+    const name = key.slice(key.indexOf('.') + 1).replace(/([a-z])([A-Z])/g, (_, a, b) => a + ' ' + b.toLowerCase());
+    return names[key] || name.charAt(0).toUpperCase() + name.slice(1);
+  }
+  function isOn(entry) {
+    return /^true$/i.test(entry.displayValue);
+  }
+  function saveSetting(key, value) {
+    configDrafts.delete(key);
+    post({ type: 'setConfigDirect', key, value });
+  }
+  function settingSwitch(entry) {
+    const on = isOn(entry);
+    return el('button', {
+      class: 'switch', id: 'setting-' + entry.key, role: 'switch', 'aria-label': settingName(entry.key),
+      'aria-checked': String(on), title: entry.key, disabled: Boolean(state.busyAction),
+      onClick: () => saveSetting(entry.key, String(!on)),
+    });
+  }
+  function resetSetting(key) {
+    return el('button', {
+      class: 'setting-reset', title: 'Reset ' + key + ' to default', text: 'Reset', disabled: Boolean(state.busyAction),
+      onClick: () => { configDrafts.delete(key); post({ type: 'unsetConfig', key }); },
+    });
+  }
+  function claudeRecommendation(location) {
+    const entry = configValueOf('claude.disableAccountDialog');
+    if (!entry || !state.compatibility?.capabilities.config) return null;
+    if (location === 'accounts') {
+      if (!providerEnabled('claude') || state.showClaudeSwitchTip === false || !/^false$/i.test(entry.displayValue)) return null;
+      return el('section', { class: 'claude-tip account-tip', title: entry.key }, [
+        el('strong', { class: 'tip-caption', text: 'Claude Code · Recommended' }),
+        el('strong', { class: 'tip-title', text: 'Continue chats after switching?' }),
+        el('div', { text: 'Skip the confirmation prompt. Your next account may receive context from this chat.' }),
+        el('div', { class: 'setting-line' }, [
+          el('button', { class: 'btn primary', text: 'Turn on', disabled: Boolean(state.busyAction),
+            onClick: () => saveSetting(entry.key, 'true') }),
+          el('button', { class: 'btn ghost', text: 'Don’t show again', title: 'Hide this tip on Accounts. You can still change the setting in Config.',
+            onClick: () => post({ type: 'dismissClaudeSwitchTip' }) }),
+        ]),
       ]);
     }
-    const cfg = state.config;
-    const filterInput = el('input', {
-      class: 'input',
-      type: 'search',
-      placeholder: 'Filter settings...',
-      value: configFilter,
-      onInput: (e) => {
-        configFilter = e.target.value;
-        render();
-      },
-    });
-
-    const filtered = (cfg?.entries || []).filter((entry) =>
-      entry.key.toLowerCase().includes(configFilter.trim().toLowerCase()),
-    );
-
-    const groups = new Map();
-    for (const entry of filtered) {
-      if (!groups.has(entry.group)) groups.set(entry.group, []);
-      groups.get(entry.group).push(entry);
-    }
-
-    return el('div', { class: 'account-list' }, [
-      el('div', { class: 'toolbar' }, [
-        el('button', {
-          class: 'btn compact',
-          text: 'Reload Config',
-          disabled: Boolean(state.busyAction),
-          onClick: () => post({ type: 'loadConfig' }),
-        }),
-        cfg ? el('span', { class: 'badge', text: `format: ${cfg.format}` }) : null,
+    return claudeTip(entry);
+  }
+  function claudeTip(entry) {
+    const on = isOn(entry);
+    return el('section', { class: 'claude-tip', title: entry.key }, [
+      el('div', { class: 'setting-line' }, [
+        el('strong', { class: 'tip-caption', text: 'Claude Code  ·  Recommended' }),
+        el('span', { class: 'tip-state', text: on ? 'On' : 'Off' }), settingSwitch(entry),
       ]),
-      filterInput,
-      !cfg
-        ? el('div', { class: 'empty-state', text: 'Click Reload Config to read CLI settings.' })
-        : filtered.length === 0
-          ? el('div', { class: 'empty-state', text: 'No matching settings.' })
-          : el(
-              'div',
-              { class: 'account-list' },
-              Array.from(groups.entries()).map(([group, entries]) =>
-                el('div', { class: 'card' }, [
-                  el('div', { class: 'section-title', text: group }),
-                  ...entries.map((entry) =>
-                    el('div', { class: 'kv-row' }, [
-                      el('div', {}, [
-                        el('div', { class: 'kv-key', text: entry.key }),
-                        CONFIG_DESCRIPTIONS[entry.key]
-                          ? el('div', { class: 'account-sub wrap', text: CONFIG_DESCRIPTIONS[entry.key] })
-                          : null,
-                        el('div', {
-                          class: 'account-sub',
-                          text: entry.isSet ? 'custom' : 'default',
-                        }),
-                      ]),
-                      el('div', { class: 'toolbar-group' }, [
-                        el('span', { class: 'kv-val', text: entry.displayValue }),
-                        el('button', {
-                          class: 'btn compact',
-                          text: 'Edit',
-                          onClick: () =>
-                            post({
-                              type: 'setConfig',
-                              key: entry.key,
-                              currentValue: entry.displayValue,
-                            }),
-                        }),
-                        entry.isSet
-                          ? el('button', {
-                              class: 'btn compact',
-                              text: 'Reset',
-                              onClick: () => post({ type: 'unsetConfig', key: entry.key }),
-                            })
-                          : null,
-                      ]),
-                    ]),
-                  ),
-                ]),
-              ),
-            ),
+      el('div', { class: 'setting-line' }, [
+        el('strong', { class: 'tip-title', text: settingName(entry.key) }),
+        entry.isSet && resetSetting(entry.key),
+      ]),
+      el('div', { text: 'Keep chatting without a confirmation prompt. The next account may receive context from this conversation.' }),
     ]);
   }
+  function settingControl(entry) {
+    const { key, displayValue } = entry;
+    const attrs = { id: 'setting-' + key, 'aria-label': settingName(key), title: key, disabled: Boolean(state.busyAction) };
+    const options = Object.hasOwn(choices, key) && choices[key];
+    if (options) {
+      return el('select', { ...attrs, class: 'select', onChange: e => saveSetting(key, e.target.value) },
+        [...new Set([...options, displayValue])].map(value => el('option', {
+          value, selected: value === displayValue,
+          text: (key === 'autoswitch.strategy' && STRATEGY_LABELS[value]) || providerNames[value] || settingName(value),
+        })));
+    }
+    if (typeof entry.value === 'boolean' || (state.config.format !== 'json' && /^(true|false)$/i.test(displayValue))) return settingSwitch(entry);
+
+    const [min, max, unit] = ranges[key] || [];
+    const numeric = Boolean(ranges[key]) || typeof entry.value === 'number';
+    const original = entry.value === null ? '' : displayValue;
+    const input = el('input', {
+      ...attrs, class: 'input', type: numeric ? 'number' : 'text', min, max, required: true,
+      step: key === 'autoswitch.unhealthyTicks' ? 1 : 'any',
+      value: configDrafts.get(key) ?? original, placeholder: 'Default',
+      onInput: () => {
+        if (input.value === original) configDrafts.delete(key);
+        else configDrafts.set(key, input.value);
+        save.hidden = !configDrafts.has(key);
+      },
+      onKeydown: e => {
+        if (e.key === 'Escape') {
+          input.value = original;
+          configDrafts.delete(key);
+          save.hidden = true;
+        }
+      },
+    });
+    const save = el('button', { class: 'btn primary compact', text: 'Save', hidden: !configDrafts.has(key), disabled: attrs.disabled });
+    return el('form', {
+      class: numeric ? 'setting-number' : 'setting-text',
+      onSubmit: e => {
+        e.preventDefault();
+        if (input.value.trim() && configDrafts.has(key)) saveSetting(key, input.value.trim());
+      },
+    }, [input, unit && el('span', { text: unit }), save]);
+  }
+  function renderSettingRow(entry) {
+    const { key, isSet } = entry;
+    const hint = CONFIG_DESCRIPTIONS[key];
+    return el('div', { class: 'setting-row', title: key }, [
+      el('div', { class: 'setting-line' }, [
+        el('label', { for: 'setting-' + key, text: settingName(key) }),
+        isSet && resetSetting(key),
+        settingControl(entry),
+      ]),
+      hint && el('div', { class: 'setting-hint', text: hint }),
+    ]);
+  }
+
+  function renderConfigTab() {
+    const cfg = state.config;
+    const supported = state.compatibility?.capabilities?.config;
+    const results = el('div', { class: 'settings-list' });
+    const input = el('input', {
+      class: 'input', id: 'setting-search', type: 'search', placeholder: 'Search settings', 'aria-label': 'Search settings',
+      value: configFilter, onInput: () => { configFilter = input.value; update(); },
+    });
+    const modified = el('button', {
+      class: 'btn compact ghost', text: 'Modified', title: 'Show only customized CLI settings',
+      'aria-pressed': String(modifiedOnly),
+      onClick: () => {
+        modifiedOnly = !modifiedOnly;
+        modified.setAttribute('aria-pressed', String(modifiedOnly));
+        update();
+      },
+    });
+    const filters = el('div', { class: 'setting-tools' }, [
+      input, supported && modified,
+      supported && el('button', { class: 'btn ghost', text: '↻', title: 'Reload settings', 'aria-label': 'Reload settings',
+        disabled: Boolean(state.busyAction), onClick: () => post({ type: 'loadConfig' }) }),
+    ]);
+    function update() {
+      const words = configFilter.trim().toLowerCase().split(/\s+/);
+      const matches = text => words.every(word => text.toLowerCase().includes(word));
+      const groups = new Map(Object.keys(sections).map(group => [group, []]));
+      const nodes = [];
+      for (const entry of cfg?.entries || []) {
+        const { key, group } = entry;
+        if (modifiedOnly && !entry.isSet) continue;
+        if (!providerEnabled('claude') && (group === 'claude' || key === 'autoswitch.warmupFiveHour' || key === 'autoswitch.refreshAheadMinutes')) continue;
+        if (!providerEnabled('codex') && /[.]codex/i.test(key)) continue;
+        if (!providerEnabled('agy') && /[.]antigravity/i.test(key)) continue;
+        if (!matches([key, settingName(key), sections[group], CONFIG_DESCRIPTIONS[key]].join(' '))) continue;
+        if (key === 'claude.disableAccountDialog' && providerEnabled('claude')) {
+          nodes.push(claudeTip(entry));
+          continue;
+        }
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(entry);
+      }
+      function section(id, summary, build) {
+        const details = el('details', { class: 'setting-group', open: Boolean(configFilter.trim()) || modifiedOnly || expandedSettings.has(id) }, [
+          el('summary', {}, [el('strong', { text: sections[id] || settingName(id) }), el('span', { text: summary })]),
+        ]);
+        const populate = () => {
+          if (details.open && details.childElementCount === 1) details.append(...build());
+        };
+        populate();
+        details.addEventListener('toggle', () => {
+          populate();
+          if (configFilter.trim() || modifiedOnly || !details.isConnected) return;
+          if (details.open) expandedSettings.add(id);
+          else expandedSettings.delete(id);
+        });
+        nodes.push(details);
+      }
+      if (!modifiedOnly) {
+        if (matches('Visible providers ' + Object.values(providerNames).join(' '))) {
+          section('providers', Object.keys(providerNames).filter(providerEnabled).length + ' active', () => [providerSettings()]);
+        }
+        if (matches('Quota display usage bars used remaining match each provider')) {
+          section('quota', state.quotaDisplay === 'used' ? 'Used' : state.quotaDisplay === 'remaining' ? 'Remaining' : 'By provider',
+            () => [el('div', { class: 'setting-row' }, [quotaChoices()])]);
+        }
+      }
+      for (const [group, entries] of groups) {
+        if (entries.length) section(group, String(entries.length), () => entries.map(renderSettingRow));
+      }
+      if (!supported || !cfg) nodes.push(el('div', { class: 'empty-state',
+        text: supported ? 'Use ↻ to load CLI settings.' : 'This CLI does not support configuration.' }));
+      if (!nodes.length) nodes.push(el('div', { class: 'empty-state' }, [
+        el('p', { text: 'No matching settings' }),
+        el('button', { class: 'btn', text: 'Clear filters', onClick: () => {
+          input.value = configFilter = '';
+          modifiedOnly = false;
+          modified.setAttribute('aria-pressed', 'false');
+          update();
+          input.focus();
+        } }),
+      ]));
+      results.replaceChildren(...nodes);
+    }
+    update();
+    return el('div', { class: 'settings' }, [filters, results]);
+  }
+
 
   function renderSystemTab() {
     const compat = state.compatibility;
@@ -3783,6 +3787,10 @@
 
   function render() {
     if (!root || !state) return;
+    const focused = document.activeElement;
+    const restore = focused?.id?.startsWith('setting-') && {
+      id: focused.id, start: focused.selectionStart, end: focused.selectionEnd,
+    };
     root.replaceChildren();
 
     if (viewMode === 'compact') {
@@ -3806,15 +3814,7 @@
         : state.activeTab === 'auto'
           ? renderAutoTab()
           : state.activeTab === 'config'
-            ? el('div', { class: 'account-list' }, [
-                providerSettings(),
-                el('div', { class: 'card' }, [
-                  el('strong', { text: 'Quota display' }),
-                  el('span', { class: 'account-sub wrap', text: 'Same sample in every view · 30% used' }),
-                  quotaChoices(),
-                ]),
-                renderConfigTab(),
-              ])
+            ? renderConfigTab()
             : renderSystemTab();
 
     const footer = state.lastRefreshedAt
@@ -3830,6 +3830,11 @@
         : [renderHeader(), renderTabs(), ...renderSingleToast(), tabContent, footer];
     for (const node of nodes) {
       if (node) root.appendChild(node);
+    }
+    if (restore) {
+      const target = document.getElementById(restore.id);
+      target?.focus({ preventScroll: true });
+      if (restore.start != null) target?.setSelectionRange(restore.start, restore.end);
     }
   }
 

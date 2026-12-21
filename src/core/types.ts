@@ -410,6 +410,7 @@ export interface CliErrorEnvelope {
 }
 
 export interface ExtensionConfig {
+  showClaudeSwitchTip?: boolean;
   enabledProviders?: string[];
   executablePath: string;
   claudeDesktopPath?: string;
@@ -463,6 +464,7 @@ export interface AutoSwitchQueue {
 }
 
 export interface SidebarState {
+  showClaudeSwitchTip: boolean;
   enabledProviders: string[];
   extensionVersion: string;
   activeTab: SidebarTab;
@@ -505,6 +507,7 @@ export type WebviewToHostMessage =
   | { type: 'selectTab'; tab: SidebarTab }
   | { type: 'selectProvider'; providerId: string }
   | { type: 'setSortOrder'; sortOrder: SortOrder }
+  | { type: 'dismissClaudeSwitchTip' }
   | { type: 'setQuotaDisplay'; quotaDisplay: QuotaDisplayMode }
   | { type: 'dismissNotice'; id: string }
   | { type: 'clearNotices' }
@@ -539,7 +542,6 @@ export type WebviewToHostMessage =
   | { type: 'unmapWorkspace' }
   | { type: 'openDesktopWindow'; accountNumber: number; label: string }
   | { type: 'loadConfig' }
-  | { type: 'setConfig'; key: string; currentValue: string }
   | { type: 'setConfigDirect'; key: string; value: string }
   | { type: 'unsetConfig'; key: string }
   | { type: 'loadDiagnostics' }
