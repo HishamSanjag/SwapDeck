@@ -32,6 +32,12 @@ import type {
 import type { HostAdapter, QuickPickOption } from './hostAdapter.ts';
 
 const MAX_NOTICES = 10;
+const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
+
+function enabledProviders(value: unknown): string[] {
+  const ids = PROVIDER_IDS.filter((id) => Array.isArray(value) && value.includes(id));
+  return ids.length ? ids : ['claude', 'codex'];
+}
 
 const IDLE_AUTO_SWITCH: AutoSwitchLiveState = {
   running: false,
@@ -67,6 +73,7 @@ export class SidebarController {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private autoSwitchHandle: CliProcessHandle | null = null;
   private noticeSeq = 0;
+  private allProviders: NonNullable<SidebarState['snapshot']>['providers'] = [];
 
   constructor(client: CcswapClient, host: HostAdapter, options?: SidebarControllerOptions) {
     this.client = client;
@@ -79,10 +86,12 @@ export class SidebarController {
     this.launchAgyAppFn = options?.launchAgyApp ?? launchAgyAppDirect;
     this.listAppsFn = options?.listApps ?? listInstalledApps;
     const cfg = host.getConfig();
+    const providers = enabledProviders(cfg.enabledProviders);
     this.state = {
+      enabledProviders: providers,
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
-      selectedProvider: 'claude',
+      selectedProvider: providers[0],
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
       loading: false,
@@ -135,7 +144,7 @@ export class SidebarController {
     const intervalMs = Math.max(15, seconds) * 1000;
     this.pollTimer = setInterval(() => {
       // Read-only polling only; never switches accounts automatically.
-      void this.refresh();
+      if (!this.state.busyAction) void this.refresh(false, true);
     }, intervalMs);
   }
 
@@ -146,6 +155,22 @@ export class SidebarController {
     }
   }
 
+  private applyProviders(ids: string[]): void {
+    const { snapshot, selectedProvider, autoSwitch } = this.state;
+    const providers = this.allProviders.filter((p) => ids.includes(p.id));
+    if (autoSwitch.running && autoSwitch.provider && !ids.includes(autoSwitch.provider)) {
+      this.stopAutoSwitchProcess(true);
+    }
+    this.state = {
+      ...this.state,
+      enabledProviders: ids,
+      snapshot: snapshot ? { ...snapshot, providers } : null,
+      selectedProvider: providers.some((p) => p.id === selectedProvider)
+        ? selectedProvider : providers[0]?.id ?? ids[0],
+    };
+    this.recomputeAutoQueue();
+  }
+
   onConfigChanged(): void {
     const cfg = this.host.getConfig();
     this.state = {
@@ -154,6 +179,7 @@ export class SidebarController {
       sortOrder: cfg.sortOrder,
       sessionLaunchers: this.computeSessionLaunchers(),
     };
+    this.applyProviders(enabledProviders(cfg.enabledProviders));
     this.startPolling();
     this.pushState();
     this.updateStatusBar();
@@ -311,7 +337,7 @@ export class SidebarController {
     const caps = this.state.compatibility?.capabilities;
     const providerMap = new Map<string, { id: string; label: string; count: number }>();
     const pushProvider = (id: string, label: string, count = 0): void => {
-      if (!id || providerMap.has(id)) {
+      if (!this.state.enabledProviders.includes(id) || providerMap.has(id)) {
         return;
       }
       providerMap.set(id, { id, label, count });
@@ -338,7 +364,11 @@ export class SidebarController {
       return 0;
     });
 
-    let provider = preferred;
+    if (!providers.length) {
+      this.host.showWarning('No enabled providers available. Check SwapDeck Config or switch CLI.');
+      return;
+    }
+    let provider = providers[0].id;
     if (providers.length > 1) {
       const pickedProvider = await this.host.pickQuickItem(
         providers.map((p) => ({
@@ -537,13 +567,15 @@ export class SidebarController {
     return detected;
   }
 
-  async refresh(forceProbe = false): Promise<void> {
+  async refresh(forceProbe = false, background = false): Promise<void> {
     if (this.state.loading) {
       return;
     }
     const discoveryOpts = this.isSimulatingFresh() ? { existsSync: () => false } : undefined;
-    const aiTools = this.client.inspectAiTools(discoveryOpts);
     const binary = this.ensureBinary();
+    // Keep the fast quota poll independent of tool discovery and version checks.
+    const usageOnly = background && this.state.snapshot !== null && binary !== null;
+    const aiTools = usageOnly ? this.state.aiTools : this.client.inspectAiTools(discoveryOpts);
     if (!binary) {
       try {
         const info = await this.client.inspectBackends(null, discoveryOpts);
@@ -562,7 +594,7 @@ export class SidebarController {
     }
 
     this.state = { ...this.state, loading: true, lastError: null };
-    this.pushState();
+    if (!usageOnly) this.pushState();
 
     try {
       const report = await this.client.probe(binary, forceProbe);
@@ -576,7 +608,7 @@ export class SidebarController {
       });
 
       const codexProvider = snapshot.providers.find((p) => p.id === 'codex');
-      if (report.capabilities.codex && codexProvider && codexProvider.accounts.length > 0) {
+      if (this.state.enabledProviders.includes('codex') && report.capabilities.codex && codexProvider && codexProvider.accounts.length > 0) {
         const needsCodexFetch =
           forceProbe ||
           codexProvider.accounts.some(
@@ -596,32 +628,24 @@ export class SidebarController {
         }
       }
 
-      const availableIds = snapshot.providers.map((p) => p.id);
-      const selectedProvider = availableIds.includes(this.state.selectedProvider)
-        ? this.state.selectedProvider
-        : (availableIds[0] ?? 'claude');
-
       // Re-read cached compatibility report in case provider capabilities were merged.
       const updatedReport = await this.client.probe(binary, false);
-      const backendInfo = await this.client.inspectBackends(binary);
+      const backendInfo = usageOnly ? null : await this.client.inspectBackends(binary);
 
       this.state = {
         ...this.state,
         compatibility: updatedReport,
         snapshot,
-        selectedProvider,
-        availableBackends: backendInfo.backends,
+        availableBackends: backendInfo?.backends ?? this.state.availableBackends,
         aiTools,
-        packageManager: backendInfo.packageManager,
+        packageManager: backendInfo?.packageManager ?? this.state.packageManager,
         loading: false,
         lastError: null,
         lastRefreshedAt: new Date().toISOString(),
       };
-      this.state = {
-        ...this.state,
-        sessionLaunchers: this.computeSessionLaunchers(),
-      };
-      this.recomputeAutoQueue();
+      if (!usageOnly) this.state = { ...this.state, sessionLaunchers: this.computeSessionLaunchers() };
+      this.allProviders = snapshot.providers;
+      this.applyProviders(this.state.enabledProviders);
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
       this.host.log('error', `Refresh failed: ${message}`);
@@ -1474,6 +1498,7 @@ export class SidebarController {
         return;
 
       case 'selectProvider':
+        if (!this.state.enabledProviders.includes(msg.providerId)) return;
         this.state = { ...this.state, selectedProvider: msg.providerId };
         this.recomputeAutoQueue();
         this.updateStatusBar();
@@ -1650,6 +1675,7 @@ export class SidebarController {
       }
 
       case 'addCurrentAccount': {
+        if (!this.state.enabledProviders.includes(msg.provider)) return;
         const confirmed = await this.host.confirmModal(
           `Add current ${msg.provider} login?`,
           'Runs the official CLI `add` command to register whichever login is currently active.',
@@ -1673,6 +1699,7 @@ export class SidebarController {
       }
 
       case 'addTokenAccount': {
+        if (!this.state.enabledProviders.includes('claude')) return;
         const token = await this.host.promptInput({
           prompt: 'Enter setup-token or API key (sent strictly via stdin, never stored or logged by this extension)',
           placeHolder: 'sk-ant-...',
@@ -1720,13 +1747,16 @@ export class SidebarController {
           'Open Terminal',
         );
         if (!confirmed) return;
-        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, binary.path, args);
-        this.addNotice('info', 'Launched re-login in terminal. Refresh when finished.');
+        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, binary.path, args, () => {
+          void this.refresh();
+        });
+        this.addNotice('info', 'Complete sign-in from the terminal. Usage refreshes when it closes.');
         this.pushState();
         return;
       }
 
       case 'loginAccount': {
+        if (!this.state.enabledProviders.includes(msg.provider)) return;
         const binary = this.ensureBinary();
         if (!binary) return;
         const args = buildLoginArgs(msg.provider);
@@ -2182,7 +2212,29 @@ export class SidebarController {
         this.host.openSetupGuide();
         return;
 
+      case 'setEnabledProviders':
       case 'finishOnboarding':
+        if (msg.providers !== undefined) {
+          const ids = enabledProviders(msg.providers);
+          if (!Array.isArray(msg.providers) || !msg.providers.some((id) => PROVIDER_IDS.includes(id))) {
+            this.host.showWarning('Select at least one provider.');
+            this.pushState();
+            return;
+          }
+          try {
+            if (ids.join() !== this.host.getConfig().enabledProviders?.join()) {
+              await this.host.setEnabledProviders(ids);
+            }
+          } catch (err) {
+            this.host.showError(`Could not save SwapDeck providers: ${String(err)}`);
+            this.pushState();
+            return;
+          }
+          this.applyProviders(ids);
+          this.updateStatusBar();
+          this.pushState();
+        }
+        if (msg.type === 'setEnabledProviders') return;
         this.host.closeSetupGuide();
         this.host.openFullPanel();
         await this.refresh(false);

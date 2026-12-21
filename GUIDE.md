@@ -108,7 +108,7 @@ SwapDeck keeps the panel calm by default:
 
 1. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension swapdeck-1.0.0.vsix --force
+   code --install-extension swapdeck-1.0.1.vsix --force
    ```
 2. **Install or verify the CLI backend** inside that machine/WSL directly from **SwapDeck Setup** or **System → CLI Backend**.
 3. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
@@ -123,6 +123,6 @@ SwapDeck uses [Marketplace Trusted Publishing](https://code.visualstudio.com/api
 1. In [publisher settings](https://marketplace.visualstudio.com/manage/publishers/hishamsanjag), open **Trusted Publishing** and create a policy for owner `HishamSanjag`, repository `SwapDeck`, workflow `release.yml`. Leave the environment blank.
 2. Set the release version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`. Update the changelog.
 3. Run `npm ci`, `npm run typecheck`, `npm run build:esbuild`, `npm run package:marketplace`, then `npm test`. Install the generated VSIX locally for a final check.
-4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.0` followed by `git push origin v1.0.0` **publishes version 1.0.0**. Review the release run in GitHub Actions.
+4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.1` followed by `git push origin v1.0.1` **publishes version 1.0.1**. Review the release run in GitHub Actions.
 
 If migrating from the preview package, uninstall `ccswap-tools.ccswap-vscode` before installing `hishamsanjag.swapdeck`. VS Code treats them as distinct extensions.

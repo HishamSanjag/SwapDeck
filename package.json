@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -177,6 +177,19 @@
     "configuration": {
       "title": "SwapDeck",
       "properties": {
+        "ccswap.enabledProviders": {
+          "type": "array",
+          "scope": "application",
+          "items": {
+            "type": "string",
+            "enum": ["claude", "codex", "agy", "opencode-ultra"],
+            "enumDescriptions": ["Claude Code", "OpenAI Codex", "Antigravity", "OpenCode Ultra"]
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "default": ["claude", "codex"],
+          "description": "AI providers shown in SwapDeck. Change these in SwapDeck → Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop."
+        },
         "ccswap.executablePath": {
           "type": "string",
           "default": "",
@@ -203,9 +216,9 @@
         },
         "ccswap.autoRefreshSeconds": {
           "type": "number",
-          "default": 60,
+          "default": 15,
           "minimum": 0,
-          "description": "Interval in seconds to automatically refresh read-only quota data in the sidebar (0 disables polling). Never switches accounts."
+          "description": "Seconds between read-only CLI checks (minimum 15, 0 disables). The provider may cache usage for longer."
         },
         "ccswap.quotaDisplay": {
           "type": "string",

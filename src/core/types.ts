@@ -410,6 +410,7 @@ export interface CliErrorEnvelope {
 }
 
 export interface ExtensionConfig {
+  enabledProviders?: string[];
   executablePath: string;
   claudeDesktopPath?: string;
   codexDesktopPath?: string;
@@ -462,6 +463,7 @@ export interface AutoSwitchQueue {
 }
 
 export interface SidebarState {
+  enabledProviders: string[];
   extensionVersion: string;
   activeTab: SidebarTab;
   selectedProvider: string;
@@ -550,7 +552,8 @@ export type WebviewToHostMessage =
   | { type: 'installUv' }
   | { type: 'openFullPanel' }
   | { type: 'openSetupGuide' }
-  | { type: 'finishOnboarding' }
+  | { type: 'setEnabledProviders'; providers: string[] }
+  | { type: 'finishOnboarding'; providers?: string[] }
   | { type: 'openSettings' }
   | { type: 'openOutput' };
 

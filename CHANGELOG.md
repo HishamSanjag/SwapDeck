@@ -2,6 +2,12 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.0.1]
+
+- Highlight expired logins and offer re-authentication directly on supported saved accounts in both views.
+- Check the CLI every 15 seconds by default, label the last usage reading and refresh after the sign-in terminal closes.
+- Save setup choices and filter the sidebar, Explorer and Add Account menus. Manage providers under Config or in VS Code settings.
+
 ## [1.0.0]
 
 - Prepared the first Marketplace release under `hishamsanjag.swapdeck`. Existing `ccswap.*` settings and commands retain their names.

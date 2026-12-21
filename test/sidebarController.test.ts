@@ -93,6 +93,9 @@ class MockHost implements HostAdapter {
   getConfig(): ExtensionConfig {
     return this.config;
   }
+  async setEnabledProviders(providers: string[]): Promise<void> {
+    this.config.enabledProviders = providers;
+  }
   async setExecutablePath(executablePath: string): Promise<void> {
     this.config = { ...this.config, executablePath };
   }
@@ -179,7 +182,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   await controller.handleMessage({ type: 'ready' });
   assert.equal(controller.getState().extensionVersion, '1.0.0');
   assert.equal(controller.getState().autoSwitch.running, false);
-  assert.equal(controller.getState().snapshot?.providers.length, 3);
+  assert.deepEqual(controller.getState().snapshot?.providers.map((p) => p.id), ['claude', 'codex']);
   assert.ok(host.lastStatusBar?.text.includes('#1 primary'));
 
   // Declining modal confirm prevents remove from executing.
@@ -329,8 +332,7 @@ test('addAccountQuickPick lets user choose codex while on claude tab and switche
   await controller.addAccountQuickPick();
 
   assert.equal(host.quickPickCalls.length, 1);
-  assert.ok(host.quickPickCalls[0].values.includes('claude'));
-  assert.ok(host.quickPickCalls[0].values.includes('codex'));
+  assert.deepEqual(host.quickPickCalls[0].values, ['claude', 'codex']);
   assert.equal(
     runner.calls.some((c) => c.args[0] === 'codex' && c.args[1] === 'add'),
     true,
@@ -596,5 +598,67 @@ test('loadDiagnostics populates aiTools, availableBackends, and compatibility wi
   assert.ok(state.availableBackends.length > 0);
   assert.ok(state.aiTools.length > 0);
 
+  controller.dispose();
+});
+
+test('setup persists selected providers and filters account menus across restarts', async () => {
+  const runner = new MockRunner();
+  const host = new MockHost();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const setup = new SidebarController(client, host);
+  await setup.handleMessage({ type: 'finishOnboarding', providers: ['codex'] });
+  assert.deepEqual(host.config.enabledProviders, ['codex']);
+  setup.dispose();
+
+  const controller = new SidebarController(client, host);
+  await controller.refresh();
+  const visible = () => controller.getState().snapshot?.providers.map((p) => p.id);
+  assert.deepEqual(visible(), ['codex']);
+  assert.equal(controller.getState().selectedProvider, 'codex');
+  await controller.addAccountQuickPick();
+  assert.equal(host.quickPickCalls.length, 0);
+  assert.ok(runner.calls.some((call) => call.args.join(' ') === 'codex add'));
+  await controller.handleMessage({ type: 'setEnabledProviders', providers: ['agy', 'codex'] });
+  assert.deepEqual(visible(), ['codex', 'agy']);
+  await controller.handleMessage({ type: 'selectProvider', providerId: 'agy' });
+  host.config.enabledProviders = ['claude', 'codex'];
+  controller.onConfigChanged();
+  assert.deepEqual(visible(), ['claude', 'codex']);
+  assert.equal(controller.getState().selectedProvider, 'claude');
+  await controller.handleMessage({ type: 'selectProvider', providerId: 'agy' });
+  assert.equal(controller.getState().selectedProvider, 'claude');
+  await controller.refresh(false, true);
+  assert.deepEqual(visible(), ['claude', 'codex']);
+  controller.dispose();
+});
+
+test('15-second polls skip busy refreshes and closing a re-login terminal checks usage again', async (t) => {
+  const host = new MockHost();
+  const runner = new MockRunner();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host);
+  await controller.refresh();
+  const manifest = JSON.parse(readFileSync(join(fixturesDir, '../../package.json'), 'utf8'));
+  host.config.autoRefreshSeconds = manifest.contributes.configuration.properties['ccswap.autoRefreshSeconds'].default;
+  const refresh = t.mock.method(controller, 'refresh', async () => {});
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  controller.startPolling();
+  t.mock.timers.tick(14999);
+  assert.equal(refresh.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(refresh.mock.calls[0].arguments, [false, true]);
+  controller.getState().busyAction = 'Switching';
+  t.mock.timers.tick(15000);
+  assert.equal(refresh.mock.callCount(), 1);
+  controller.getState().busyAction = null;
+  host.config.autoRefreshSeconds = 0;
+  controller.onConfigChanged();
+  t.mock.timers.tick(60000);
+  assert.equal(refresh.mock.callCount(), 1);
+  await controller.handleMessage({ type: 'reloginAccount', accountNumber: 2, label: 'reserve' });
+  host.terminals[0].onClosed?.();
+  assert.equal(refresh.mock.callCount(), 2);
   controller.dispose();
 });

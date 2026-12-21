@@ -56,11 +56,12 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     const quotaDisplay = cfg.get<string>('quotaDisplay', 'used');
     const sortOrder = cfg.get<string>('sortOrder', 'usable-first');
     return {
+      enabledProviders: cfg.get<string[]>('enabledProviders'),
       executablePath: cfg.get<string>('executablePath', '').trim(),
       claudeDesktopPath: cfg.get<string>('claudeDesktopPath', '').trim(),
       codexDesktopPath: cfg.get<string>('codexDesktopPath', '').trim(),
       agyDesktopPath: cfg.get<string>('agyDesktopPath', '').trim(),
-      autoRefreshSeconds: cfg.get<number>('autoRefreshSeconds', 60),
+      autoRefreshSeconds: cfg.get<number>('autoRefreshSeconds', 15),
       quotaDisplay: quotaDisplay === 'remaining' ? 'remaining' : ('used' as QuotaDisplayMode),
       sortOrder:
         sortOrder === 'default' || sortOrder === 'reset' ? sortOrder : ('usable-first' as SortOrder),
@@ -70,6 +71,10 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       simulateFreshInstall: cfg.get<boolean>('simulateFreshInstall', false),
       showActionToasts: cfg.get<boolean>('showActionToasts', false),
     };
+  }
+
+  async setEnabledProviders(providers: string[]): Promise<void> {
+    await vscode.workspace.getConfiguration('ccswap').update('enabledProviders', providers, vscode.ConfigurationTarget.Global);
   }
 
   async setExecutablePath(executablePath: string): Promise<void> {

@@ -12,7 +12,16 @@
   let addDrawerOpen = false;
   let onboardingStep = 0;
   let interviewStep = 0;
-  const selectedTools = new Set(['claude', 'codex']);
+  const providerNames = {
+    claude: 'Claude Code',
+    codex: 'OpenAI Codex',
+    agy: 'Antigravity',
+    'opencode-ultra': 'OpenCode Ultra',
+  };
+  let selectedTools = new Set();
+  function providerEnabled(id) {
+    return !state.enabledProviders || state.enabledProviders.includes(id);
+  }
   let stayInSidebarWizard = false;
   /** @type {string | null} */
   let addProviderId = null;
@@ -128,11 +137,61 @@
     return `${Math.round(pct)}%`;
   }
 
+  function needsLogin(account) {
+    return account.usageStatus === 'token_expired' || account.usageStatus === 'relogin_required';
+  }
+
+  function canRenew(provider, account, caps) {
+    return provider.id === 'claude' && !account.active && (caps.relogin || caps.login);
+  }
+
+  function renewAccount(account) {
+    post({ type: 'reloginAccount', accountNumber: account.number, label: account.alias || account.email });
+  }
+
+  function loginWarning(provider, account, caps) {
+    if (!needsLogin(account)) return null;
+    const canSignIn = canRenew(provider, account, caps);
+    const guidance = provider.id === 'claude' && account.active
+      ? `Run /login in Claude Code, then run ${state.compatibility?.binary?.kind === 'claude-swap' ? 'claude-swap' : 'ccswap'} add.`
+      : `Sign in again using the ${provider.label} CLI.`;
+    return el('div', { class: 'login-warning' }, [
+      el('strong', { text: '⚠ Sign-in required' }),
+      canSignIn
+        ? el('button', {
+            class: 'btn primary compact',
+            text: 'Re-authenticate',
+            title: 'Open the CLI sign-in flow in a VS Code terminal',
+            'aria-label': `Re-authenticate account #${account.number} (${account.alias || account.email})`,
+            disabled: Boolean(state.busyAction),
+            onClick: () => renewAccount(account),
+          })
+        : el('span', { class: 'login-help', text: guidance }),
+    ]);
+  }
+
+  function usageStamp(account) {
+    if (!account.windows?.length) return null;
+    const cached = account.windowsSource === 'lastGood' || needsLogin(account);
+    const fetched = account.windowsSource === 'lastGood' ? account.lastGoodFetchedAt : account.usageFetchedAt;
+    const age = account.windowsSource === 'lastGood' ? account.lastGoodAgeSeconds : account.usageAgeSeconds;
+    const time = Date.parse(fetched);
+    const checked = Date.parse(state.lastRefreshedAt);
+    const measured = Number.isFinite(time) ? time
+      : Number.isFinite(age) && Number.isFinite(checked) ? checked - age * 1000 : null;
+    if (measured === null && !cached) return null;
+    const label = cached ? 'Last known usage' : 'Usage as of';
+    return el('span', {
+      class: `usage-stamp${cached ? ' cached' : ''}`,
+      text: measured === null ? label : `${label} ${new Date(measured).toLocaleTimeString()}`,
+      title: measured === null ? 'Current usage unavailable' : new Date(measured).toLocaleString(),
+    });
+  }
+
   function isAttentionAccount(account) {
     if (account.disabled) return true;
     if (
-      account.usageStatus === 'token_expired' ||
-      account.usageStatus === 'relogin_required' ||
+      needsLogin(account) ||
       account.usageStatus === 'pilot_expired' ||
       account.usageStatus === 'refresh_conflict'
     ) {
@@ -147,11 +206,14 @@
     const active = [];
     const ready = [];
     const standby = [];
+    const signIn = [];
     const attention = [];
 
     for (const acc of accounts) {
       if (acc.active) {
         active.push(acc);
+      } else if (needsLogin(acc)) {
+        signIn.push(acc);
       } else if (isAttentionAccount(acc)) {
         attention.push(acc);
       } else if (acc.standby) {
@@ -163,6 +225,7 @@
 
     const groups = [
       { id: 'active', label: 'Active', items: active },
+      { id: 'sign-in', label: 'Sign-in required', items: signIn },
       { id: 'ready', label: 'Ready', items: ready },
       { id: 'standby', label: 'Standby', items: standby },
       { id: 'attention', label: 'Paused & Attention', items: attention },
@@ -494,7 +557,7 @@
       }),
       el('div', {
         class: 'account-sub wrap',
-        text: 'Claude accounts are already shared between ccswap and claude-swap (same local backup store — no credential copying needed). Codex, Antigravity & OpenCode accounts appear when ccswap is active.',
+        text: 'Claude accounts are already shared between ccswap and claude-swap (same local backup store — no credential copying needed). Choose which providers appear under Config.',
       }),
       ...items.map((b) =>
         el('div', { class: 'kv-row' }, [
@@ -510,7 +573,7 @@
             ]),
             el('div', {
               class: 'account-sub wrap',
-              text: b.version ? `${b.version} · ${b.tagline}` : b.tagline,
+              text: b.version || (b.id === 'ccswap' ? 'Supports multiple providers' : b.tagline),
             }),
           ]),
           el('div', { class: 'toolbar-group' }, [
@@ -740,6 +803,14 @@
       ]),
     ]);
 
+    function goToStep(next) {
+      if (interviewStep === 0 && next > 0) {
+        post({ type: 'setEnabledProviders', providers: [...selectedTools] });
+      }
+      interviewStep = next;
+      render();
+    }
+
     const stepperChildren = [];
     for (let i = 0; i < steps.length; i += 1) {
       const isActive = i === interviewStep;
@@ -749,10 +820,7 @@
           'button',
           {
             class: `stepper-item${isActive ? ' active' : isDone ? ' done' : ''}`,
-            onClick: () => {
-              interviewStep = i;
-              render();
-            },
+            onClick: () => goToStep(i),
           },
           [
             el('span', {
@@ -790,7 +858,7 @@
         el('div', { class: 'wizard-title', text: 'Which AI tools do you use?' }),
         el('div', {
           class: 'wizard-desc',
-          text: 'Select all that apply — SwapDeck will tailor the engine recommendation for you.',
+          text: 'Choose the providers to show in SwapDeck and Add Account. Change them later in Config.',
         }),
         el(
           'div',
@@ -938,7 +1006,7 @@
                     ? el('span', { class: 'badge ok', text: 'Ready' })
                     : el('span', { class: 'badge', text: 'Missing' }),
                 ]),
-                el('div', { class: 'account-sub wrap', text: b.tagline }),
+                el('div', { class: 'account-sub wrap', text: b.id === 'ccswap' ? 'Supports multiple providers' : b.tagline }),
               ]),
               !b.installed
                 ? el('button', {
@@ -979,7 +1047,7 @@
           text: 'Optional — install missing CLIs directly in a terminal so SwapDeck can manage and launch them.',
         }),
         el('div', { class: 'wizard-list' }, [
-          ...aiTools.map((tool) =>
+          ...aiTools.filter((tool) => selectedTools.has(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
               el('div', { class: 'backend-info' }, [
                 el('div', { class: 'badge-row' }, [
@@ -1058,7 +1126,7 @@
               el('div', { class: 'account-name', text: '+ Add accounts' }),
               el('div', {
                 class: 'account-sub wrap',
-                text: 'Sign in via browser, save your active login, or paste a setup-token (stdin only) for Claude Code, Codex, Antigravity, or OpenCode Ultra.',
+                text: 'Choose an enabled provider and follow the sign-in options it supports.',
               }),
             ]),
           ]),
@@ -1099,7 +1167,7 @@
             text: state.binaryMissing ? '↻ Open SwapDeck & Check' : 'Launch SwapDeck →',
             onClick: () => {
               stayInSidebarWizard = false;
-              post({ type: 'finishOnboarding' });
+              post({ type: 'finishOnboarding', providers: [...selectedTools] });
             },
           }),
         ]),
@@ -1125,10 +1193,7 @@
         ? el('button', {
             class: 'btn primary',
             text: 'Next →',
-            onClick: () => {
-              interviewStep = Math.min(steps.length - 1, interviewStep + 1);
-              render();
-            },
+            onClick: () => goToStep(Math.min(steps.length - 1, interviewStep + 1)),
           })
         : el('button', {
             class: 'btn compact',
@@ -1319,7 +1384,7 @@
                     ? el('span', { class: 'badge ok', text: 'Ready' })
                     : el('span', { class: 'badge', text: 'Missing' }),
                 ]),
-                el('div', { class: 'account-sub wrap', text: b.tagline }),
+                el('div', { class: 'account-sub wrap', text: b.id === 'ccswap' ? 'Supports multiple providers' : b.tagline }),
               ]),
               !b.installed
                 ? el('button', {
@@ -1369,7 +1434,7 @@
           text: 'Optional — check which AI CLIs are installed on this machine or install them in a terminal.',
         }),
         el('div', { class: 'wizard-list' }, [
-          ...aiTools.map((tool) =>
+          ...aiTools.filter((tool) => providerEnabled(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
               el('div', { class: 'backend-info' }, [
                 el('div', { class: 'badge-row' }, [
@@ -1518,7 +1583,7 @@
     const seen = new Set();
     const list = [];
     const push = (id, label) => {
-      if (!id || seen.has(id)) return;
+      if (!id || !providerEnabled(id) || seen.has(id)) return;
       seen.add(id);
       list.push({ id, label });
     };
@@ -1884,13 +1949,11 @@
     }
     if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
     if (account.standby) microBadges.push(el('span', { class: 'badge info', text: 'standby' }));
-    if (account.usageStatus === 'token_expired' || account.usageStatus === 'relogin_required') {
-      microBadges.push(el('span', { class: 'badge danger', text: 'relogin' }));
-    } else if (account.usageStatus === 'pilot_expired') {
+    if (account.usageStatus === 'pilot_expired') {
       microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
     } else if (account.usageStatus === 'refresh_conflict') {
       microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
-    } else if (account.windowsSource === 'lastGood') {
+    } else if (!needsLogin(account) && account.windowsSource === 'lastGood') {
       microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
     }
     if (account.session && account.session.state !== 'absent') {
@@ -2073,12 +2136,12 @@
         ),
       );
     }
-    if (provider.id === 'claude' && (caps.relogin || caps.login) && !account.active) {
+    if (canRenew(provider, account, caps) && !needsLogin(account)) {
       accountActions.push(
         actionChip(
           'Re-authenticate',
           'Renew expired browser OAuth login in terminal without switching',
-          () => post({ type: 'reloginAccount', accountNumber: account.number, label: displayName }),
+          () => renewAccount(account),
           { disabled: busy },
         ),
       );
@@ -2235,7 +2298,9 @@
                 : null,
             ])
           : null,
+        loginWarning(provider, account, caps),
         windowNodes,
+        usageStamp(account),
         sessionStripNode,
         actionMenuNode,
       ],
@@ -2489,7 +2554,11 @@
     const providers = snapshot.providers || [];
     const current = providers.find((p) => p.id === state.selectedProvider) || providers[0];
     if (!current) {
-      return el('div', { class: 'empty-state', text: 'No providers reported by CLI.' });
+      const first = getAddableProviders(snapshot, caps)[0];
+      return el('div', { class: 'account-list' }, [
+        first ? renderAddAccountDrawer(first, caps, snapshot) : null,
+        el('div', { class: 'empty-state', text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Config or switch CLI.' }),
+      ]);
     }
 
     const providerBar =
@@ -2515,7 +2584,7 @@
 
     const liveCount =
       (state.autoSwitch?.running ? 1 : 0) +
-      (state.trackedInstances || []).length +
+      (state.trackedInstances || []).filter((item) => providerEnabled(item.provider)).length +
       (state.desktopWindows || []).filter((w) => w.open).length +
       (snapshot.providers || []).reduce(
         (sum, p) =>
@@ -2664,7 +2733,10 @@
     if (state.binaryMissing) return renderBinaryMissing();
     const caps = state.compatibility?.capabilities || {};
     const auto = state.lastAutoResult;
-    const history = state.history;
+    const history = state.history && {
+      ...state.history,
+      projections: state.history.projections.filter((item) => providerEnabled(item.provider)),
+    };
     const tokenStats = state.tokenStats;
     const provider = state.selectedProvider || 'claude';
     const live = state.autoSwitch || {};
@@ -3008,6 +3080,7 @@
       );
     }
     for (const inst of state.trackedInstances || []) {
+      if (!providerEnabled(inst.provider)) continue;
       instanceRows.push(
         el('div', { class: 'kv-row' }, [
           el('div', {}, [
@@ -3159,6 +3232,28 @@
         : null;
 
     return el('div', { class: 'account-list' }, [liveCard, queueCard, instancesCard, rulesCard, checkCard, dataCard]);
+  }
+
+  function providerSettings() {
+    const enabled = Object.keys(providerNames).filter(providerEnabled);
+    return el('div', { class: 'card provider-settings' }, [
+      el('strong', { text: 'Visible providers' }),
+      el('div', { class: 'account-sub wrap', text: 'Choose at least one. Hiding a provider keeps its accounts and stops its auto-switch loop.' }),
+      ...Object.entries(providerNames).map(([id, name]) =>
+        el('label', { class: 'provider-choice' }, [
+          el('input', {
+            type: 'checkbox',
+            checked: enabled.includes(id),
+            disabled: enabled.length === 1 && enabled.includes(id),
+            onChange: (event) => {
+              const providers = event.target.checked ? [...enabled, id] : enabled.filter((item) => item !== id);
+              post({ type: 'setEnabledProviders', providers });
+            },
+          }),
+          name,
+        ]),
+      ),
+    ]);
   }
 
   function renderConfigTab() {
@@ -3381,7 +3476,7 @@
           el(
             'div',
             { class: 'cap-grid' },
-            capItems.map(([name, ok]) =>
+            capItems.filter(([name]) => !(name in providerNames) || providerEnabled(name)).map(([name, ok]) =>
               el('div', { class: 'cap-item' }, [
                 el('span', { class: 'mono', text: String(name) }),
                 el('span', { class: `badge ${ok ? 'ok' : ''}`, text: ok ? 'yes' : 'no' }),
@@ -3578,15 +3673,13 @@
                 : 'ok';
         const stateTag = acc.disabled
           ? 'paused'
-          : acc.usageStatus === 'token_expired' || acc.usageStatus === 'relogin_required'
-            ? 'relogin'
-            : acc.usageStatus === 'pilot_expired'
-              ? 'expired'
-              : acc.standby
-                ? 'standby'
-                : acc.windowsSource === 'lastGood'
-                  ? 'stale'
-                  : null;
+          : acc.usageStatus === 'pilot_expired'
+            ? 'expired'
+            : acc.standby
+              ? 'standby'
+              : !needsLogin(acc) && acc.windowsSource === 'lastGood'
+                ? 'stale'
+                : null;
 
         const windowGrid =
           windows.length > 0
@@ -3699,7 +3792,9 @@
                     : null,
               ]),
             ]),
+            loginWarning(current, acc, caps),
             windowGrid,
+            usageStamp(acc),
           ],
         );
       }),
@@ -3733,13 +3828,13 @@
         : state.activeTab === 'auto'
           ? renderAutoTab()
           : state.activeTab === 'config'
-            ? renderConfigTab()
+            ? el('div', { class: 'account-list' }, [providerSettings(), renderConfigTab()])
             : renderSystemTab();
 
     const footer = state.lastRefreshedAt
       ? el('div', {
           class: 'footer-meta',
-          text: `Updated ${new Date(state.lastRefreshedAt).toLocaleTimeString()} · Read-only poll`,
+          text: `CLI checked ${new Date(state.lastRefreshedAt).toLocaleTimeString()}`,
         })
       : null;
 
@@ -3758,6 +3853,7 @@
       state = msg.state;
       if (!firstStateLoaded) {
         firstStateLoaded = true;
+        selectedTools = new Set(state.enabledProviders || ['claude', 'codex']);
         const firstNotice = (state.notices || [])[0];
         if (firstNotice && firstNotice.severity !== 'error') {
           dismissedNoticeId = firstNotice.id;

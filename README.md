@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Extension-v1.0.0-4FA67B?labelColor=173F33" alt="Extension v1.0.0" />
+  <img src="https://img.shields.io/badge/Extension-v1.0.1-4FA67B?labelColor=173F33" alt="Extension v1.0.1" />
   <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
   <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
   <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
@@ -95,7 +95,7 @@ Built to work seamlessly with both upstream projects:
 - **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Ready**, **Standby**, and **Paused & Attention** groups with self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.0` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.1` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
@@ -117,9 +117,13 @@ Built to work seamlessly with both upstream projects:
 
 ## Quick Start
 
+**Choose providers** in Setup or **Config → Visible providers**. Your choice applies to the full panel, compact Explorer view and both Add Account menus. Older versions did not save this preference, so the initial selection is Claude Code and Codex.
+
+If a saved Claude account expires, choose **Re-authenticate** on its card. Confirm the terminal prompt and complete sign-in. For the active account, use `/login` in Claude Code and then `ccswap add`. Last known usage stays labeled until fresh data is available.
+
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension swapdeck-1.0.0.vsix --force
+   code --install-extension swapdeck-1.0.1.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -157,7 +161,8 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | `ccswap.claudeDesktopPath` | `""` | machine-overridable | Optional path to Claude Desktop executable (empty = auto-detect Squirrel, MSIX, or macOS). |
 | `ccswap.codexDesktopPath` | `""` | machine-overridable | Optional path to OpenAI Codex / ChatGPT Desktop executable. |
 | `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
-| `ccswap.autoRefreshSeconds` | `60` | window | Read-only quota polling interval in seconds (`0` disables). Never switches accounts. |
+| `ccswap.autoRefreshSeconds` | `15` | window | Seconds between CLI checks (minimum 15, `0` disables). Usage timestamps reflect the last available reading, which may be cached. |
+| `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
 | `ccswap.quotaDisplay` | `"used"` | window | Show quota labels as `"used"` or `"remaining"` (bars always drain full → empty). |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
 | `ccswap.confirmBeforeSwitch` | `false` | window | Show a modal confirmation dialog before switching accounts. |
