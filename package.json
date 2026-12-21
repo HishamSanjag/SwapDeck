@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -182,12 +182,25 @@
           "scope": "application",
           "items": {
             "type": "string",
-            "enum": ["claude", "codex", "agy", "opencode-ultra"],
-            "enumDescriptions": ["Claude Code", "OpenAI Codex", "Antigravity", "OpenCode Ultra"]
+            "enum": [
+              "claude",
+              "codex",
+              "agy",
+              "opencode-ultra"
+            ],
+            "enumDescriptions": [
+              "Claude Code",
+              "OpenAI Codex",
+              "Antigravity",
+              "OpenCode Ultra"
+            ]
           },
           "uniqueItems": true,
           "minItems": 1,
-          "default": ["claude", "codex"],
+          "default": [
+            "claude",
+            "codex"
+          ],
           "description": "AI providers shown in SwapDeck. Change these in SwapDeck → Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop."
         },
         "ccswap.executablePath": {
@@ -224,10 +237,16 @@
           "type": "string",
           "enum": [
             "used",
-            "remaining"
+            "remaining",
+            "provider"
+          ],
+          "enumDescriptions": [
+            "Show used for every provider. Bars fill toward 100%.",
+            "Show remaining for every provider. Bars drain toward 0%.",
+            "Match each provider. Claude Code shows used. Codex, Antigravity and OpenCode Ultra show remaining."
           ],
           "default": "used",
-          "description": "Show quota percentage labels as used or remaining capacity (bars always show remaining capacity, draining from full to empty)."
+          "description": "Choose what the quota bars and percentages measure. Preview the options in SwapDeck Config."
         },
         "ccswap.sortOrder": {
           "type": "string",

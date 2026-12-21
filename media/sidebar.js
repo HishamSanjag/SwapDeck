@@ -129,12 +129,57 @@
     });
   }
 
-  function formatPct(pct, mode) {
-    if (pct === null || pct === undefined) return '?';
-    if (mode === 'remaining') {
-      return `${Math.round(Math.max(0, Math.min(100, 100 - pct)))}%`;
-    }
-    return `${Math.round(pct)}%`;
+  const quotaPresets = {
+    used: { name: 'Show used', short: 'Used', hint: 'Fills as you work. Full means the limit is reached.' },
+    remaining: { name: 'Show remaining', short: 'Left', hint: 'Drains as you work. Empty means the limit is reached.' },
+    provider: { name: 'Match each provider', short: 'By tool' },
+  };
+
+  function quotaReading(pct, provider, preset = state.quotaDisplay) {
+    if (!Number.isFinite(pct)) return { value: 0, label: '—' };
+    const left = preset === 'remaining' || (preset === 'provider' && provider !== 'claude');
+    const value = Math.round(Math.max(0, Math.min(100, left ? 100 - pct : pct)));
+    return { value, label: `${value}% ${left ? 'left' : 'used'}` };
+  }
+
+  function quotaSelector() {
+    return el('select', {
+      class: 'select quota-selector',
+      'aria-label': 'Quota display',
+      title: 'Quota display · Preview options in Config',
+      onChange: (e) => post({ type: 'setQuotaDisplay', quotaDisplay: e.target.value }),
+    }, Object.entries(quotaPresets).map(([id, preset]) =>
+      el('option', { value: id, text: preset.short, selected: state.quotaDisplay === id }),
+    ));
+  }
+
+  function quotaChoices() {
+    const providers = viewMode === 'wizard' ? [...selectedTools] : state.enabledProviders || ['claude', 'codex'];
+    return el('div', { class: 'quota-choices', role: 'group', 'aria-label': 'Quota display' },
+      Object.entries(quotaPresets).map(([id, preset]) => {
+        const selected = state.quotaDisplay === id;
+        const examples = id === 'provider' ? providers : [null];
+        return el('button', {
+          class: `choice-card quota-choice${selected ? ' selected' : ''}`,
+          'aria-pressed': String(selected),
+          onClick: () => post({ type: 'setQuotaDisplay', quotaDisplay: id }),
+        }, [
+          el('span', { class: 'choice-card-top' }, [
+            el('strong', { text: preset.name }),
+            el('span', { class: `choice-check${selected ? ' checked' : ''}`, 'aria-hidden': 'true', text: selected ? '✓' : '' }),
+          ]),
+          ...examples.map((provider) => {
+            const sample = quotaReading(30, provider, id);
+            return el('span', { class: 'quota-example' }, [
+              provider ? el('span', { text: providerNames[provider] }) : null,
+              el('progress', { class: 'quota-bar ok', max: 100, value: sample.value, 'aria-hidden': 'true' }),
+              el('b', { text: sample.label }),
+            ]);
+          }),
+          preset.hint ? el('span', { class: 'account-sub wrap', text: preset.hint }) : null,
+        ]);
+      }),
+    );
   }
 
   function needsLogin(account) {
@@ -599,9 +644,10 @@
   }
 
   function renderWelcomeShowcase() {
+    const provider = [...selectedTools][0] || 'claude';
     const previewDeck = el('div', { class: 'preview-deck' }, [
       el('div', { class: 'preview-head' }, [
-        el('span', { class: 'section-title', text: 'Live Sidebar Preview' }),
+        el('span', { class: 'section-title', text: `${providerNames[provider]} preview` }),
         el('span', { class: 'badge ok', text: 'Auto-Switch ON · Next: #2' }),
       ]),
       el('div', { class: 'preview-row is-active' }, [
@@ -617,20 +663,8 @@
           ]),
         ]),
         el('div', { class: 'window-grid' }, [
-          el('div', { class: 'win-cell' }, [
-            el('div', { class: 'win-meta' }, [
-              el('span', { class: 'win-label', text: '5h' }),
-              el('span', { class: 'win-right', text: '72% left · 1h 40m' }),
-            ]),
-            el('progress', { class: 'quota-bar ok', max: 100, value: 72 }),
-          ]),
-          el('div', { class: 'win-cell' }, [
-            el('div', { class: 'win-meta' }, [
-              el('span', { class: 'win-label', text: '7d' }),
-              el('span', { class: 'win-right', text: '46% left · 3d 11h' }),
-            ]),
-            el('progress', { class: 'quota-bar warn', max: 100, value: 46 }),
-          ]),
+          renderCompactWindow({ label: '5h', pct: 28, countdown: '1h 40m' }, provider),
+          renderCompactWindow({ label: '7d', pct: 54, countdown: '3d 11h' }, provider),
         ]),
       ]),
       el('div', { class: 'preview-row' }, [
@@ -644,20 +678,8 @@
           el('span', { class: 'badge info', text: 'Use' }),
         ]),
         el('div', { class: 'window-grid' }, [
-          el('div', { class: 'win-cell' }, [
-            el('div', { class: 'win-meta' }, [
-              el('span', { class: 'win-label', text: '5h' }),
-              el('span', { class: 'win-right', text: '100% left' }),
-            ]),
-            el('progress', { class: 'quota-bar ok', max: 100, value: 100 }),
-          ]),
-          el('div', { class: 'win-cell' }, [
-            el('div', { class: 'win-meta' }, [
-              el('span', { class: 'win-label', text: '7d' }),
-              el('span', { class: 'win-right', text: '88% left · 5d 04h' }),
-            ]),
-            el('progress', { class: 'quota-bar ok', max: 100, value: 88 }),
-          ]),
+          renderCompactWindow({ label: '5h', pct: 0, countdown: '' }, provider),
+          renderCompactWindow({ label: '7d', pct: 12, countdown: '5d 04h' }, provider),
         ]),
       ]),
       el('div', { class: 'preview-timeline' }, [
@@ -679,7 +701,7 @@
               el('span', { class: 'rt-slot', text: '1' }),
               el('span', { class: 'rt-name', text: 'work@team.dev' }),
             ]),
-            el('span', { class: 'rt-pct', text: '46% left' }),
+            el('span', { class: 'rt-pct', text: quotaReading(54, provider).label }),
           ]),
           el('div', { class: 'rt-row' }, [
             el('span', { class: 'rt-time', text: 'in 5d 04h' }),
@@ -688,7 +710,7 @@
               el('span', { class: 'rt-slot', text: '2' }),
               el('span', { class: 'rt-name', text: 'backup@team.dev' }),
             ]),
-            el('span', { class: 'rt-pct', text: '88% left' }),
+            el('span', { class: 'rt-pct', text: quotaReading(12, provider).label }),
           ]),
         ]),
       ]),
@@ -702,8 +724,8 @@
 
     const features = [
       {
-        title: 'Battery Quotas & 7-Day Timeline',
-        desc: '5h & 7d draining bars plus a visual 7-day reset ruler.',
+        title: 'Quota Display & 7-Day Timeline',
+        desc: 'See usage or remaining quota alongside weekly resets.',
       },
       {
         title: 'Smart Auto-Switch & Queue',
@@ -894,46 +916,15 @@
         ),
       ]);
     } else if (interviewStep === 1) {
-      const displayMode = state.quotaDisplay || 'used';
       const sortMode = state.sortOrder || 'usable-first';
       stepBody = el('div', { class: 'wizard-body' }, [
         el('div', { class: 'wizard-eyebrow', text: 'QUICK INTERVIEW · 2 OF 5' }),
         el('div', { class: 'wizard-title', text: 'How do you like quotas displayed?' }),
         el('div', {
           class: 'wizard-desc',
-          text: 'Bars always drain from full to empty. Choose how percentage labels and ordering should look.',
+          text: 'These examples all use 30% of the quota. Pick one format for every account or let it vary by provider.',
         }),
-        el('div', { class: 'section-title', text: 'Quota Label Style' }),
-        el('div', { class: 'choice-grid' }, [
-          el(
-            'button',
-            {
-              class: `choice-card${displayMode === 'used' ? ' selected' : ''}`,
-              onClick: () => post({ type: 'setQuotaDisplay', quotaDisplay: 'used' }),
-            },
-            [
-              el('div', { class: 'choice-card-top' }, [
-                el('span', { class: 'account-name', text: 'Show % Used' }),
-                el('span', { class: `choice-check${displayMode === 'used' ? ' checked' : ''}`, text: displayMode === 'used' ? '✓' : '' }),
-              ]),
-              el('div', { class: 'account-sub wrap', text: 'Example: 28% used (hits limit at 100%)' }),
-            ],
-          ),
-          el(
-            'button',
-            {
-              class: `choice-card${displayMode === 'remaining' ? ' selected' : ''}`,
-              onClick: () => post({ type: 'setQuotaDisplay', quotaDisplay: 'remaining' }),
-            },
-            [
-              el('div', { class: 'choice-card-top' }, [
-                el('span', { class: 'account-name', text: 'Show % Remaining' }),
-                el('span', { class: `choice-check${displayMode === 'remaining' ? ' checked' : ''}`, text: displayMode === 'remaining' ? '✓' : '' }),
-              ]),
-              el('div', { class: 'account-sub wrap', text: 'Example: 72% left (matches draining bar)' }),
-            ],
-          ),
-        ]),
+        quotaChoices(),
         el('div', { class: 'section-title', text: 'Default Account Sort' }),
         el(
           'div',
@@ -1111,10 +1102,10 @@
             }),
           ]),
           el('div', { class: 'kv-row' }, [
-            el('span', { class: 'kv-key', text: 'Quota Labels' }),
+            el('span', { class: 'kv-key', text: 'Quota display' }),
             el('span', {
               class: 'kv-val',
-              text: `${state.quotaDisplay === 'remaining' ? '% Remaining' : '% Used'} · ${state.sortOrder}`,
+              text: `${quotaPresets[state.quotaDisplay].name} · ${state.sortOrder}`,
             }),
           ]),
         ]),
@@ -1783,16 +1774,16 @@
     ]);
   }
 
-  function renderCompactWindow(win, mode) {
+  function renderCompactWindow(win, provider) {
     const pct = typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
     const isExhausted = pct !== null && pct >= 100;
-    const fillWidth = pct === null ? 0 : Math.max(0, 100 - pct);
+    const reading = quotaReading(pct, provider);
     const reset = formatReset(win);
-    const rightParts = [formatPct(pct, mode)];
+    const rightParts = [reading.label];
     if (reset) rightParts.push(reset);
     if (win.aheadOfPace) rightParts.push('!');
 
-    return el('div', { class: 'win-cell', title: `${win.label}: ${formatPct(pct, mode)} ${mode}${reset ? ` · resets ${reset}` : ''}${win.aheadOfPace ? ' · ahead of pace' : ''}` }, [
+    return el('div', { class: 'win-cell', title: `${win.label}: ${reading.label}${reset ? ` · resets ${reset}` : ''}${win.aheadOfPace ? ' · ahead of pace' : ''}` }, [
       el('div', { class: 'win-meta' }, [
         el('span', { class: 'win-label', text: win.label }),
         el('span', { class: `win-right${isExhausted ? ' exhausted' : ''}`, text: rightParts.join(' · ') }),
@@ -1800,7 +1791,9 @@
       el('progress', {
         class: `quota-bar ${isExhausted ? 'exhausted' : barLevel(pct)}`,
         max: 100,
-        value: Math.round(fillWidth),
+        value: reading.value,
+        'aria-label': `${win.label} quota`,
+        'aria-valuetext': reading.label,
       }),
     ]);
   }
@@ -1983,7 +1976,7 @@
         ? el(
             'div',
             { class: 'window-grid' },
-            account.windows.map((w) => renderCompactWindow(w, state.quotaDisplay)),
+            account.windows.map((w) => renderCompactWindow(w, provider.id)),
           )
         : el('div', {
             class: 'account-sub',
@@ -2454,6 +2447,7 @@
         account,
         remainingMs,
         remainingPct,
+        pctText: quotaReading(win.pct, provider.id).label,
         level,
         fraction,
         label,
@@ -2483,7 +2477,7 @@
     const rows = entries.map((entry) => {
       const { account, remainingPct, level, fraction, label, inText, clock } = entry;
       const isActive = Boolean(account.active);
-      const pctText = remainingPct === null ? '—' : `${remainingPct}% left`;
+      const pctText = entry.pctText;
       const tooltipParts = [`#${account.number} ${label}`, pctText, `resets ${inText}`];
       if (clock) tooltipParts.push(`(${clock})`);
       if (!isActive && canSwitch) tooltipParts.push('Click to switch');
@@ -2595,16 +2589,7 @@
 
     const filterBar = el('div', { class: 'toolbar' }, [
       el('div', { class: 'toolbar-group' }, [
-        el('button', {
-          class: 'btn compact ghost',
-          text: state.quotaDisplay === 'remaining' ? 'View: Left' : 'View: Used',
-          title: 'Toggle between used and remaining quota percentage',
-          onClick: () =>
-            post({
-              type: 'setQuotaDisplay',
-              quotaDisplay: state.quotaDisplay === 'remaining' ? 'used' : 'remaining',
-            }),
-        }),
+        quotaSelector(),
         liveCount > 0
           ? el('button', {
               class: 'badge ok',
@@ -3582,16 +3567,7 @@
           : null,
       ]),
       el('div', { class: 'mini-actions' }, [
-        el('button', {
-          class: 'btn compact ghost',
-          text: state.quotaDisplay === 'remaining' ? 'Left' : 'Used',
-          title: 'Toggle used vs remaining percentage',
-          onClick: () =>
-            post({
-              type: 'setQuotaDisplay',
-              quotaDisplay: state.quotaDisplay === 'remaining' ? 'used' : 'remaining',
-            }),
-        }),
+        quotaSelector(),
         current && primaryStrategy && caps.switch
           ? el('button', {
               class: 'btn compact primary',
@@ -3690,11 +3666,11 @@
                   const pct =
                     typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
                   const isExhausted = pct !== null && pct >= 100;
-                  const fillWidth = pct === null ? 0 : Math.max(0, 100 - pct);
+                  const reading = quotaReading(pct, current.id);
                   const reset = formatReset(win);
                   const clock = formatResetClock(win);
                   const tooltipParts = [
-                    `${win.label}: ${formatPct(pct, state.quotaDisplay)} ${state.quotaDisplay}`,
+                    `${win.label}: ${reading.label}`,
                   ];
                   if (reset) tooltipParts.push(`resets in ${reset}`);
                   if (clock) tooltipParts.push(`(${clock})`);
@@ -3709,7 +3685,7 @@
                         el('span', { class: 'mini-win-vals' }, [
                           el('span', {
                             class: `mini-quota${isExhausted ? ' exhausted' : ''}`,
-                            text: `${formatPct(pct, state.quotaDisplay)}${win.aheadOfPace ? '!' : ''}`,
+                            text: `${reading.label}${win.aheadOfPace ? '!' : ''}`,
                           }),
                           reset
                             ? el('span', { class: 'mini-win-reset', text: `↻ ${reset}` })
@@ -3719,7 +3695,9 @@
                       el('progress', {
                         class: `quota-bar mini ${isExhausted ? 'exhausted' : barLevel(pct)}`,
                         max: 100,
-                        value: Math.round(fillWidth),
+                        value: reading.value,
+                        'aria-label': `${win.label} quota`,
+                        'aria-valuetext': reading.label,
                       }),
                     ],
                   );
@@ -3828,7 +3806,15 @@
         : state.activeTab === 'auto'
           ? renderAutoTab()
           : state.activeTab === 'config'
-            ? el('div', { class: 'account-list' }, [providerSettings(), renderConfigTab()])
+            ? el('div', { class: 'account-list' }, [
+                providerSettings(),
+                el('div', { class: 'card' }, [
+                  el('strong', { text: 'Quota display' }),
+                  el('span', { class: 'account-sub wrap', text: 'Same sample in every view · 30% used' }),
+                  quotaChoices(),
+                ]),
+                renderConfigTab(),
+              ])
             : renderSystemTab();
 
     const footer = state.lastRefreshedAt

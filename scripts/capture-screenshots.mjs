@@ -178,7 +178,7 @@ const MOCK_STATE_BASE = {
   extensionVersion: version,
   activeTab: 'accounts',
   selectedProvider: 'claude',
-  quotaDisplay: 'remaining',
+  quotaDisplay: 'used',
   sortOrder: 'usable-first',
   loading: false,
   busyAction: null,
@@ -692,7 +692,7 @@ function buildHeroHtml() {
 }
 
 function buildSetupGuideHtml() {
-  const wizardSrc = buildPanelDoc('wizard');
+  const wizardSrc = buildPanelDoc('wizard', {}, "setTimeout(() => document.querySelectorAll('.stepper-item')[1].click(), 100);");
   return `<!DOCTYPE html>
 <html>
 <head><meta charset="UTF-8" /><style>${buildShowcaseShellCss()}

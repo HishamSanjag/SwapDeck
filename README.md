@@ -5,11 +5,11 @@
 <h1 align="center">SwapDeck — AI Account Switcher</h1>
 
 <p align="center">
-  <strong>Native VS Code sidebar GUI for managing multiple AI coding accounts, draining quotas, 7-day weekly reset timelines, auto-switching, and running instances — without leaving your editor.</strong>
+  <strong>Native VS Code sidebar GUI for managing multiple AI coding accounts, usage limits, 7-day weekly reset timelines, auto-switching, and running instances — without leaving your editor.</strong>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Extension-v1.0.1-4FA67B?labelColor=173F33" alt="Extension v1.0.1" />
+  <img src="https://img.shields.io/badge/Extension-v1.0.2-4FA67B?labelColor=173F33" alt="Extension v1.0.2" />
   <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
   <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
   <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
@@ -63,7 +63,7 @@ Built to work seamlessly with both upstream projects:
 <p align="center">
   <img src="assets/screenshots/explorer-compact.png" width="400" alt="Compact Explorer SwapDeck switcher" />
   <br />
-  <sub><strong>Explorer Compact View</strong> — Sits right alongside <em>Folders</em> and <em>Claude Code: Sessions</em> with Auto-Switch, <code>→ #2</code> next-up indicator, 5h &amp; 7d draining bars, reset timers, and 1-click Swap / Open.</sub>
+  <sub><strong>Explorer Compact View</strong> — Sits right alongside <em>Folders</em> and <em>Claude Code: Sessions</em> with Auto-Switch, <code>→ #2</code> next-up indicator, 5h &amp; 7d quota bars, reset timers, and 1-click Swap / Open.</sub>
 </p>
 
 <br />
@@ -88,20 +88,20 @@ Built to work seamlessly with both upstream projects:
 ## Features
 
 - **Two Synchronized Views** — Compact **SwapDeck** switcher in **Explorer** + full 4-tab **SwapDeck** panel in the **Activity Bar**, always in sync with the status bar.
-- **Battery-Style Quotas & 7-Day Reset Timeline** — Draining `5h` / `7d` / `Weekly` bars (full → empty, red border when exhausted), `Used`/`Left` label toggle, pace warnings (`!`), live reset countdowns, and a crisp **Resets in the next 7 days** ruler where clicking any row switches to that account.
+- **Quota presets and weekly resets** — Show usage everywhere, show remaining quota everywhere, or match each provider. The number and bar always agree. The seven-day timeline shows when each account resets.
 - **Interactive Setup & Quick Guide** — First-run **SwapDeck Setup** 5-step interview tab (reopen anytime via header **`?`** button or **System → Setup Guide**).
 - **Universal `Open ▾` Session Launcher** — Launch **VS Code Tabs** (Claude Code / Codex), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Ready**, **Standby**, and **Paused & Attention** groups with self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.1` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.2` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
 | --- | :---: | :---: |
 | 1-click Swap, `Best` switch & `Open` | ✅ | ✅ |
-| `5h` / `7d` / `Weekly` draining bars + timers | ✅ | ✅ |
+| `5h` / `7d` / `Weekly` quota bars + timers | ✅ | ✅ |
 | `Used` / `Left` toggle & multi-provider chips | ✅ | ✅ |
 | Auto-Switch toggle & `→ #N` next-up pill | ✅ | ✅ |
 | **Resets in the next 7 days** timeline | — | ✅ |
@@ -123,7 +123,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension swapdeck-1.0.1.vsix --force
+   code --install-extension swapdeck-1.0.2.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -163,7 +163,7 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
 | `ccswap.autoRefreshSeconds` | `15` | window | Seconds between CLI checks (minimum 15, `0` disables). Usage timestamps reflect the last available reading, which may be cached. |
 | `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
-| `ccswap.quotaDisplay` | `"used"` | window | Show quota labels as `"used"` or `"remaining"` (bars always drain full → empty). |
+| `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Config. |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
 | `ccswap.confirmBeforeSwitch` | `false` | window | Show a modal confirmation dialog before switching accounts. |
 | `ccswap.showStatusBar` | `true` | window | Show the active account and primary quota in the status bar across projects. |

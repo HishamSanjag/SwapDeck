@@ -11,7 +11,7 @@ When SwapDeck is installed for the first time, the **SwapDeck Setup** tab automa
 The 5-step interview walks you through:
 
 1. **Your Tools** — Select the AI coding tools you use (`Claude Code`, `OpenAI Codex`, `Antigravity`, `OpenCode Ultra`). SwapDeck tailors the engine recommendation automatically.
-2. **Preferences** — Pick **`% Used`** or **`% Remaining`** labels and default account sorting (**Usable First**, **Soonest Reset**, or **Slot Order**).
+2. **Preferences** — Preview quota presets with the same sample usage and choose an account sort order.
 3. **Engine** — Check the status of **`ccswap`** (recommended multi-provider) and **`claude-swap`** (original `cswap`, Claude Desktop windows & local tokens). If `uv`/`pipx` is missing, click **Install uv** first, then click **Install Both (Recommended)** or install either engine individually. Every install command asks for confirmation first.
 4. **AI CLIs** — Optional detection and one-click terminal install links for `claude` and `codex` CLIs.
 5. **Launch** — Review your summary and a quick 4-step cheat sheet, then launch straight into the sidebar.
@@ -44,8 +44,8 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 
 ## 3. Quotas & the 7-Day Weekly Reset Timeline
 
-- **Battery-Style Bars:** Progress bars always represent **remaining capacity**, draining from full (green) → amber → orange → empty red border (`100%` used / `0%` left). Single-window plans (such as Weekly-only plans with no `5h` window) automatically span full width.
-- **`View: Used` / `View: Left`:** Toggle percentage labels anytime without changing bar direction.
+- **Quota display** — In Setup or Config choose **Show used** (default) for a bar that fills toward 100% or **Show remaining** for a bar that drains toward 0%. Both apply to every provider.
+- **Match each provider** — Claude Code shows used. Codex, Antigravity and OpenCode Ultra show remaining. The sidebar selector calls this option **By tool**. Changing presets only affects the display. Warnings and switching rules always use consumption.
 - **Pace Warning (`!`):** Appears when current usage is ahead of pace for that reset window.
 - **Resets in the next 7 days:** Located below the account groups in the **Accounts** tab. Shows every account with a weekly reset in the next 7 days on a unified `now` → `+7 days` axis with daily tick marks:
   - Sorted soonest-first (`in 1h 25m`, `in 11h 20m`, `in 3d 5h`, …).
@@ -108,7 +108,7 @@ SwapDeck keeps the panel calm by default:
 
 1. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension swapdeck-1.0.1.vsix --force
+   code --install-extension swapdeck-1.0.2.vsix --force
    ```
 2. **Install or verify the CLI backend** inside that machine/WSL directly from **SwapDeck Setup** or **System → CLI Backend**.
 3. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
@@ -123,6 +123,6 @@ SwapDeck uses [Marketplace Trusted Publishing](https://code.visualstudio.com/api
 1. In [publisher settings](https://marketplace.visualstudio.com/manage/publishers/hishamsanjag), open **Trusted Publishing** and create a policy for owner `HishamSanjag`, repository `SwapDeck`, workflow `release.yml`. Leave the environment blank.
 2. Set the release version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`. Update the changelog.
 3. Run `npm ci`, `npm run typecheck`, `npm run build:esbuild`, `npm run package:marketplace`, then `npm test`. Install the generated VSIX locally for a final check.
-4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.1` followed by `git push origin v1.0.1` **publishes version 1.0.1**. Review the release run in GitHub Actions.
+4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.2` followed by `git push origin v1.0.2` **publishes version 1.0.2**. Review the release run in GitHub Actions.
 
 If migrating from the preview package, uninstall `ccswap-tools.ccswap-vscode` before installing `hishamsanjag.swapdeck`. VS Code treats them as distinct extensions.

@@ -62,7 +62,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       codexDesktopPath: cfg.get<string>('codexDesktopPath', '').trim(),
       agyDesktopPath: cfg.get<string>('agyDesktopPath', '').trim(),
       autoRefreshSeconds: cfg.get<number>('autoRefreshSeconds', 15),
-      quotaDisplay: quotaDisplay === 'remaining' ? 'remaining' : ('used' as QuotaDisplayMode),
+      quotaDisplay: quotaDisplay === 'remaining' || quotaDisplay === 'provider' ? quotaDisplay : 'used',
       sortOrder:
         sortOrder === 'default' || sortOrder === 'reset' ? sortOrder : ('usable-first' as SortOrder),
       confirmBeforeSwitch: cfg.get<boolean>('confirmBeforeSwitch', false),
@@ -71,6 +71,14 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       simulateFreshInstall: cfg.get<boolean>('simulateFreshInstall', false),
       showActionToasts: cfg.get<boolean>('showActionToasts', false),
     };
+  }
+
+  async setQuotaDisplay(mode: QuotaDisplayMode): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration('ccswap');
+    const target = cfg.inspect('quotaDisplay')?.workspaceValue !== undefined
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+    await cfg.update('quotaDisplay', mode, target);
   }
 
   async setEnabledProviders(providers: string[]): Promise<void> {

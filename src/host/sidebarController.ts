@@ -20,7 +20,6 @@ import type {
   AvailableSessionLaunchers,
   DesktopAppProvider,
   DetectedBinary,
-  QuotaDisplayMode,
   SessionLaunchTarget,
   SidebarNotice,
   SidebarState,
@@ -503,11 +502,11 @@ export class SidebarController {
     let pctText = '';
     let barState: StatusBarSummary['state'] = 'ok';
     if (primaryWin && primaryWin.pct !== null) {
-      const shown =
-        this.state.quotaDisplay === 'remaining'
-          ? Math.max(0, Math.min(100, 100 - primaryWin.pct))
-          : primaryWin.pct;
-      const suffix = this.state.quotaDisplay === 'remaining' ? 'left' : 'used';
+      const remaining = this.state.quotaDisplay === 'remaining' ||
+        (this.state.quotaDisplay === 'provider' && activeProvider.id !== 'claude');
+      const used = Math.max(0, Math.min(100, primaryWin.pct));
+      const shown = remaining ? 100 - used : used;
+      const suffix = remaining ? 'left' : 'used';
       pctText = ` · ${Math.round(shown)}% ${suffix}`;
       if (primaryWin.pct >= 90) {
         barState = 'error';
@@ -1511,7 +1510,13 @@ export class SidebarController {
         return;
 
       case 'setQuotaDisplay':
-        this.state = { ...this.state, quotaDisplay: msg.quotaDisplay as QuotaDisplayMode };
+        if (!['used', 'remaining', 'provider'].includes(msg.quotaDisplay)) return;
+        try {
+          await this.host.setQuotaDisplay(msg.quotaDisplay);
+          this.state = { ...this.state, quotaDisplay: msg.quotaDisplay };
+        } catch (err) {
+          this.host.showError(`Could not save quota display: ${String(err)}`);
+        }
         this.updateStatusBar();
         this.pushState();
         return;

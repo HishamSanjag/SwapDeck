@@ -774,7 +774,7 @@ progress.quota-bar.danger::-webkit-progress-value {
   background: var(--danger);
 }
 
-/* Exhausted (100% used / 0% left): empty track with crisp red border & tint */
+/* The value determines whether an exhausted bar is full or empty. */
 progress.quota-bar.exhausted {
   border: 1px solid var(--danger);
   background: rgba(217, 93, 93, 0.16);
@@ -786,7 +786,7 @@ progress.quota-bar.exhausted::-webkit-progress-bar {
 }
 
 progress.quota-bar.exhausted::-webkit-progress-value {
-  background: transparent;
+  background: var(--danger);
 }
 
 .win-right.exhausted,
@@ -2011,4 +2011,49 @@ body[data-mode='wizard'] #app {
 .provider-choice input {
   accent-color: var(--accent);
   margin: 0;
+}
+
+.quota-choices {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+
+.quota-choice:last-child {
+  grid-column: 1 / -1;
+}
+
+.quota-choice .choice-card-top {
+  width: 100%;
+}
+
+.quota-example {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-example progress {
+  min-width: 24px;
+  flex: 1;
+}
+
+.quota-example b {
+  min-width: 55px;
+  text-align: right;
+}
+
+.mini-bar,
+.mini-actions {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 295px) {
+  .window-grid,
+  .mini-win-grid {
+    grid-template-columns: 1fr;
+  }
 }

@@ -93,6 +93,9 @@ class MockHost implements HostAdapter {
   getConfig(): ExtensionConfig {
     return this.config;
   }
+  async setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void> {
+    this.config.quotaDisplay = mode;
+  }
   async setEnabledProviders(providers: string[]): Promise<void> {
     this.config.enabledProviders = providers;
   }
@@ -661,4 +664,31 @@ test('15-second polls skip busy refreshes and closing a re-login terminal checks
   host.terminals[0].onClosed?.();
   assert.equal(refresh.mock.callCount(), 2);
   controller.dispose();
+});
+
+test('quota presets persist and keep the status bar consistent when changing providers', async () => {
+  const host = new MockHost();
+  const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host);
+  await controller.refresh();
+  const select = (providerId: string) => controller.handleMessage({ type: 'selectProvider', providerId });
+  const preset = (quotaDisplay: ExtensionConfig['quotaDisplay']) =>
+    controller.handleMessage({ type: 'setQuotaDisplay', quotaDisplay });
+  const check = (expected: string) => assert.ok(host.lastStatusBar?.text.includes(expected), host.lastStatusBar?.text);
+  check('25% used');
+  await select('codex');
+  check('42% used');
+  await preset('remaining');
+  check('58% left');
+  await select('claude');
+  check('75% left');
+  await preset('provider');
+  check('25% used');
+  await select('codex');
+  check('58% left');
+  controller.dispose();
+  const reopened = new SidebarController(client, host);
+  assert.equal(reopened.getState().quotaDisplay, 'provider');
+  reopened.dispose();
 });

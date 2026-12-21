@@ -2,6 +2,11 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.0.2]
+
+- Quota bars and numbers now agree in both sidebars. Show used is the default for every provider. Choose Show remaining or Match each provider in Setup or Config.
+- Remember the selected display across restarts and apply it to the status bar and weekly reset timeline.
+
 ## [1.0.1]
 
 - Highlight expired logins and offer re-authentication directly on supported saved accounts in both views.

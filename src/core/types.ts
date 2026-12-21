@@ -1,4 +1,4 @@
-export type QuotaDisplayMode = 'used' | 'remaining';
+export type QuotaDisplayMode = 'used' | 'remaining' | 'provider';
 export type SortOrder = 'default' | 'usable-first' | 'reset';
 export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
 export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app';
