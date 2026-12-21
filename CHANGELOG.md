@@ -2,7 +2,7 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
-## [1.0.3] — Unreleased
+## [1.0.3]
 
 - Filter accounts by available resets and find starred settings in Config.
 - Recommend optional Claude reset tracking in Setup and Accounts. Show per-account balances, expiry dates, a Claude Usage link and a confirmed Codex reset action.
