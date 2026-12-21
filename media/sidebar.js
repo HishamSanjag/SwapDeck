@@ -8,6 +8,9 @@
 
   /** @type {any} */
   let state = null;
+  let tipsOpen = false;
+  let resetFilterProvider = null;
+  const recommendedKeys = new Set(['claude.disableAccountDialog', 'usage.resetGrants']);
   let configFilter = '';
   let addDrawerOpen = false;
   let onboardingStep = 0;
@@ -297,14 +300,14 @@
     'autoswitch.refreshAheadMinutes': 'Refresh your Claude login before it expires. Reset to turn this off.',
     'autoswitch.warmupFiveHour': 'Start idle 5-hour windows with a small Haiku request. This uses quota.',
     'autoswitch.codexWarmup': 'Start idle 5-hour windows with a small Codex request. This uses quota.',
-    'claude.disableAccountDialog': 'Continue open Claude Code sessions after switch without prompting.',
+    'claude.disableAccountDialog': 'Continue without a prompt. The new account may receive context from the open chat.',
     'ui.theme': 'Terminal dashboard color theme (auto follows terminal background).',
     'ui.orgTag': 'Show [org] tag beside accounts when emails overlap.',
     'run.shareHistory': 'Share one chat history across accounts launched with run.',
     'updates.check': 'Check PyPI once daily for newer CLI releases.',
     'usage.headerProbe': 'Opt-in: 1-token Haiku probe to read setup-token rate limits.',
     'usage.fableProbe': 'Opt-in: 1-token Fable probe (needs usage.headerProbe).',
-    'usage.resetGrants': 'Show banked Claude resets (asks endpoint at most every 6h).',
+    'usage.resetGrants': 'Check all eligible Claude accounts for free resets and expiry dates up to once every 6 hours. Requires Claude Code. Never spends a reset.',
     'usage.requestLog': 'Log one metadata line per usage request for 429 debugging.',
     'history.enabled': 'Record local quota history snapshots for projections.',
     'history.retentionDays': 'Days to keep local usage history files.',
@@ -1040,7 +1043,7 @@
           class: 'wizard-desc',
           text: 'Optional — install missing CLIs directly in a terminal so SwapDeck can manage and launch them.',
         }),
-        selectedTools.has('claude') && claudeRecommendation('setup'),
+        selectedTools.has('claude') && claudePreferences(),
         el('div', { class: 'wizard-list' }, [
           ...aiTools.filter((tool) => selectedTools.has(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
@@ -1428,7 +1431,7 @@
           class: 'wizard-desc',
           text: 'Optional — check which AI CLIs are installed on this machine or install them in a terminal.',
         }),
-        selectedTools.has('claude') && claudeRecommendation('setup'),
+        selectedTools.has('claude') && claudePreferences(),
         el('div', { class: 'wizard-list' }, [
           ...aiTools.filter((tool) => providerEnabled(tool.id)).map((tool) =>
             el('div', { class: 'kv-row' }, [
@@ -1779,6 +1782,51 @@
     ]);
   }
 
+  function resetStatus(account) {
+    const credits = account.resetCredits;
+    const count = credits?.available;
+    const expiry = Date.parse(credits?.earliestExpiresAt);
+    const expired = expiry <= Date.now();
+    const stale = account.windowsSource === 'lastGood' || needsLogin(account);
+    const known = Number.isInteger(count) && count >= 0;
+    const usable = known && count > 0 && !expired && !stale;
+    return { count, expiry, expired, stale, known, usable };
+  }
+
+  function resetBalance(provider, account, caps, compact = false) {
+    const claude = provider.id === 'claude';
+    if (!claude && provider.id !== 'codex') return null;
+    const { count, expiry, expired, stale, known, usable } = resetStatus(account);
+    if (compact && !usable) return null;
+    const tracking = configValueOf('usage.resetGrants');
+    const off = claude && tracking && !isOn(tracking);
+    const label = !known ? (off ? 'Tracking off' : 'Not reported')
+      : expired ? 'Check balance'
+      : (stale ? 'Last known · ' : '') + count + (count === 1 ? ' reset' : ' resets');
+    const expires = known && count > 0 && Number.isFinite(expiry) && !expired
+      ? (count > 1 ? 'First expires ' : 'Expires ') + new Date(expiry).toLocaleString(undefined,
+          { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+    const name = account.alias || account.email;
+    const help = 'Confirm the browser is signed in to ' + account.email + ' before using a reset. Choose Reset for free in Claude Settings → Usage.';
+    const title = [expires, claude ? 'Claude may cache reset counts for 6 hours. ' + help : 'Use one Codex reset after confirmation'].filter(Boolean).join(' · ');
+    const action = compact ? { class: 'badge ok reset-chip', text: label, title, 'aria-label': label + ' for ' + name + (claude ? ', open Claude Usage' : caps.codexRedeemReset ? ', use a reset' : '') } : { title };
+    if (compact && !claude && !caps.codexRedeemReset) return el('span', { ...action, title: expires || label });
+    const control = claude
+      ? el('a', { href: 'https://claude.ai/settings/usage', text: usable ? 'Use in Claude ↗' : 'Check limits ↗', ...action })
+      : usable && caps.codexRedeemReset ? el('button', {
+          class: 'btn compact primary', text: 'Use reset', disabled: Boolean(state.busyAction), ...action,
+          onClick: () => post({ type: 'redeemCodexReset', accountNumber: account.number, label: name }),
+        }) : null;
+    if (compact) return control;
+    return el('div', { class: 'reset-balance' + (usable ? ' available' : ''), title: claude ? help : name }, [
+      el('div', {}, [
+        el('strong', { text: known && !expired ? label : 'Resets · ' + label }),
+        expires && el('span', { class: 'reset-expiry', text: expires }),
+      ]),
+      control,
+    ]);
+  }
+
   function renderCompactWindow(win, provider) {
     const pct = typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
     const isExhausted = pct !== null && pct >= 100;
@@ -1917,6 +1965,8 @@
             : 'ok';
 
     const microBadges = [];
+    const resetChip = resetBalance(provider, account, caps, true);
+    if (resetChip) microBadges.push(resetChip);
     const isAutoRunningHere = Boolean(state.autoSwitch?.running && state.autoSwitch.provider === provider.id);
     if (isAutoRunningHere) {
       const qItem = queueMapFor(provider.id).get(account.number);
@@ -1956,9 +2006,6 @@
     }
     if (account.session && account.session.state !== 'absent') {
       microBadges.push(el('span', { class: 'badge info', text: account.session.state }));
-    }
-    if (account.resetCredits && account.resetCredits.available > 0) {
-      microBadges.push(el('span', { class: 'badge ok', text: `${account.resetCredits.available} reset` }));
     }
     if (account.spend && account.spend.used !== null && account.spend.used !== undefined) {
       const cap = account.spend.limit ? `/${account.spend.limit}` : '';
@@ -2144,16 +2191,6 @@
         ),
       );
     }
-    if (provider.id === 'codex' && caps.codexRedeemReset && account.resetCredits?.available > 0) {
-      accountActions.push(
-        actionChip(
-          'Redeem Reset',
-          'Consume 1 banked ChatGPT limit reset (asks confirmation)',
-          () => post({ type: 'redeemCodexReset', accountNumber: account.number, label: displayName }),
-          { disabled: busy },
-        ),
-      );
-    }
     if (caps.remove) {
       removeAction = actionChip(
         'Remove Account',
@@ -2174,11 +2211,13 @@
       rotationActions.length > 0 ? { label: 'Rotation', items: rotationActions } : null,
       accountActions.length > 0 ? { label: 'Account', items: accountActions } : null,
     ].filter(Boolean);
-    const hasMenuActions = actionGroups.length > 0 || removeAction !== null;
+    const balance = resetBalance(provider, account, caps);
+    const hasMenuActions = Boolean(balance) || actionGroups.length > 0 || removeAction !== null;
 
     const actionMenuNode =
       isExpanded && hasMenuActions
         ? el('div', { class: 'action-menu' }, [
+            balance,
             ...actionGroups.map((group) =>
               el('div', { class: 'action-group' }, [
                 el('div', { class: 'action-group-label', text: group.label }),
@@ -2560,8 +2599,9 @@
       ]);
     }
 
+    const tips = current.id === 'claude' ? claudePreferences(true) : null;
     const providerBar =
-      providers.length > 1
+      providers.length > 1 || tips
         ? el(
             'div',
             { class: 'providers' },
@@ -2581,6 +2621,19 @@
           )
         : null;
 
+    if (tips) {
+      const toggle = el('button', {
+        class: 'provider-pill tips-toggle', title: 'Recommended Claude settings',
+        'aria-expanded': String(tipsOpen), 'aria-controls': tips.id,
+        onClick: () => {
+          tipsOpen = !tipsOpen;
+          tips.hidden = !tipsOpen;
+          toggle.setAttribute('aria-expanded', String(tipsOpen));
+        },
+      }, ['Tips', el('span', { text: String(tips.childElementCount - 1) })]);
+      providerBar.append(toggle);
+    }
+
     const liveCount =
       (state.autoSwitch?.running ? 1 : 0) +
       (state.trackedInstances || []).filter((item) => providerEnabled(item.provider)).length +
@@ -2592,9 +2645,23 @@
         0,
       );
 
+    const withResets = ['claude', 'codex'].includes(current.id)
+      ? current.accounts.filter(account => resetStatus(account).usable) : [];
+    if (!withResets.length || resetFilterProvider !== current.id) resetFilterProvider = null;
+    const filtering = resetFilterProvider === current.id;
     const filterBar = el('div', { class: 'toolbar' }, [
       el('div', { class: 'toolbar-group' }, [
         quotaSelector(),
+        withResets.length > 0 && el('button', {
+          class: 'badge ok reset-filter', text: filtering ? 'Show all ×' : 'Has resets · ' + withResets.length,
+          'aria-pressed': String(filtering),
+          title: filtering ? 'Show all accounts' : 'Show only accounts with available limit resets',
+          onClick: () => {
+            resetFilterProvider = filtering ? null : current.id;
+            render();
+            root.querySelector('.reset-filter')?.focus({ preventScroll: true });
+          },
+        }),
         liveCount > 0
           ? el('button', {
               class: 'badge ok',
@@ -2627,13 +2694,13 @@
       ),
     ]);
 
-    const groups = groupAccounts(current.accounts || []);
+    const groups = groupAccounts(filtering ? withResets : current.accounts);
 
     return el('div', { class: 'account-list' }, [
       renderAddAccountDrawer(current, caps, snapshot),
       renderAutoSwitchBar(current, caps),
       providerBar,
-      current.id === 'claude' && claudeRecommendation('accounts'),
+      tips,
       current.id === 'agy' && state.compatibility?.platform === 'win32'
         ? el('div', {
             class: 'banner info',
@@ -2663,7 +2730,7 @@
             'div',
             { class: 'account-list' },
             groups.map((group) => {
-              const gKey = `${current.id}:${group.id}`;
+              const gKey = `${current.id}:${group.id}${filtering ? ':resets' : ''}`;
               const isCollapsed = collapsedGroups.has(gKey);
               return el('div', { class: 'group-block' }, [
                 el(
@@ -2694,7 +2761,7 @@
               ]);
             }),
           ),
-      renderResetTimeline(current, caps),
+      !filtering && renderResetTimeline(current, caps),
     ]);
   }
 
@@ -2815,10 +2882,6 @@
 
     const rulesRows = [thresholdEntry, weeklyEntry, strategyEntry, intervalEntry, cooldownEntry, modelEntry, apiKeyEntry]
       .filter(Boolean).map(renderSettingRow);
-    const dialog = configValueOf('claude.disableAccountDialog');
-    if (provider === 'claude' && providerEnabled('claude') && dialog && !isOn(dialog)) {
-      rulesRows.unshift(claudeTip(dialog));
-    }
     const rulesCard = caps.config
       ? el('div', { class: 'card' }, [
           el('div', { class: 'toolbar' }, [
@@ -3110,6 +3173,7 @@
     'claude.disableAccountDialog': 'Continue chats after switching',
     'claude.statusline': 'Claude Code status line',
     'claude.mod': 'Claude Code plugin',
+    'usage.resetGrants': 'Track Claude limit resets',
     'autoswitch.threshold': 'Usage threshold',
     'autoswitch.weeklyThreshold': 'Weekly limit',
     'autoswitch.intervalSeconds': 'Check every',
@@ -3161,38 +3225,38 @@
       onClick: () => { configDrafts.delete(key); post({ type: 'unsetConfig', key }); },
     });
   }
-  function claudeRecommendation(location) {
-    const entry = configValueOf('claude.disableAccountDialog');
-    if (!entry || !state.compatibility?.capabilities.config) return null;
-    if (location === 'accounts') {
-      if (!providerEnabled('claude') || state.showClaudeSwitchTip === false || !/^false$/i.test(entry.displayValue)) return null;
-      return el('section', { class: 'claude-tip account-tip', title: entry.key }, [
-        el('strong', { class: 'tip-caption', text: 'Claude Code · Recommended' }),
-        el('strong', { class: 'tip-title', text: 'Continue chats after switching?' }),
-        el('div', { text: 'Skip the confirmation prompt. Your next account may receive context from this chat.' }),
+  function claudePreferences(accounts = false) {
+    if (!state.compatibility?.capabilities.config) return null;
+    const suggestions = [
+      ['claude.disableAccountDialog', state.showClaudeSwitchTip, 'dismissClaudeSwitchTip',
+        'Skip the prompt when switching. The new account may receive context from this chat.'],
+      ['usage.resetGrants', state.showClaudeResetTip, 'dismissClaudeResetTip',
+        'Check eligible accounts up to once every 6 hours with Claude Code. Resets are never spent automatically.'],
+    ];
+    const rows = [];
+    for (const [key, show, dismiss, description] of suggestions) {
+      const entry = configValueOf(key);
+      if (!entry || (accounts && (show === false || !/^false$/i.test(entry.displayValue)))) continue;
+      rows.push(el('div', { class: 'tip-row' }, [
         el('div', { class: 'setting-line' }, [
-          el('button', { class: 'btn primary', text: 'Turn on', disabled: Boolean(state.busyAction),
-            onClick: () => saveSetting(entry.key, 'true') }),
-          el('button', { class: 'btn ghost', text: 'Don’t show again', title: 'Hide this tip on Accounts. You can still change the setting in Config.',
-            onClick: () => post({ type: 'dismissClaudeSwitchTip' }) }),
+          el('label', { for: 'setting-' + key, text: settingName(key) }),
+          settingSwitch(entry),
         ]),
-      ]);
+        el('div', { class: 'setting-hint', text: description }),
+        accounts && el('button', { class: 'setting-reset', text: 'Don’t show again',
+          title: 'Hide this suggestion on Accounts', onClick: () => post({ type: dismiss }) }),
+      ]));
     }
-    return claudeTip(entry);
-  }
-  function claudeTip(entry) {
-    const on = isOn(entry);
-    return el('section', { class: 'claude-tip', title: entry.key }, [
-      el('div', { class: 'setting-line' }, [
-        el('strong', { class: 'tip-caption', text: 'Claude Code  ·  Recommended' }),
-        el('span', { class: 'tip-state', text: on ? 'On' : 'Off' }), settingSwitch(entry),
-      ]),
-      el('div', { class: 'setting-line' }, [
-        el('strong', { class: 'tip-title', text: settingName(entry.key) }),
-        entry.isSet && resetSetting(entry.key),
-      ]),
-      el('div', { text: 'Keep chatting without a confirmation prompt. The next account may receive context from this conversation.' }),
+    if (!rows.length) {
+      if (accounts) tipsOpen = false;
+      return null;
+    }
+    return el('section', { id: 'claude-preferences', class: 'tip-panel', hidden: accounts && !tipsOpen }, [
+      el('strong', { class: 'tip-caption', text: 'Recommended for Claude Code' }), ...rows,
     ]);
+  }
+  function recommendedTag() {
+    return el('small', { class: 'recommended-tag', text: '★ Recommended' });
   }
   function settingControl(entry) {
     const { key, displayValue } = entry;
@@ -3241,7 +3305,7 @@
     const hint = CONFIG_DESCRIPTIONS[key];
     return el('div', { class: 'setting-row', title: key }, [
       el('div', { class: 'setting-line' }, [
-        el('label', { for: 'setting-' + key, text: settingName(key) }),
+        el('label', { for: 'setting-' + key }, [settingName(key), recommendedKeys.has(key) && recommendedTag()]),
         isSet && resetSetting(key),
         settingControl(entry),
       ]),
@@ -3279,20 +3343,21 @@
       for (const entry of cfg?.entries || []) {
         const { key, group } = entry;
         if (modifiedOnly && !entry.isSet) continue;
-        if (!providerEnabled('claude') && (group === 'claude' || key === 'autoswitch.warmupFiveHour' || key === 'autoswitch.refreshAheadMinutes')) continue;
+        if (!providerEnabled('claude') && (key === 'usage.resetGrants' || group === 'claude' || key === 'autoswitch.warmupFiveHour' || key === 'autoswitch.refreshAheadMinutes')) continue;
         if (!providerEnabled('codex') && /[.]codex/i.test(key)) continue;
         if (!providerEnabled('agy') && /[.]antigravity/i.test(key)) continue;
-        if (!matches([key, settingName(key), sections[group], CONFIG_DESCRIPTIONS[key]].join(' '))) continue;
-        if (key === 'claude.disableAccountDialog' && providerEnabled('claude')) {
-          nodes.push(claudeTip(entry));
-          continue;
-        }
+        const recommended = recommendedKeys.has(key);
+        const tags = recommended ? 'recommended important Claude Code' : '';
+        if (!matches([key, settingName(key), sections[group], CONFIG_DESCRIPTIONS[key], tags].join(' '))) continue;
         if (!groups.has(group)) groups.set(group, []);
-        groups.get(group).push(entry);
+        if (recommended) groups.get(group).unshift(entry);
+        else groups.get(group).push(entry);
       }
       function section(id, summary, build) {
         const details = el('details', { class: 'setting-group', open: Boolean(configFilter.trim()) || modifiedOnly || expandedSettings.has(id) }, [
-          el('summary', {}, [el('strong', { text: sections[id] || settingName(id) }), el('span', { text: summary })]),
+          el('summary', {}, [el('strong', { text: sections[id] || settingName(id) }),
+            groups.get(id)?.some(entry => recommendedKeys.has(entry.key)) && recommendedTag(),
+            el('span', { text: summary })]),
         ]);
         const populate = () => {
           if (details.open && details.childElementCount === 1) details.append(...build());
@@ -3726,6 +3791,7 @@
                 el('span', { class: `status-dot ${dotClass}` }),
                 el('span', { class: 'slot-num', text: `#${acc.number}` }),
                 el('span', { class: 'mini-name', text: displayName }),
+                resetBalance(current, acc, caps, true),
                 queueMap.get(acc.number)?.rank === 1
                   ? el('span', {
                       class: 'badge ok',

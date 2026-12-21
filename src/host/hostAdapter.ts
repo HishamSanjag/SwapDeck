@@ -24,7 +24,7 @@ export interface HostAdapter {
   getExtensionVersion(): string;
   getWorkspaceFolder(): string | null;
   getConfig(): ExtensionConfig;
-  dismissClaudeSwitchTip(): Promise<void>;
+  dismissClaudeTip(key: 'showClaudeSwitchTip' | 'showClaudeResetTip'): Promise<void>;
   setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
   setExecutablePath(executablePath: string): Promise<void>;

@@ -4,6 +4,8 @@ All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapd
 
 ## [1.0.3] — Unreleased
 
+- Filter accounts by available resets and find starred settings in Config.
+- Recommend optional Claude reset tracking in Setup and Accounts. Show per-account balances, expiry dates, a Claude Usage link and a confirmed Codex reset action.
 - Find settings by name, description or key, browse collapsible groups and filter to modified CLI settings.
 - Edit settings and Auto rules inline with switches, dropdowns and numeric fields.
 - Offer an optional Claude Code switch in Setup and a dismissible Accounts tip for continuing chats after an account change.

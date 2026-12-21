@@ -233,6 +233,12 @@
           "minimum": 0,
           "description": "Seconds between read-only CLI checks (minimum 15, 0 disables). The provider may cache usage for longer."
         },
+        "ccswap.showClaudeResetTip": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Recommend reset tracking on Accounts when Claude limit reset tracking is off."
+        },
         "ccswap.showClaudeSwitchTip": {
           "type": "boolean",
           "scope": "application",

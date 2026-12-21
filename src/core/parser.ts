@@ -278,8 +278,10 @@ function normalizeResetCredits(usage: Record<string, unknown> | null): ResetCred
   if (!rec) {
     return null;
   }
+  const available = asNumber(rec.available);
+  if (available == null || !Number.isSafeInteger(available) || available < 0) return null;
   return {
-    available: asNumber(rec.available) ?? 0,
+    available,
     earliestExpiresAt: asString(rec.earliestExpiresAt) ?? null,
   };
 }

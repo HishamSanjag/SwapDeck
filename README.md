@@ -155,11 +155,15 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 
 ## Configuration
 
-Open **Config** to search by name, description or CLI key. **Modified** shows explicitly set CLI options. Switches and dropdowns save immediately. For numbers and text, press Enter or click **Save**. Press Escape to discard an edit.
+**Free limit resets** are separate from scheduled quota resets. In Setup or Config, enable **Track Claude limit resets** (`usage.resetGrants`) to check eligible accounts up to once every six hours. This requires Claude Code. To restore the Accounts recommendation, enable `ccswap.showClaudeResetTip` in VS Code Settings.
+
+Click **Has resets** to show accounts with available resets. Its count is the number of matching accounts. Each account’s badge shows its own reset count. Open an account’s **⋯** menu for its balance and earliest known expiry. **Use in Claude** opens [Claude Usage](https://claude.ai/settings/usage). Verify the browser account before redeeming a reset. Cached balances can lag. **Not reported** means no balance was returned. Codex asks for confirmation before spending a reset.
+
+Open **Config** to search by name, description or CLI key. Search for **recommended** or **important** to find the starred Claude settings. **Modified** shows explicitly set CLI options. Switches and dropdowns save immediately. For numbers and text, press Enter or click **Save**. Press Escape to discard an edit.
 
 **Claude Code** users who switch between their own accounts can enable **Continue chats after switching** (`claude.disableAccountDialog`) when the CLI supports it. This skips the account prompt. Leave it off if you need to keep conversation context separate across accounts.
 
-Find the same switch in **Setup → AI CLIs**. When the option is off, **Accounts → Claude Code** offers **Turn on** or **Don’t show again**. To restore a dismissed tip, enable `ccswap.showClaudeSwitchTip` in VS Code Settings.
+Find the same switch in **Setup → AI CLIs**. When the option is off, open **Accounts → Claude Code → Tips** to enable it or choose **Don’t show again**. To restore a dismissed tip, enable `ccswap.showClaudeSwitchTip` in VS Code Settings.
 
 | Setting | Default | Scope | Description |
 | --- | --- | --- | --- |

@@ -56,6 +56,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     const quotaDisplay = cfg.get<string>('quotaDisplay', 'used');
     const sortOrder = cfg.get<string>('sortOrder', 'usable-first');
     return {
+      showClaudeResetTip: cfg.get<boolean>('showClaudeResetTip', true),
       showClaudeSwitchTip: cfg.get<boolean>('showClaudeSwitchTip', true),
       enabledProviders: cfg.get<string[]>('enabledProviders'),
       executablePath: cfg.get<string>('executablePath', '').trim(),
@@ -74,8 +75,8 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     };
   }
 
-  async dismissClaudeSwitchTip(): Promise<void> {
-    await vscode.workspace.getConfiguration('ccswap').update('showClaudeSwitchTip', false, vscode.ConfigurationTarget.Global);
+  async dismissClaudeTip(key: 'showClaudeSwitchTip' | 'showClaudeResetTip'): Promise<void> {
+    await vscode.workspace.getConfiguration('ccswap').update(key, false, vscode.ConfigurationTarget.Global);
   }
 
   async setQuotaDisplay(mode: QuotaDisplayMode): Promise<void> {

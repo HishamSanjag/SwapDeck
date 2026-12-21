@@ -124,3 +124,13 @@ test('parseListOutput reads realiti4/claude-swap plan, threshold, usableAt field
   assert.equal(wins[0].label, 'alex@acme.dev');
   assert.equal(wins[1].open, false);
 });
+
+test('reset balances distinguish absent, zero and available credits per account', () => {
+  const rows = [undefined, { available: 0 }, { available: 2, earliestExpiresAt: '2027-01-01T00:00:00Z' }, {}, { available: -1 }];
+  const accounts = rows.map((resetCredits, i) => ({
+    number: i + 1, email: `test${i}@example.com`,
+    usage: { resetCredits },
+  }));
+  const result = parseListOutput(JSON.stringify({ claude: { schemaVersion: 1, accounts } })).providers[0].accounts;
+  assert.deepEqual(result.map(a => a.resetCredits), [null, { available: 0, earliestExpiresAt: null }, rows[2], null, null]);
+});

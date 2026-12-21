@@ -91,6 +91,7 @@ export class SidebarController {
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
       selectedProvider: providers[0],
+      showClaudeResetTip: cfg.showClaudeResetTip !== false,
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
@@ -175,6 +176,7 @@ export class SidebarController {
     const cfg = this.host.getConfig();
     this.state = {
       ...this.state,
+      showClaudeResetTip: cfg.showClaudeResetTip !== false,
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
@@ -1521,10 +1523,12 @@ export class SidebarController {
         await this.refresh();
         return;
 
+      case 'dismissClaudeResetTip':
       case 'dismissClaudeSwitchTip':
         try {
-          await this.host.dismissClaudeSwitchTip();
-          this.state = { ...this.state, showClaudeSwitchTip: false };
+          const key = msg.type === 'dismissClaudeResetTip' ? 'showClaudeResetTip' : 'showClaudeSwitchTip';
+          await this.host.dismissClaudeTip(key);
+          this.state = { ...this.state, [key]: false };
           this.pushState();
         } catch (err) {
           this.host.showError(`Could not hide the Claude Code tip: ${String(err)}`);
@@ -1984,6 +1988,7 @@ export class SidebarController {
           await this.client.configSet(binary, msg.key, msg.value);
           this.addNotice('success', `Saved ${msg.key}`);
           await this.loadConfig();
+          if (msg.key === 'usage.resetGrants') await this.refresh();
         });
         return;
 
@@ -1998,6 +2003,7 @@ export class SidebarController {
           await this.client.configUnset(binary, msg.key);
           this.addNotice('success', `Reset ${msg.key} to default.`);
           await this.loadConfig();
+          if (msg.key === 'usage.resetGrants') await this.refresh();
         });
         return;
       }

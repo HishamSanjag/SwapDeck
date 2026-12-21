@@ -93,8 +93,8 @@ class MockHost implements HostAdapter {
   getConfig(): ExtensionConfig {
     return this.config;
   }
-  async dismissClaudeSwitchTip(): Promise<void> {
-    this.config.showClaudeSwitchTip = false;
+  async dismissClaudeTip(key: 'showClaudeSwitchTip' | 'showClaudeResetTip'): Promise<void> {
+    this.config[key] = false;
   }
   async setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void> {
     this.config.quotaDisplay = mode;
@@ -247,6 +247,9 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   await controller.handleMessage({ type: 'dismissClaudeSwitchTip' });
   controller.onConfigChanged();
   assert.equal(controller.getState().showClaudeSwitchTip, false);
+  assert.equal(controller.getState().showClaudeResetTip, true);
+  await controller.handleMessage({ type: 'dismissClaudeResetTip' });
+  assert.equal(host.config.showClaudeResetTip, false);
   assert.equal(runner.calls.length, beforeDismiss);
 
   // Direct config update from Auto tab inline controls.
