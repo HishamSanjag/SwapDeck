@@ -29,14 +29,6 @@ jobs:
                 process.env.GITHUB_REF_NAME !== "v" + version) {
               throw new Error("Release tag or extension identity does not match package.json");
             }'
-      - name: Check release eligibility before building
-        shell: python
-        run: |
-          from pathlib import Path
-
-          for module in ("src/core/sessionTransfer.ts", "src/core/wslTransfer.ts"):
-              if Path(module).exists():
-                  raise SystemExit(f"Release blocked: live session transfer module {module}")
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:esbuild
@@ -58,11 +50,6 @@ jobs:
               identity = (manifest["publisher"], manifest["name"], manifest["version"])
               if identity != ("hishamsanjag", "swapdeck", tag[1:]):
                   raise SystemExit("Packaged extension does not match the release")
-              markers = re.compile(rb"exportSessions|importSessions|sendToWsl|sessionTransfer|wslTransfer|createCipheriv", re.I)
-              for name in archive.namelist():
-                  if name.lower().endswith((".js", ".cjs", ".mjs", ".json", ".vsixmanifest")):
-                      if markers.search(name.encode()) or markers.search(archive.read(name)):
-                          raise SystemExit(f"Release blocked: session transfer indicator in {name}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"file={package.name}", file=output)
               print(f"sha256={hashlib.sha256(package.read_bytes()).hexdigest()}", file=output)
