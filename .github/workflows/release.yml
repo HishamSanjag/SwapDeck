@@ -9,6 +9,9 @@ permissions:
 
 jobs:
   package:
+    outputs:
+      file: ${{ steps.verify.outputs.file }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -26,19 +29,59 @@ jobs:
                 process.env.GITHUB_REF_NAME !== "v" + version) {
               throw new Error("Release tag or extension identity does not match package.json");
             }'
+      - name: Check release eligibility before building
+        shell: python
+        run: |
+          from pathlib import Path
+
+          for module in ("src/core/sessionTransfer.ts", "src/core/wslTransfer.ts"):
+              if Path(module).exists():
+                  raise SystemExit(f"Release blocked: live session transfer module {module}")
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:esbuild
       - run: npm run package:marketplace
       - run: npm test
+      - name: Verify the tested package before either registry can publish
+        id: verify
+        shell: python
+        run: |
+          import hashlib, json, os, re, zipfile
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
+              raise SystemExit("Expected a stable vX.Y.Z release tag")
+          package = Path(f"swapdeck-{tag[1:]}.vsix")
+          with zipfile.ZipFile(package) as archive:
+              manifest = json.loads(archive.read("extension/package.json"))
+              identity = (manifest["publisher"], manifest["name"], manifest["version"])
+              if identity != ("hishamsanjag", "swapdeck", tag[1:]):
+                  raise SystemExit("Packaged extension does not match the release")
+              markers = re.compile(rb"exportSessions|importSessions|sendToWsl|sessionTransfer|wslTransfer|createCipheriv", re.I)
+              for name in archive.namelist():
+                  if name.lower().endswith((".js", ".cjs", ".mjs", ".json", ".vsixmanifest")):
+                      if markers.search(name.encode()) or markers.search(archive.read(name)):
+                          raise SystemExit(f"Release blocked: session transfer indicator in {name}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"file={package.name}", file=output)
+              print(f"sha256={hashlib.sha256(package.read_bytes()).hexdigest()}", file=output)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swapdeck-vsix
-          path: swapdeck-*.vsix
+          path: ${{ steps.verify.outputs.file }}
           if-no-files-found: error
 
   publish:
+    name: Publish to ${{ matrix.registry }}
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [marketplace, open-vsx]
+    env:
+      VSIX: ${{ needs.package.outputs.file }}
+      VSIX_SHA256: ${{ needs.package.outputs.sha256 }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,9 +94,20 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
+      - name: Install Marketplace CLI from lockfile
+        if: matrix.registry == 'marketplace'
+        run: npm ci --ignore-scripts
+      - name: Install Open VSX CLI
+        if: matrix.registry == 'open-vsx'
+        run: npm install --prefix "$RUNNER_TEMP/open-vsx" --ignore-scripts --no-audit --no-fund ovsx@1.5.0
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: swapdeck-vsix
-      - name: Publish tested VSIX through Marketplace Trusted Publishing
-        run: npx --no-install vsce publish --oidc --packagePath "swapdeck-${GITHUB_REF_NAME#v}.vsix"
+      - name: Verify tested VSIX checksum
+        run: printf '%s  %s\n' "$VSIX_SHA256" "$VSIX" | sha256sum --check --strict -
+      - name: Publish to VS Code Marketplace with OIDC
+        if: matrix.registry == 'marketplace'
+        run: npx --no-install vsce publish --oidc --packagePath "$VSIX"
+      - name: Publish to Open VSX with OIDC
+        if: matrix.registry == 'open-vsx'
+        run: '"$RUNNER_TEMP/open-vsx/node_modules/.bin/ovsx" publish --trusted-publishing "$VSIX"'

@@ -386,6 +386,14 @@ button.btn.transfer-pill:hover:not(:disabled) {
   background: var(--card-hover);
 }
 
+.card .quick-transfer-bar {
+  margin: 2px 0;
+}
+
+.card button.btn.transfer-pill {
+  background: var(--vscode-sideBar-background, transparent);
+}
+
 /* Auto-Switch Control Bar */
 .autoswitch-bar {
   display: flex;

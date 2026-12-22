@@ -2,6 +2,11 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.0.5]
+
+- Simplified Accounts by moving the quick transfer bar to System.
+- Added separate Marketplace and Open VSX publishing jobs with shared release eligibility and package integrity checks.
+
 ## [1.0.4]
 
 - Added multi-provider **Session Transfer** (**Save / Move**, **Load File**, and Windows **Send to WSL**) via the Quick Transfer bar on **Accounts**, **System → Move or Backup Accounts** (**Save to File…**, **Load from File…**, **Send to WSL…**), **`+ Add → Load from Saved File`**, the account **`⋯`** menu, and Command Palette (`ccswap.exportSessions`, `ccswap.importSessions`, `ccswap.sendToWsl`).

@@ -2805,7 +2805,6 @@
     if (!current) {
       const first = getAddableProviders(snapshot, caps)[0];
       return el('div', { class: 'account-list' }, [
-        renderQuickTransferBar(Boolean(state.busyAction)),
         first ? renderAddAccountDrawer(first, caps, snapshot) : null,
         el('div', { class: 'empty-state' }, [
           el('div', { text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Config or switch CLI.' }),
@@ -2919,7 +2918,6 @@
     return el('div', { class: 'account-list' }, [
       renderAddAccountDrawer(current, caps, snapshot),
       renderAutoSwitchBar(current, caps),
-      renderQuickTransferBar(Boolean(state.busyAction)),
       providerBar,
       tips,
       current.id === 'agy' && state.compatibility?.platform === 'win32'
@@ -3804,28 +3802,7 @@
         class: 'account-sub wrap',
         text: 'Move your signed-in accounts to another server, PC, or WSL without signing in again.',
       }),
-      el('div', { class: 'toolbar-group' }, [
-        el('button', {
-          class: 'btn primary compact',
-          text: 'Save to File…',
-          disabled: Boolean(state.busyAction),
-          onClick: () => post({ type: 'exportSessions' }),
-        }),
-        el('button', {
-          class: 'btn compact',
-          text: 'Load from File…',
-          disabled: Boolean(state.busyAction),
-          onClick: () => post({ type: 'importSessions' }),
-        }),
-        state.platform === 'win32'
-          ? el('button', {
-              class: 'btn compact',
-              text: 'Send to WSL…',
-              disabled: Boolean(state.busyAction),
-              onClick: () => post({ type: 'sendToWsl' }),
-            })
-          : null,
-      ]),
+      renderQuickTransferBar(Boolean(state.busyAction)),
       el('div', {
         class: 'account-sub wrap',
         text: 'Tip: Choose "Move" when sending accounts to another machine so the two machines do not log each other out.',
