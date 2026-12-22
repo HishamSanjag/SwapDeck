@@ -2,6 +2,19 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.0.4]
+
+- Added multi-provider **Session Transfer** (**Save / Move**, **Load File**, and Windows **Send to WSL**) via the Quick Transfer bar on **Accounts**, **System → Move or Backup Accounts** (**Save to File…**, **Load from File…**, **Send to WSL…**), **`+ Add → Load from Saved File`**, the account **`⋯`** menu, and Command Palette (`ccswap.exportSessions`, `ccswap.importSessions`, `ccswap.sendToWsl`).
+- Supports AES-256-GCM passphrase-protected `.swapdeck` bundles and plain JSON (Claude-only plain exports stay compatible with native `ccswap import`), capturing live OAuth refresh tokens for Claude Code, Codex, and Antigravity.
+- **Move** mode hands off single-use rotating refresh tokens cleanly: rotates away from moved active accounts before removing backup slots, and clears live `~/.claude/.credentials.json` / `~/.codex/auth.json` when no accounts remain for a provider.
+- Post-import activation automatically marks Claude onboarding complete (`hasCompletedOnboarding: true` in `~/.claude.json` when absent) and prepends `cli_auth_credentials_store = "file"` before any `[table]` headers in `~/.codex/config.toml`.
+- Added **Pick One Account…** to the Session Transfer scope picker, and hardened legacy `claude-swap` / WSL compatibility (including `python3` / `python` fallback and `~/.local/bin` on `PATH`).
+- Added **drag-and-drop Account Group Reordering**: drag group headers (`Active`, `Sign-in required`, `Ready`, `Standby`, `Paused & Attention`) or use hover `↑` / `↓` buttons on **Accounts** to customize group order across both views (`ccswap.groupOrder`).
+- Added **Live Progress & Plain-English UI**: VS Code progress notifications and a sticky animated sidebar spinner during account transfers/removals, queued foreground refreshes so list updates never stall behind background polls, and clearer plain-English prompts throughout SwapDeck.
+- Fixed top-level Claude `remove` confirmation (sends `y\n` on `stdin` instead of unsupported `--yes`, while keeping `--yes` for `codex`/`agy`/`opencode-ultra` subcommands).
+- Hardened CLI updates: pauses running Auto-Switch before upgrading (releases the Windows binary lock) and resumes it afterward, strips ANSI codes when parsing upgrade commands, and resolves `uv`/`pipx` outside GUI `PATH`.
+- Updated compatibility range to mark `ccswap 1.11.x` as tested (`1.8–1.11`).
+
 ## [1.0.3]
 
 - Filter accounts by available resets and find starred settings in Config.

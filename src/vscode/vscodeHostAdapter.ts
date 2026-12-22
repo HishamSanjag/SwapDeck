@@ -1,6 +1,9 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { redactSecrets } from '../core/redactor.ts';
 import type {
+  AccountGroupId,
   DesktopAppProvider,
   ExtensionConfig,
   HostToWebviewMessage,
@@ -67,6 +70,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       quotaDisplay: quotaDisplay === 'remaining' || quotaDisplay === 'provider' ? quotaDisplay : 'used',
       sortOrder:
         sortOrder === 'default' || sortOrder === 'reset' ? sortOrder : ('usable-first' as SortOrder),
+      groupOrder: cfg.get<AccountGroupId[]>('groupOrder'),
       confirmBeforeSwitch: cfg.get<boolean>('confirmBeforeSwitch', false),
       showStatusBar: cfg.get<boolean>('showStatusBar', true),
       includeTokenStatus: cfg.get<boolean>('includeTokenStatus', false),
@@ -85,6 +89,12 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       ? vscode.ConfigurationTarget.Workspace
       : vscode.ConfigurationTarget.Global;
     await cfg.update('quotaDisplay', mode, target);
+  }
+
+  async setGroupOrder(groupOrder: AccountGroupId[]): Promise<void> {
+    await vscode.workspace
+      .getConfiguration('ccswap')
+      .update('groupOrder', groupOrder, vscode.ConfigurationTarget.Global);
   }
 
   async setEnabledProviders(providers: string[]): Promise<void> {
@@ -120,6 +130,39 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
         process.platform === 'win32'
           ? { Executables: ['exe', 'cmd', 'bat'], 'All Files': ['*'] }
           : undefined,
+    });
+    return uris?.[0]?.fsPath;
+  }
+
+  async pickSaveFile(options: {
+    title: string;
+    defaultFileName?: string;
+    filters?: Record<string, string[]>;
+  }): Promise<string | undefined> {
+    const baseDir = this.getWorkspaceFolder() ?? os.homedir();
+    const defaultUri = options.defaultFileName
+      ? vscode.Uri.file(path.join(baseDir, options.defaultFileName))
+      : undefined;
+    const uri = await vscode.window.showSaveDialog({
+      title: options.title,
+      defaultUri,
+      filters: options.filters,
+      saveLabel: 'Save Accounts File',
+    });
+    return uri?.fsPath;
+  }
+
+  async pickOpenFile(options: {
+    title: string;
+    filters?: Record<string, string[]>;
+  }): Promise<string | undefined> {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectFiles: true,
+      canSelectFolders: false,
+      canSelectMany: false,
+      title: options.title,
+      openLabel: 'Load Accounts File',
+      filters: options.filters,
     });
     return uris?.[0]?.fsPath;
   }
@@ -174,8 +217,26 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     return choice === confirmLabel;
   }
 
+  async withProgress<T>(
+    title: string,
+    task: (report: (message: string) => void) => Promise<T>,
+  ): Promise<T> {
+    return vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: redactSecrets(title),
+        cancellable: false,
+      },
+      async (progress) =>
+        task((message) => {
+          progress.report({ message: redactSecrets(message) });
+        }),
+    );
+  }
+
   async promptInput(options: PromptInputOptions): Promise<string | undefined> {
     return vscode.window.showInputBox({
+      title: options.title,
       prompt: options.prompt,
       placeHolder: options.placeHolder,
       value: options.value,
@@ -185,8 +246,9 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     });
   }
 
-  async pickQuickItem(items: QuickPickOption[], placeHolder: string): Promise<string | undefined> {
+  async pickQuickItem(items: QuickPickOption[], placeHolder: string, title?: string): Promise<string | undefined> {
     const picked = await vscode.window.showQuickPick(items, {
+      title,
       placeHolder,
       ignoreFocusOut: true,
     });

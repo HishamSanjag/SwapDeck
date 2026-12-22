@@ -1,4 +1,56 @@
-import type { AccountRow, AutoSwitchQueue, AutoSwitchQueueItem, ProviderSnapshot } from './types.ts';
+import type { AccountGroupId, AccountRow, AutoSwitchQueue, AutoSwitchQueueItem, ProviderSnapshot } from './types.ts';
+
+export const DEFAULT_GROUP_ORDER: readonly AccountGroupId[] = [
+  'active',
+  'sign-in',
+  'ready',
+  'standby',
+  'attention',
+];
+
+const VALID_GROUP_IDS = new Set<string>(DEFAULT_GROUP_ORDER);
+
+export function normalizeGroupOrder(input: unknown): AccountGroupId[] {
+  const result: AccountGroupId[] = [];
+  const seen = new Set<AccountGroupId>();
+  if (Array.isArray(input)) {
+    for (const raw of input) {
+      if (typeof raw === 'string' && VALID_GROUP_IDS.has(raw)) {
+        const id = raw as AccountGroupId;
+        if (!seen.has(id)) {
+          seen.add(id);
+          result.push(id);
+        }
+      }
+    }
+  }
+  for (const id of DEFAULT_GROUP_ORDER) {
+    if (!seen.has(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+export function reorderGroupIds(
+  currentOrder: readonly AccountGroupId[],
+  draggedId: AccountGroupId,
+  targetId: AccountGroupId,
+  position: 'before' | 'after',
+): AccountGroupId[] {
+  const normalized = normalizeGroupOrder(currentOrder);
+  if (draggedId === targetId) {
+    return normalized;
+  }
+  const without = normalized.filter((id) => id !== draggedId);
+  const targetIdx = without.indexOf(targetId);
+  if (targetIdx < 0) {
+    return normalized;
+  }
+  const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+  without.splice(insertIdx, 0, draggedId);
+  return without;
+}
 
 const INELIGIBLE_USAGE_STATUSES = new Set([
   'token_expired',

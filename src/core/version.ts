@@ -92,7 +92,7 @@ function makeRelease(parts: number[]): ParsedVersion {
 
 const V1_6 = makeRelease([1, 6]);
 const V1_8 = makeRelease([1, 8]);
-const V1_11 = makeRelease([1, 11]);
+const V1_12 = makeRelease([1, 12]);
 
 export function classifyCompatibilityTier(
   version: ParsedVersion | null,
@@ -105,7 +105,7 @@ export function classifyCompatibilityTier(
   if (!version) {
     return 'unknown';
   }
-  if (compareVersions(version, V1_11) >= 0) {
+  if (compareVersions(version, V1_12) >= 0) {
     return 'forward-unverified';
   }
   if (compareVersions(version, V1_8) >= 0) {
@@ -120,11 +120,11 @@ export function classifyCompatibilityTier(
 export function compatibilityTierLabel(tier: CompatibilityTier): string {
   switch (tier) {
     case 'tested':
-      return 'Tested (1.8–1.10)';
+      return 'Tested (1.8–1.11)';
     case 'legacy-compatible':
       return 'Legacy compatible (1.6–1.7)';
     case 'forward-unverified':
-      return 'Newer / unverified (1.11+)';
+      return 'Newer / unverified (1.12+)';
     case 'unsupported-schema':
       return 'Unsupported JSON schema';
     case 'unknown':

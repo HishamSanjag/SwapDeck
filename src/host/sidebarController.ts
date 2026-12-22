@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
-import { computeAutoSwitchQueue } from '../core/autoOrder.ts';
+import { computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
 import type { CcswapClient } from '../core/ccswapClient.ts';
 import type { CliProcessHandle } from '../core/cliRunner.ts';
 import { buildLoginArgs, buildRcArgs, buildReloginArgs, buildRunSessionArgs } from '../core/commands.ts';
@@ -15,6 +16,29 @@ import {
   listInstalledApps,
 } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
+import {
+  atomicWritePrivateFile,
+  clearLiveClaudeCredentialsIfMoved,
+  clearLiveCodexAuthIfMoved,
+  decryptSessionBundle,
+  encryptSessionBundle,
+  ensureClaudeOnboardingComplete,
+  exportAgyAccounts,
+  exportCodexAccounts,
+  importAgyAccounts,
+  importCodexAccounts,
+  isEncryptedBundleObject,
+  normalizeImportedBundle,
+  platformTag,
+  summarizeSessionBundle,
+} from '../core/sessionTransfer.ts';
+import type {
+  ClaudeExportEnvelope,
+  SessionBundle,
+  SessionStoreEnv,
+} from '../core/sessionTransfer.ts';
+import { listWslDistros } from '../core/wslTransfer.ts';
+import type { WslImportResult } from '../core/wslTransfer.ts';
 import type {
   AutoSwitchLiveState,
   AvailableSessionLaunchers,
@@ -48,6 +72,14 @@ const IDLE_AUTO_SWITCH: AutoSwitchLiveState = {
 };
 
 export interface SidebarControllerOptions {
+  platform?: NodeJS.Platform;
+  storeEnv?: SessionStoreEnv;
+  listWslDistrosFn?: () => Promise<string[]>;
+  importBundleToWslFn?: (
+    distro: string,
+    bundle: SessionBundle,
+    options: { force: boolean; activate: boolean },
+  ) => Promise<WslImportResult>;
   detectDesktop?: typeof detectClaudeDesktop;
   detectCodexDesktop?: typeof detectCodexDesktop;
   detectAgyDesktop?: typeof detectAgyDesktop;
@@ -60,6 +92,14 @@ export interface SidebarControllerOptions {
 export class SidebarController {
   private readonly client: CcswapClient;
   private readonly host: HostAdapter;
+  private readonly platform: NodeJS.Platform;
+  private readonly storeEnv: SessionStoreEnv;
+  private readonly listWslDistrosFn: () => Promise<string[]>;
+  private readonly importBundleToWslFn: (
+    distro: string,
+    bundle: SessionBundle,
+    options: { force: boolean; activate: boolean },
+  ) => Promise<WslImportResult>;
   private readonly detectDesktopFn: typeof detectClaudeDesktop;
   private readonly detectCodexDesktopFn: typeof detectCodexDesktop;
   private readonly detectAgyDesktopFn: typeof detectAgyDesktop;
@@ -71,12 +111,21 @@ export class SidebarController {
   private binary: DetectedBinary | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private autoSwitchHandle: CliProcessHandle | null = null;
+  private activeRefreshPromise: Promise<void> | null = null;
+  private queuedForegroundRefresh: { forceProbe: boolean } | null = null;
+  private interactiveFlowDepth = 0;
   private noticeSeq = 0;
   private allProviders: NonNullable<SidebarState['snapshot']>['providers'] = [];
 
   constructor(client: CcswapClient, host: HostAdapter, options?: SidebarControllerOptions) {
     this.client = client;
     this.host = host;
+    this.platform = options?.platform ?? process.platform;
+    this.storeEnv = options?.storeEnv ?? { platform: this.platform };
+    this.listWslDistrosFn = options?.listWslDistrosFn ?? (() => listWslDistros(this.platform));
+    this.importBundleToWslFn =
+      options?.importBundleToWslFn ??
+      ((distro, bundle, opts) => this.client.importBundleToWsl(distro, bundle, opts));
     this.detectDesktopFn = options?.detectDesktop ?? detectClaudeDesktop;
     this.detectCodexDesktopFn = options?.detectCodexDesktop ?? detectCodexDesktop;
     this.detectAgyDesktopFn = options?.detectAgyDesktop ?? detectAgyDesktop;
@@ -87,6 +136,7 @@ export class SidebarController {
     const cfg = host.getConfig();
     const providers = enabledProviders(cfg.enabledProviders);
     this.state = {
+      platform: this.platform,
       enabledProviders: providers,
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
@@ -95,6 +145,7 @@ export class SidebarController {
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
+      groupOrder: normalizeGroupOrder(cfg.groupOrder),
       loading: false,
       busyAction: null,
       binaryMissing: false,
@@ -144,8 +195,8 @@ export class SidebarController {
     }
     const intervalMs = Math.max(15, seconds) * 1000;
     this.pollTimer = setInterval(() => {
-      // Read-only polling only; never switches accounts automatically.
-      if (!this.state.busyAction) void this.refresh(false, true);
+      // Read-only polling only; never switches accounts automatically or interrupts dialogs.
+      if (!this.state.busyAction && this.interactiveFlowDepth === 0) void this.refresh(false, true);
     }, intervalMs);
   }
 
@@ -180,6 +231,7 @@ export class SidebarController {
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
       sortOrder: cfg.sortOrder,
+      groupOrder: normalizeGroupOrder(cfg.groupOrder),
       sessionLaunchers: this.computeSessionLaunchers(),
     };
     this.applyProviders(enabledProviders(cfg.enabledProviders));
@@ -378,15 +430,16 @@ export class SidebarController {
           label: p.label,
           description: `${p.count} saved`,
           detail: p.id === 'codex'
-            ? 'Save the currently signed-in Codex account (ccswap codex add)'
+            ? 'Save the Codex account currently signed in on this computer'
             : p.id === 'agy'
-              ? 'Save the currently signed-in Antigravity account (ccswap agy add)'
+              ? 'Save the Antigravity account currently signed in on this computer'
               : p.id === 'opencode-ultra'
-                ? 'Enroll or save an OpenCode Ultra account'
-                : 'Browser login, save active login, or paste setup-token',
+                ? 'Add or save an OpenCode Ultra account'
+                : 'Sign in with browser, save your current login, or paste a token',
           value: p.id,
         })),
-        'Select provider to add an account for',
+        'Choose which AI tool you want to add an account for',
+        'Add an Account — Choose AI Tool',
       );
       if (!pickedProvider) {
         return;
@@ -398,37 +451,41 @@ export class SidebarController {
     if (caps?.login && (provider === 'claude' || provider === 'opencode-ultra')) {
       items.push({
         label: '$(globe) Browser Login (Recommended)',
-        description: 'Open official login in terminal',
-        detail: 'Sign in without replacing your active account.',
+        description: 'Sign in using your browser',
+        detail: 'Opens a terminal so you can sign in without logging out your current account.',
         value: 'login',
       });
     }
     if (caps?.add ?? true) {
       items.push({
         label: `$(save) Save Current ${providerMap.get(provider)?.label ?? provider} Login`,
-        description: `Register active ${provider} session`,
+        description: 'Save whichever account is signed in right now',
         detail: provider === 'codex'
-          ? 'Runs ccswap codex add (run codex login first if needed).'
-          : 'Runs the CLI add command.',
+          ? 'Saves the Codex account currently signed in on this computer.'
+          : 'Saves the account currently signed in on this computer.',
         value: 'add',
       });
     }
     if (provider === 'claude' && (caps?.addTokenStdin ?? true)) {
       items.push({
         label: '$(key) Setup-Token or API Key',
-        description: 'Paste sk-ant-... securely via stdin',
-        detail: 'Token is masked and never written to argv or logs.',
+        description: 'Paste a sk-ant-... token privately',
+        detail: 'Hidden while typing and never written to logs.',
         value: 'token',
       });
     }
     if (items.length === 0) {
-      this.host.showWarning('No account enrollment methods advertised by this CLI.');
+      this.host.showWarning('No sign-in options are supported by the installed CLI.');
       return;
     }
     const picked =
       items.length === 1
         ? items[0].value
-        : await this.host.pickQuickItem(items, `Add ${providerMap.get(provider)?.label ?? provider} account`);
+        : await this.host.pickQuickItem(
+            items,
+            `Choose how to add this ${providerMap.get(provider)?.label ?? provider} account`,
+            'How Do You Want to Add This Account?',
+          );
     if (picked === 'login') {
       await this.handleMessage({ type: 'loginAccount', provider });
     } else if (picked === 'add') {
@@ -570,7 +627,69 @@ export class SidebarController {
     return detected;
   }
 
+  private setBusy(action: string | null): void {
+    this.state = { ...this.state, busyAction: action };
+    this.pushState();
+  }
+
+  private async runWithProgress<T>(
+    title: string,
+    initialMessage: string,
+    fn: (step: (message: string) => void) => Promise<T>,
+  ): Promise<T> {
+    this.setBusy(initialMessage);
+    try {
+      return await this.host.withProgress(title, async (report) => {
+        report(initialMessage);
+        const step = (message: string): void => {
+          this.setBusy(message);
+          report(message);
+        };
+        return fn(step);
+      });
+    } finally {
+      this.setBusy(null);
+    }
+  }
+
   async refresh(forceProbe = false, background = false): Promise<void> {
+    if (this.activeRefreshPromise !== null) {
+      if (background) {
+        return;
+      }
+      this.queuedForegroundRefresh = {
+        forceProbe: (this.queuedForegroundRefresh?.forceProbe ?? false) || forceProbe,
+      };
+      await this.activeRefreshPromise;
+      return;
+    }
+
+    const runner = (async (): Promise<void> => {
+      let nextForce = forceProbe;
+      let nextBackground = background;
+      while (true) {
+        await this.runRefreshOnce(nextForce, nextBackground);
+        const queued = this.queuedForegroundRefresh;
+        if (!queued) {
+          break;
+        }
+        this.queuedForegroundRefresh = null;
+        nextForce = queued.forceProbe;
+        nextBackground = false;
+      }
+    })();
+
+    this.activeRefreshPromise = runner;
+    try {
+      await runner;
+    } finally {
+      if (this.activeRefreshPromise === runner) {
+        this.activeRefreshPromise = null;
+      }
+    }
+  }
+
+  private async runRefreshOnce(forceProbe: boolean, background: boolean): Promise<void> {
     if (this.state.loading) {
       return;
     }
@@ -699,7 +818,11 @@ export class SidebarController {
         value: String(account.number),
       };
     });
-    const picked = await this.host.pickQuickItem(items, `Switch ${provider.label} account`);
+    const picked = await this.host.pickQuickItem(
+      items,
+      `Pick which ${provider.label} account to switch to`,
+      'Switch Active Account',
+    );
     if (!picked) {
       return;
     }
@@ -783,23 +906,37 @@ export class SidebarController {
         return;
       }
 
+      const resumeAutoProvider = this.state.autoSwitch.running
+        ? this.state.autoSwitch.provider
+        : null;
+      if (resumeAutoProvider) {
+        // Release the CLI executable lock before upgrading (critical on Windows).
+        this.stopAutoSwitchProcess(false);
+      }
+
       this.state = { ...this.state, busyAction: 'Updating tool...' };
       this.pushState();
 
-      const result = await this.client.executeUpdate(plan);
-      this.state = { ...this.state, busyAction: null, lastUpdateResult: result };
-      this.host.log(result.success ? 'info' : 'error', `Update output: ${result.output}`);
+      try {
+        const result = await this.client.executeUpdate(plan);
+        this.state = { ...this.state, busyAction: null, lastUpdateResult: result };
+        this.host.log(result.success ? 'info' : 'error', `Update output: ${result.output}`);
 
-      if (result.success) {
-        const msg = result.changed
-          ? `Updated ${binary.kind}: ${result.beforeVersion} -> ${result.afterVersion}.`
-          : `${binary.kind} is still at ${result.afterVersion ?? result.beforeVersion}.`;
-        this.addNotice(result.changed ? 'success' : 'info', msg, { quiet: false });
-        await this.refresh(true);
-      } else {
-        const errMsg = result.error ?? 'Update failed.';
-        this.addNotice('error', errMsg);
-        this.pushState();
+        if (result.success) {
+          const msg = result.changed
+            ? `Updated ${binary.kind}: ${result.beforeVersion} -> ${result.afterVersion}.`
+            : `${binary.kind} is still at ${result.afterVersion ?? result.beforeVersion}.`;
+          this.addNotice(result.changed ? 'success' : 'info', msg, { quiet: false });
+          await this.refresh(true);
+        } else {
+          const errMsg = result.error ?? 'Update failed.';
+          this.addNotice('error', errMsg);
+          this.pushState();
+        }
+      } finally {
+        if (resumeAutoProvider && !this.state.autoSwitch.running) {
+          this.toggleAutoSwitch(resumeAutoProvider, true);
+        }
       }
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -1523,6 +1660,18 @@ export class SidebarController {
         await this.refresh();
         return;
 
+      case 'setGroupOrder': {
+        const normalized = normalizeGroupOrder(msg.groupOrder);
+        this.state = { ...this.state, groupOrder: normalized };
+        this.pushState();
+        try {
+          await this.host.setGroupOrder(normalized);
+        } catch (err) {
+          this.host.showError(`Could not save group order: ${String(err)}`);
+        }
+        return;
+      }
+
       case 'dismissClaudeResetTip':
       case 'dismissClaudeSwitchTip':
         try {
@@ -1656,13 +1805,14 @@ export class SidebarController {
 
       case 'setAlias': {
         const alias = await this.host.promptInput({
-          prompt: `Set alias for #${msg.accountNumber} (${msg.label})`,
+          title: 'Give This Account a Nickname',
+          prompt: `Enter a short nickname for #${msg.accountNumber} (${msg.label}) — no spaces`,
           placeHolder: 'e.g. work, dev, personal',
           value: msg.currentAlias ?? '',
           validateInput: (val) => {
             const t = val.trim();
-            if (!t) return 'Alias cannot be empty.';
-            if (/\s/.test(t)) return 'Alias cannot contain spaces.';
+            if (!t) return 'Nickname cannot be empty.';
+            if (/\s/.test(t)) return 'Nickname cannot contain spaces.';
             return undefined;
           },
         });
@@ -1685,12 +1835,13 @@ export class SidebarController {
 
       case 'moveAccount': {
         const slotStr = await this.host.promptInput({
-          prompt: `Move #${msg.accountNumber} (${msg.label}) to slot number`,
+          title: 'Change Account Number',
+          prompt: `Enter a new position number for #${msg.accountNumber} (${msg.label}). If taken, the two accounts swap places.`,
           placeHolder: '1, 2, 3...',
           validateInput: (val) => {
             const num = Number.parseInt(val.trim(), 10);
             if (!Number.isInteger(num) || num <= 0 || String(num) !== val.trim()) {
-              return 'Enter a positive integer slot number.';
+              return 'Enter a positive whole number (1, 2, 3...).';
             }
             return undefined;
           },
@@ -1708,9 +1859,9 @@ export class SidebarController {
       case 'addCurrentAccount': {
         if (!this.state.enabledProviders.includes(msg.provider)) return;
         const confirmed = await this.host.confirmModal(
-          `Add current ${msg.provider} login?`,
-          'Runs the official CLI `add` command to register whichever login is currently active.',
-          'Add Account',
+          `Save your current ${msg.provider} sign-in to SwapDeck?`,
+          'Saves whichever account is currently signed in on this computer so you can switch back to it anytime.',
+          'Save Account',
         );
         if (!confirmed) return;
         await this.runBusyAction(`Adding current ${msg.provider} account`, async (binary) => {
@@ -1732,21 +1883,23 @@ export class SidebarController {
       case 'addTokenAccount': {
         if (!this.state.enabledProviders.includes('claude')) return;
         const token = await this.host.promptInput({
-          prompt: 'Enter setup-token or API key (sent strictly via stdin, never stored or logged by this extension)',
-          placeHolder: 'sk-ant-...',
+          title: 'Add Claude Token or API Key (Step 1 of 2)',
+          prompt: 'Paste your Claude setup-token or API key. It stays hidden and is never written to logs.',
+          placeHolder: 'Paste sk-ant-... here',
           password: true,
-          validateInput: (val) => (val.trim().length < 8 ? 'Token appears too short.' : undefined),
+          validateInput: (val) => (val.trim().length < 8 ? 'That token looks too short.' : undefined),
         });
         if (!token) return;
         const email = await this.host.promptInput({
-          prompt: 'Optional label / email (leave blank for CLI default)',
-          placeHolder: 'user@example.com',
+          title: 'Label This Account (Step 2 of 2 — Optional)',
+          prompt: 'Optional email or nickname to recognize this key in SwapDeck (leave blank to auto-name).',
+          placeHolder: 'e.g. work@company.com (or press Enter to skip)',
         });
-        await this.runBusyAction('Registering token via stdin', async (binary) => {
+        await this.runBusyAction('Saving token account...', async (binary) => {
           await this.client.addTokenAccount(binary, token, {
             email: email?.trim() || undefined,
           });
-          this.addNotice('success', 'Token account registered securely via stdin.');
+          this.addNotice('success', 'Token account saved.');
           await this.refresh();
         });
         return;
@@ -1755,15 +1908,29 @@ export class SidebarController {
       case 'removeAccount': {
         const confirmed = await this.host.confirmModal(
           `Remove ${msg.provider} account #${msg.accountNumber} (${msg.label})?`,
-          'This invokes the CLI remove command for this saved slot.',
+          'Removes this saved account from SwapDeck on this computer. Your actual AI subscription is not affected.',
           'Remove Account',
         );
         if (!confirmed) return;
-        await this.runBusyAction(`Removing #${msg.accountNumber}`, async (binary) => {
-          await this.client.removeAccount(binary, msg.provider, msg.accountNumber);
-          this.addNotice('success', `Removed #${msg.accountNumber} (${msg.label}).`);
-          await this.refresh();
-        });
+        const binary = this.ensureBinary();
+        if (!binary) return;
+        try {
+          await this.runWithProgress(
+            'SwapDeck — Removing Account',
+            `Removing #${msg.accountNumber} (${msg.label})...`,
+            async (step) => {
+              await this.client.removeAccount(binary, msg.provider, msg.accountNumber);
+              this.addNotice('success', `Removed #${msg.accountNumber} (${msg.label}).`);
+              step('Refreshing account list...');
+              await this.refresh();
+            },
+          );
+        } catch (err) {
+          const message = redactSecrets(err instanceof Error ? err.message : String(err));
+          this.host.log('error', `Remove #${msg.accountNumber} failed: ${message}`);
+          this.addNotice('error', `Remove #${msg.accountNumber}: ${message}`);
+          this.pushState();
+        }
         return;
       }
 
@@ -1773,8 +1940,8 @@ export class SidebarController {
         const caps = this.state.compatibility?.capabilities ?? { relogin: false };
         const args = buildReloginArgs(msg.accountNumber, caps);
         const confirmed = await this.host.confirmModal(
-          `Re-authenticate #${msg.accountNumber} (${msg.label}) in terminal?`,
-          `Interactive browser login requires a terminal.\nCommand: ${binary.kind} ${args.join(' ')}`,
+          `Sign in again to #${msg.accountNumber} (${msg.label})?`,
+          `Opens a terminal inside VS Code so you can finish signing in with your browser. SwapDeck updates automatically when finished.\n\nCommand: ${binary.kind} ${args.join(' ')}`,
           'Open Terminal',
         );
         if (!confirmed) return;
@@ -1792,8 +1959,8 @@ export class SidebarController {
         if (!binary) return;
         const args = buildLoginArgs(msg.provider);
         const confirmed = await this.host.confirmModal(
-          `Start ${msg.provider} login in terminal?`,
-          `Interactive sign-in requires a terminal.\nCommand: ${binary.kind} ${args.join(' ')}`,
+          `Sign in to a new ${msg.provider} account?`,
+          `Opens a terminal inside VS Code so you can finish signing in with your browser. Refresh when finished.\n\nCommand: ${binary.kind} ${args.join(' ')}`,
           'Open Terminal',
         );
         if (!confirmed) return;
@@ -1830,9 +1997,9 @@ export class SidebarController {
 
       case 'redeemCodexReset': {
         const confirmed = await this.host.confirmModal(
-          `Redeem a banked Codex reset for #${msg.accountNumber} (${msg.label})?`,
-          'This consumes one banked limit reset credit for this ChatGPT account. This action cannot be undone.',
-          'Redeem Reset',
+          `Use 1 free limit reset for #${msg.accountNumber} (${msg.label})?`,
+          'Uses one of your saved ChatGPT limit resets to clear your current usage limit right now. This cannot be undone.',
+          'Use Reset',
         );
         if (!confirmed) return;
         await this.runBusyAction(`Redeeming Codex reset #${msg.accountNumber}`, async (binary) => {
@@ -1846,9 +2013,9 @@ export class SidebarController {
       case 'runAutoOnce': {
         if (!msg.dryRun) {
           const confirmed = await this.host.confirmModal(
-            `Run live auto-switch check for ${msg.provider}?`,
-            'Runs `auto --once --json`. If the active account is above threshold, ccswap will switch accounts.',
-            'Run Once',
+            `Check ${msg.provider} usage and switch now if needed?`,
+            'Checks your current account once right now. If it is past your usage limit, SwapDeck switches to the next best account.',
+            'Check & Switch',
           );
           if (!confirmed) return;
         }
@@ -1887,7 +2054,8 @@ export class SidebarController {
 
       case 'setAccountThreshold': {
         const val = await this.host.promptInput({
-          prompt: `Custom switch-away threshold (%) for #${msg.accountNumber} (${msg.label})`,
+          title: 'Custom Switch Limit for This Account',
+          prompt: `Switch away from #${msg.accountNumber} (${msg.label}) when its usage reaches this % (40 to 99.9)`,
           placeHolder: '40 to 99.9 (e.g. 85)',
           validateInput: (input) => {
             const n = Number.parseFloat(input.trim());
@@ -1915,7 +2083,8 @@ export class SidebarController {
 
       case 'setAccountPriority': {
         const val = await this.host.promptInput({
-          prompt: `Priority tier for #${msg.accountNumber} (${msg.label}) — higher numbers are used first`,
+          title: 'Set Account Priority',
+          prompt: `Priority number for #${msg.accountNumber} (${msg.label}) — higher numbers are picked first (0 to 1000)`,
           placeHolder: '0 to 1000 (default 0)',
           validateInput: (input) => {
             const n = Number.parseInt(input.trim(), 10);
@@ -1943,7 +2112,8 @@ export class SidebarController {
 
       case 'mapWorkspaceToAccount': {
         const folder = this.host.getWorkspaceFolder() ?? (await this.host.promptInput({
-          prompt: `Folder path to pin to #${msg.accountNumber} (${msg.label})`,
+          title: 'Pin Folder to This Account',
+          prompt: `Folder path that should automatically use #${msg.accountNumber} (${msg.label}) in terminal sessions`,
           placeHolder: 'e.g. F:\\dev\\my-project',
           validateInput: (input) => (input.trim().length === 0 ? 'Folder path cannot be empty.' : undefined),
         }));
@@ -1995,7 +2165,7 @@ export class SidebarController {
       case 'unsetConfig': {
         const confirmed = await this.host.confirmModal(
           `Reset "${msg.key}" to default?`,
-          `Runs \`config unset ${msg.key}\`.`,
+          `Restores "${msg.key}" back to its default value.`,
           'Reset Setting',
         );
         if (!confirmed) return;
@@ -2014,9 +2184,9 @@ export class SidebarController {
 
       case 'purgeUnclaimed': {
         const confirmed = await this.host.confirmModal(
-          `Drop unclaimed entry "${msg.id}"?`,
-          'Deletes the stashed bytes recorded by ccswap for this entry. Cannot be undone.',
-          'Drop Entry',
+          `Delete leftover backup login "${msg.id}"?`,
+          'Permanently deletes this old backup login entry. This cannot be undone.',
+          'Delete Entry',
         );
         if (!confirmed) return;
         await this.runBusyAction(`Dropping unclaimed ${msg.id}`, async (binary) => {
@@ -2261,6 +2431,26 @@ export class SidebarController {
         await this.refresh(false);
         return;
 
+      case 'exportSessions':
+        await this.exportSessionsFlow({
+          provider: msg.provider,
+          accountNumber: msg.accountNumber,
+          label: msg.label,
+        });
+        return;
+
+      case 'importSessions':
+        await this.importSessionsFlow();
+        return;
+
+      case 'sendToWsl':
+        await this.sendToWslFlow({
+          provider: msg.provider,
+          accountNumber: msg.accountNumber,
+          label: msg.label,
+        });
+        return;
+
       case 'openSettings':
         this.host.openSettings();
         return;
@@ -2268,6 +2458,851 @@ export class SidebarController {
       case 'openOutput':
         this.host.openOutput();
         return;
+    }
+  }
+
+  private async resolveTransferScope(scope?: {
+    provider?: string;
+    accountNumber?: number;
+    label?: string;
+  }): Promise<{ provider?: string; accountNumber?: number; label?: string } | null> {
+    if (scope?.provider) {
+      return scope;
+    }
+    const activeProvider = this.state.snapshot?.providers.find(
+      (p) => p.id === this.state.selectedProvider,
+    );
+    const activeLabel = activeProvider?.label ?? this.state.selectedProvider;
+    const items: QuickPickOption[] = [
+      {
+        label: '$(layers) All Saved Accounts',
+        description: 'Every signed-in account',
+        detail: 'Includes all your saved Claude Code, Codex, and Antigravity accounts.',
+        value: 'all',
+      },
+    ];
+    if (
+      this.state.selectedProvider === 'claude' ||
+      this.state.selectedProvider === 'codex' ||
+      this.state.selectedProvider === 'agy'
+    ) {
+      items.push({
+        label: `$(account) Only ${activeLabel} Accounts`,
+        description: 'Current tab only',
+        detail: `Includes all saved ${activeLabel} accounts.`,
+        value: 'current',
+      });
+    }
+    const sourceProviders =
+      this.allProviders.length > 0 ? this.allProviders : (this.state.snapshot?.providers ?? []);
+    const singleAccountItems: QuickPickOption[] = [];
+    for (const p of sourceProviders) {
+      if (p.id !== 'claude' && p.id !== 'codex' && p.id !== 'agy') continue;
+      for (const acc of p.accounts) {
+        const accLabel = acc.alias || acc.email;
+        singleAccountItems.push({
+          label: `[${p.label || p.id}] #${acc.number} ${accLabel}`,
+          description: acc.active ? 'active' : acc.standby ? 'standby' : undefined,
+          detail: acc.email,
+          value: JSON.stringify({ provider: p.id, accountNumber: acc.number, label: accLabel }),
+        });
+      }
+    }
+    if (singleAccountItems.length > 0) {
+      items.push({
+        label: '$(person) Pick One Account…',
+        description: `${singleAccountItems.length} saved`,
+        detail: 'Choose a single account (great for putting different accounts in different WSLs).',
+        value: 'single',
+      });
+    }
+    const picked = await this.host.pickQuickItem(
+      items,
+      'Choose all accounts, one AI tool, or a single account',
+      'Which Accounts Do You Want to Transfer?',
+    );
+    if (!picked) {
+      return null;
+    }
+    if (picked === 'current') {
+      return { provider: this.state.selectedProvider };
+    }
+    if (picked === 'single') {
+      const chosenRaw = await this.host.pickQuickItem(
+        singleAccountItems,
+        'Choose which account to transfer',
+        'Pick One Account to Transfer',
+      );
+      if (!chosenRaw) {
+        return null;
+      }
+      return JSON.parse(chosenRaw) as { provider: string; accountNumber: number; label: string };
+    }
+    return {};
+  }
+
+  private formatTransferSummaryLines(bundle: SessionBundle): string[] {
+    const summary = summarizeSessionBundle(bundle);
+    const lines: string[] = [];
+    if (summary.claude.count > 0) {
+      lines.push(`Claude Code (${summary.claude.count}): ${summary.claude.emails.join(', ')}`);
+    }
+    if (summary.codex.count > 0) {
+      lines.push(`Codex (${summary.codex.count}): ${summary.codex.emails.join(', ')}`);
+    }
+    if (summary.agy.count > 0) {
+      lines.push(`Antigravity (${summary.agy.count}): ${summary.agy.emails.join(', ')}`);
+    }
+    return lines;
+  }
+
+  private async buildSessionBundleForScope(
+    binary: DetectedBinary | null,
+    scope: { provider?: string; accountNumber?: number; label?: string },
+  ): Promise<{ bundle: SessionBundle; warnings: string[] }> {
+    const warnings: string[] = [];
+    const includeClaude = !scope.provider || scope.provider === 'claude';
+    const includeCodex = !scope.provider || scope.provider === 'codex';
+    const includeAgy = !scope.provider || scope.provider === 'agy';
+    const providers: SessionBundle['providers'] = {};
+
+    if (includeClaude) {
+      if (!binary) {
+        if (scope.provider === 'claude') {
+          throw new Error('ccswap / claude-swap CLI is required to export Claude Code accounts.');
+        }
+        warnings.push('Claude CLI not found — skipped Claude Code accounts.');
+      } else if (this.state.compatibility && !this.state.compatibility.capabilities.exportImport) {
+        if (scope.provider === 'claude') {
+          throw new Error('Installed CLI does not support `export` / `import`. Upgrade ccswap first.');
+        }
+        warnings.push('Installed CLI does not advertise `export` — skipped Claude Code accounts.');
+      } else {
+        try {
+          const exported = await this.client.exportClaudeAccounts(
+            binary,
+            scope.provider === 'claude' && scope.accountNumber !== undefined
+              ? { account: scope.accountNumber }
+              : {},
+          );
+          providers.claude = exported as ClaudeExportEnvelope;
+        } catch (err) {
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+          if (scope.provider === 'claude' || !/no accounts to export|no exportable accounts/i.test(msg)) {
+            throw err;
+          }
+        }
+      }
+    }
+
+    if (includeCodex) {
+      const codex = exportCodexAccounts({
+        ...this.storeEnv,
+        accountNumber: scope.provider === 'codex' ? scope.accountNumber : undefined,
+      });
+      if (codex) {
+        providers.codex = codex;
+      }
+    }
+
+    if (includeAgy) {
+      const agy = exportAgyAccounts({
+        ...this.storeEnv,
+        accountNumber: scope.provider === 'agy' ? scope.accountNumber : undefined,
+      });
+      if (agy) {
+        providers.agy = agy;
+      }
+    }
+
+    const bundle: SessionBundle = {
+      format: 'swapdeck-session-bundle',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      exportedFrom: platformTag(this.platform),
+      swapdeckVersion: this.state.extensionVersion || undefined,
+      providers,
+    };
+
+    if (summarizeSessionBundle(bundle).totalAccounts === 0) {
+      throw new Error('No exportable sessions found for the selected scope.');
+    }
+
+    return { bundle, warnings };
+  }
+
+  private async removeTransferredSlots(
+    binary: DetectedBinary,
+    bundle: SessionBundle,
+    onStep?: (message: string) => void,
+  ): Promise<{ removed: number; warnings: string[] }> {
+    let removed = 0;
+    const warnings: string[] = [];
+    const sourceProviders =
+      this.allProviders.length > 0 ? this.allProviders : (this.state.snapshot?.providers ?? []);
+
+    const movedClaude = bundle.providers.claude?.accounts ?? [];
+    const movedCodex = bundle.providers.codex?.accounts ?? [];
+    const movedAgy = bundle.providers.agy?.accounts ?? [];
+
+    const claudeNums = new Set(movedClaude.map((a) => a.number));
+    const codexNums = new Set(movedCodex.map((a) => a.number));
+
+    const claudeProv = sourceProviders.find((p) => p.id === 'claude');
+    const codexProv = sourceProviders.find((p) => p.id === 'codex');
+
+    const claudeRemaining = (claudeProv?.accounts ?? []).filter((a) => !claudeNums.has(a.number));
+    const codexRemaining = (codexProv?.accounts ?? []).filter((a) => !codexNums.has(a.number));
+
+    // Rotate active live login away from moved accounts BEFORE deleting backup slots.
+    if (
+      movedClaude.length > 0 &&
+      claudeRemaining.length > 0 &&
+      claudeProv?.accounts.some((a) => a.active && claudeNums.has(a.number))
+    ) {
+      const next = claudeRemaining.find((a) => !a.disabled) ?? claudeRemaining[0];
+      onStep?.('Switching active Claude account before removal...');
+      try {
+        await this.client.switchAccount(binary, 'claude', { accountNumber: next.number });
+      } catch (err) {
+        warnings.push(
+          `Could not rotate active Claude account away before removal: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+    if (
+      movedCodex.length > 0 &&
+      codexRemaining.length > 0 &&
+      codexProv?.accounts.some((a) => a.active && codexNums.has(a.number))
+    ) {
+      const next = codexRemaining.find((a) => !a.disabled) ?? codexRemaining[0];
+      onStep?.('Switching active Codex account before removal...');
+      try {
+        await this.client.switchAccount(binary, 'codex', { accountNumber: next.number });
+      } catch (err) {
+        warnings.push(
+          `Could not rotate active Codex account away before removal: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+
+    const tasks: Array<{ provider: string; accountNumber: number; label: string }> = [];
+    for (const acc of movedClaude) {
+      tasks.push({ provider: 'claude', accountNumber: acc.number, label: acc.alias || acc.email });
+    }
+    for (const acc of movedCodex) {
+      tasks.push({ provider: 'codex', accountNumber: acc.number, label: acc.alias || acc.email });
+    }
+    for (const acc of movedAgy) {
+      tasks.push({ provider: 'agy', accountNumber: acc.number, label: acc.email });
+    }
+
+    for (let i = 0; i < tasks.length; i += 1) {
+      const t = tasks[i];
+      onStep?.(`Removing account ${i + 1} of ${tasks.length} (${t.label})...`);
+      try {
+        await this.client.removeAccount(binary, t.provider, t.accountNumber);
+        removed += 1;
+      } catch (err) {
+        const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+        warnings.push(`Could not remove ${t.provider} #${t.accountNumber} (${t.label}): ${msg}`);
+      }
+    }
+
+    // If no accounts remain for a provider on this machine, also clear its live login file
+    // so open clients don't keep refreshing single-use tokens in the background.
+    if (movedClaude.length > 0 && claudeRemaining.length === 0) {
+      onStep?.('Clearing saved Claude login from this PC...');
+      try {
+        clearLiveClaudeCredentialsIfMoved(
+          movedClaude.map((a) => a.email),
+          this.storeEnv,
+        );
+      } catch (err) {
+        warnings.push(
+          `Could not clear live Claude credentials: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+    if (movedCodex.length > 0 && codexRemaining.length === 0) {
+      onStep?.('Clearing saved Codex login from this PC...');
+      try {
+        clearLiveCodexAuthIfMoved(
+          movedCodex.map((a) => a.email),
+          movedCodex.map((a) => a.accountId ?? '').filter(Boolean),
+          this.storeEnv,
+        );
+      } catch (err) {
+        warnings.push(
+          `Could not clear live Codex auth.json: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
+        );
+      }
+    }
+
+    return { removed, warnings };
+  }
+
+  async exportSessionsFlow(scope?: {
+    provider?: string;
+    accountNumber?: number;
+    label?: string;
+  }): Promise<void> {
+    this.interactiveFlowDepth += 1;
+    try {
+      const resolvedScope = await this.resolveTransferScope(scope);
+      if (!resolvedScope) {
+        return;
+      }
+
+      const mode = await this.host.pickQuickItem(
+        [
+          {
+            label: '$(arrow-right) Move to Another Machine (Recommended)',
+            description: 'Removes from this PC after saving',
+            detail: 'Best choice: only the new machine uses this login, so it will not expire or ask you to sign in again.',
+            value: 'move',
+          },
+          {
+            label: '$(copy) Keep a Copy on Both Machines',
+            description: 'Stays on this PC too',
+            detail: 'Note: Using the same account on two machines at the same time can log one of them out later.',
+            value: 'copy',
+          },
+        ],
+        'Choose "Move" so your login stays working without asking you to sign in again',
+        'Step 1 of 3 — Move or Keep a Copy?',
+      );
+      if (!mode) {
+        return;
+      }
+
+      const format = await this.host.pickQuickItem(
+        [
+          {
+            label: '$(lock) Yes — Lock File with a New Password (Recommended)',
+            description: '.swapdeck password-protected file',
+            detail: 'You make up a new password right now, and enter that same password when loading the file on the other machine.',
+            value: 'encrypted',
+          },
+          {
+            label: '$(unlock) No Password — Plain JSON File',
+            description: '.json unencrypted file',
+            detail: 'Saves without a password. Keep this file private — anyone with it can use your accounts.',
+            value: 'plain',
+          },
+        ],
+        'Choose whether to protect the file with a new password',
+        'Step 2 of 3 — Lock the File with a Password?',
+      );
+      if (!format) {
+        return;
+      }
+
+      let passphrase = '';
+      if (format === 'encrypted') {
+        const pw = await this.host.promptInput({
+          title: 'Step 3 of 3 — Create a New Password for This File',
+          prompt: 'Make up a new password to lock this file (NOT your Claude, OpenAI, or Windows password). Remember it — you will type it again when loading this file.',
+          placeHolder: 'Type any new password you want (at least 6 characters)...',
+          password: true,
+          validateInput: (val) => (val.length < 6 ? 'Password must be at least 6 characters.' : undefined),
+        });
+        if (!pw) {
+          return;
+        }
+        const confirmPw = await this.host.promptInput({
+          title: 'Repeat Your New File Password',
+          prompt: 'Type that new password one more time so there are no typos.',
+          placeHolder: 'Type the same new password again...',
+          password: true,
+          validateInput: (val) => (val !== pw ? 'Passwords do not match.' : undefined),
+        });
+        if (!confirmPw) {
+          return;
+        }
+        passphrase = pw;
+      }
+
+      const defaultName =
+        format === 'encrypted' ? 'swapdeck-sessions.swapdeck' : 'swapdeck-sessions.json';
+      const savePath = await this.host.pickSaveFile({
+        title: 'Choose Where to Save Your Accounts File',
+        defaultFileName: defaultName,
+        filters:
+          format === 'encrypted'
+            ? { 'Password-Locked Accounts File': ['swapdeck'], 'All Files': ['*'] }
+            : { 'JSON Accounts File': ['json'], 'All Files': ['*'] },
+      });
+      if (!savePath) {
+        return;
+      }
+
+      const binary = this.ensureBinary();
+      let exportedBundle: SessionBundle | null = null;
+      let exportWarnings: string[] = [];
+
+      try {
+        await this.runWithProgress(
+          'SwapDeck — Saving Accounts',
+          'Reading signed-in accounts...',
+          async (step) => {
+            const built = await this.buildSessionBundleForScope(binary, resolvedScope);
+            exportedBundle = built.bundle;
+            exportWarnings = built.warnings;
+
+            step(
+              format === 'encrypted'
+                ? 'Locking file with password...'
+                : 'Saving accounts file...',
+            );
+            // Yield so the UI renders the spinner before synchronous scrypt encryption runs.
+            await Promise.resolve();
+
+            let fileContent: string;
+            if (format === 'encrypted') {
+              const encrypted = encryptSessionBundle(exportedBundle, passphrase);
+              fileContent = `${JSON.stringify(encrypted, null, 2)}\n`;
+            } else {
+              const hasCodex = Boolean(exportedBundle.providers.codex);
+              const hasAgy = Boolean(exportedBundle.providers.agy);
+              const claudeOnly = Boolean(exportedBundle.providers.claude) && !hasCodex && !hasAgy;
+              // Write native ccswap envelope for plain Claude-only exports so headless `ccswap import` works directly.
+              const payloadToWrite = claudeOnly ? exportedBundle.providers.claude : exportedBundle;
+              fileContent = `${JSON.stringify(payloadToWrite, null, 2)}\n`;
+            }
+
+            atomicWritePrivateFile(savePath, fileContent, this.platform);
+
+            step('Verifying saved file...');
+            await Promise.resolve();
+            const readBack: unknown = JSON.parse(readFileSync(savePath, 'utf8'));
+            if (format === 'encrypted') {
+              if (!isEncryptedBundleObject(readBack)) {
+                throw new Error('Verification failed: saved file is not a valid encrypted bundle.');
+              }
+              decryptSessionBundle(readBack, passphrase);
+            } else {
+              normalizeImportedBundle(readBack);
+            }
+          },
+        );
+      } catch (err) {
+        const message = redactSecrets(err instanceof Error ? err.message : String(err));
+        this.host.log('error', `Session export failed: ${message}`);
+        this.addNotice('error', `Export failed: ${message}`);
+        this.pushState();
+        return;
+      }
+
+      if (!exportedBundle) {
+        return;
+      }
+      const bundleToMove: SessionBundle = exportedBundle;
+      const summary = summarizeSessionBundle(bundleToMove);
+      const summaryLines = this.formatTransferSummaryLines(bundleToMove);
+      let movedRemoved = 0;
+
+      if (mode === 'move' && binary) {
+        const removeConfirmed = await this.host.confirmModal(
+          'File saved! Remove these accounts from this PC now?',
+          [
+            'Your file is saved and verified at:',
+            savePath,
+            '',
+            ...summaryLines,
+            '',
+            'Click "Remove from This PC" to finish moving them so this PC does not log out your other machine.',
+            '(Click Cancel if you want to keep them here too — your file is already saved.)',
+          ].join('\n'),
+          'Remove from This PC',
+        );
+        if (removeConfirmed) {
+          await this.runWithProgress(
+            'SwapDeck — Moving Accounts',
+            'Removing moved accounts from this PC...',
+            async (step) => {
+              const rm = await this.removeTransferredSlots(binary, bundleToMove, step);
+              movedRemoved = rm.removed;
+              exportWarnings.push(...rm.warnings);
+              step('Refreshing account list...');
+              await this.refresh(true);
+            },
+          );
+        }
+      }
+
+      const modeNote =
+        mode === 'move'
+          ? movedRemoved > 0
+            ? ` Removed ${movedRemoved} account(s) from this PC — ready to load on your other machine.`
+            : ' Also kept on this PC.'
+          : ' Also kept on this PC.';
+      const warnSuffix = exportWarnings.length > 0 ? ` (${exportWarnings.join(' ')})` : '';
+      this.addNotice(
+        exportWarnings.length > 0 ? 'warning' : 'success',
+        `Saved ${summary.totalAccounts} account(s) to ${savePath}.${modeNote}${warnSuffix}`,
+        { quiet: false },
+      );
+      this.pushState();
+    } finally {
+      this.interactiveFlowDepth -= 1;
+    }
+  }
+
+  async importSessionsFlow(): Promise<void> {
+    this.interactiveFlowDepth += 1;
+    try {
+      const filePath = await this.host.pickOpenFile({
+        title: 'Select Your Saved Accounts File (.swapdeck or .json)',
+        filters: {
+          'SwapDeck Accounts Files': ['swapdeck', 'json'],
+          'All Files': ['*'],
+        },
+      });
+      if (!filePath) {
+        return;
+      }
+
+      let bundle: SessionBundle;
+      try {
+        const rawText = readFileSync(filePath, 'utf8');
+        const parsed: unknown = JSON.parse(rawText);
+        if (isEncryptedBundleObject(parsed)) {
+          const pw = await this.host.promptInput({
+            title: 'Unlock Saved Accounts File',
+            prompt: 'Enter the file password you chose when you saved this .swapdeck file.',
+            placeHolder: 'Type the password you created when saving this file...',
+            password: true,
+          });
+          if (!pw) {
+            return;
+          }
+          bundle = await this.runWithProgress(
+            'SwapDeck — Unlocking File',
+            'Unlocking password-protected file...',
+            async () => {
+              await Promise.resolve();
+              return decryptSessionBundle(parsed, pw);
+            },
+          );
+        } else {
+          bundle = normalizeImportedBundle(parsed);
+        }
+      } catch (err) {
+        const message = redactSecrets(err instanceof Error ? err.message : String(err));
+        this.addNotice('error', `Could not open accounts file: ${message}`);
+        this.pushState();
+        return;
+      }
+
+      const summary = summarizeSessionBundle(bundle);
+      if (summary.totalAccounts === 0) {
+        this.addNotice('warning', 'This file has no accounts to load.');
+        this.pushState();
+        return;
+      }
+
+      const importMode = await this.host.pickQuickItem(
+        [
+          {
+            label: '$(cloud-download) Load All & Make Ready to Use (Recommended)',
+            description: 'Updates existing accounts & signs you in',
+            detail: 'Adds new accounts, updates matching ones with the newer login, and activates them right away.',
+            value: 'overwrite',
+          },
+          {
+            label: '$(add) Only Add Missing Accounts',
+            description: 'Skips accounts already here',
+            detail: 'Leaves your current accounts untouched and only adds accounts you do not have here yet.',
+            value: 'skip',
+          },
+        ],
+        'Choose what to do if an account is already on this machine',
+        'How Should SwapDeck Load These Accounts?',
+      );
+      if (!importMode) {
+        return;
+      }
+
+      const force = importMode === 'overwrite';
+      const activate = importMode === 'overwrite';
+      const confirmed = await this.host.confirmModal(
+        `Load ${summary.totalAccounts} account(s) into SwapDeck?`,
+        [
+          `Saved from: ${bundle.exportedFrom} (${bundle.exportedAt})`,
+          '',
+          ...this.formatTransferSummaryLines(bundle),
+          '',
+          force
+            ? 'Any matching accounts will be updated with the newer login and signed in right away.'
+            : 'Accounts already on this machine will be skipped; only new accounts will be added.',
+        ].join('\n'),
+        'Load Accounts',
+      );
+      if (!confirmed) {
+        return;
+      }
+
+      const binary = this.ensureBinary();
+      const parts: string[] = [];
+      const warnings: string[] = [];
+
+      try {
+        await this.runWithProgress(
+          'SwapDeck — Loading Accounts',
+          'Loading accounts...',
+          async (step) => {
+            if (bundle.providers.claude) {
+              if (!binary) {
+                throw new Error('Install ccswap or claude-swap first to import Claude Code accounts.');
+              }
+              if (this.state.compatibility && !this.state.compatibility.capabilities.exportImport) {
+                throw new Error('Installed CLI does not support `import`. Upgrade ccswap first.');
+              }
+              step('Loading Claude Code accounts...');
+              await this.client.importClaudeAccounts(binary, bundle.providers.claude, { force });
+              const claudeAccounts = bundle.providers.claude.accounts;
+              const target =
+                claudeAccounts.find((a) => a.number === bundle.providers.claude?.activeAccountNumber) ??
+                claudeAccounts[0];
+              let activatedSlot: number | null = null;
+              if (target) {
+                step('Activating Claude Code login...');
+                try {
+                  const supportsProviderFlag =
+                    !binary.isLegacyBinary &&
+                    Boolean(
+                      this.state.compatibility?.capabilities.codex ||
+                        this.state.compatibility?.capabilities.agy,
+                    );
+                  const listSnap = await this.client.list(
+                    binary,
+                    supportsProviderFlag ? { provider: 'claude' } : {},
+                  );
+                  const claudeProv = listSnap.providers.find((p) => p.id === 'claude');
+                  const targetEmail = target.email.toLowerCase();
+                  const targetOrgName = (target.organizationName ?? '').trim().toLowerCase();
+                  const match =
+                    (targetOrgName
+                      ? claudeProv?.accounts.find(
+                          (a) =>
+                            a.email.toLowerCase() === targetEmail &&
+                            (a.organizationName ?? '').trim().toLowerCase() === targetOrgName,
+                        )
+                      : undefined) ??
+                    claudeProv?.accounts.find((a) => a.email.toLowerCase() === targetEmail) ??
+                    claudeProv?.accounts[0];
+                  const noActive = !claudeProv?.accounts.some((a) => a.active);
+                  if (match && (activate || noActive)) {
+                    await this.client.forceSwitchAccount(binary, 'claude', match.number);
+                    activatedSlot = match.number;
+                  }
+                } catch {
+                  warnings.push('Claude imported, but auto-activation could not finish.');
+                }
+              }
+              ensureClaudeOnboardingComplete(this.storeEnv);
+              parts.push(
+                `Claude: ${claudeAccounts.length} processed${activatedSlot !== null ? ` (activated #${activatedSlot})` : ''}`,
+              );
+            }
+
+            if (bundle.providers.codex) {
+              step('Loading Codex accounts...');
+              const res = importCodexAccounts(bundle.providers.codex, {
+                ...this.storeEnv,
+                force,
+                activate,
+              });
+              warnings.push(...res.warnings);
+              parts.push(
+                `Codex: ${res.imported} imported, ${res.overwritten} overwritten, ${res.skipped} skipped${res.activatedSlot !== null ? ` (activated #${res.activatedSlot})` : ''}`,
+              );
+            }
+
+            if (bundle.providers.agy) {
+              step('Loading Antigravity accounts...');
+              const res = importAgyAccounts(bundle.providers.agy, {
+                ...this.storeEnv,
+                force,
+              });
+              parts.push(
+                `Antigravity: ${res.imported} imported, ${res.overwritten} overwritten, ${res.skipped} skipped`,
+              );
+            }
+
+            step('Refreshing accounts & usage limits...');
+            await this.refresh(true);
+          },
+        );
+      } catch (err) {
+        const message = redactSecrets(err instanceof Error ? err.message : String(err));
+        this.host.log('error', `Session import failed: ${message}`);
+        this.addNotice('error', `Import failed: ${message}`);
+        this.pushState();
+        return;
+      }
+
+      const warnText = warnings.length > 0 ? ` — ${warnings.join(' ')}` : '';
+      this.addNotice(
+        warnings.length > 0 ? 'warning' : 'success',
+        `Loaded accounts (${parts.join(' · ')}) — ready to use!${warnText}`,
+        { quiet: false },
+      );
+      this.pushState();
+    } finally {
+      this.interactiveFlowDepth -= 1;
+    }
+  }
+
+  async sendToWslFlow(scope?: {
+    provider?: string;
+    accountNumber?: number;
+    label?: string;
+  }): Promise<void> {
+    if (this.platform !== 'win32') {
+      this.host.showWarning('Direct WSL transfer is only available on Windows.');
+      return;
+    }
+
+    this.interactiveFlowDepth += 1;
+    try {
+      const distros = await this.listWslDistrosFn();
+      if (distros.length === 0) {
+        this.host.showWarning('No WSL distributions found.');
+        return;
+      }
+
+      const targetDistro = await this.host.pickQuickItem(
+        distros.map((d) => ({ label: `$(terminal-linux) ${d}`, value: d })),
+        'Pick which WSL distribution should receive your accounts',
+        'Step 1 — Choose a WSL Linux Setup',
+      );
+      if (!targetDistro) {
+        return;
+      }
+
+      const resolvedScope = await this.resolveTransferScope(scope);
+      if (!resolvedScope) {
+        return;
+      }
+
+      const mode = await this.host.pickQuickItem(
+        [
+          {
+            label: `$(arrow-right) Move to "${targetDistro}" (Recommended)`,
+            description: `Removes from Windows after "${targetDistro}" receives them`,
+            detail: 'Best choice: stops Windows from refreshing the same login in the background and logging out WSL.',
+            value: 'move',
+          },
+          {
+            label: `$(copy) Copy to "${targetDistro}" (Keep on Windows Too)`,
+            description: 'Stays on Windows as well',
+            detail: 'Note: Using the same account on Windows and WSL at the same time can cause one side to ask for sign-in.',
+            value: 'copy',
+          },
+        ],
+        'Choose "Move" so Windows and WSL do not log each other out',
+        `Move to "${targetDistro}" or Keep a Copy on Windows?`,
+      );
+      if (!mode) {
+        return;
+      }
+
+      const binary = this.ensureBinary();
+      let built: { bundle: SessionBundle; warnings: string[] };
+      try {
+        built = await this.runWithProgress(
+          'SwapDeck — Preparing Accounts',
+          'Reading signed-in accounts...',
+          async () => this.buildSessionBundleForScope(binary, resolvedScope),
+        );
+      } catch (err) {
+        const message = redactSecrets(err instanceof Error ? err.message : String(err));
+        this.addNotice('error', `Could not prepare accounts for WSL: ${message}`);
+        this.pushState();
+        return;
+      }
+
+      const confirmed = await this.host.confirmModal(
+        `${mode === 'move' ? 'Move' : 'Copy'} ${summarizeSessionBundle(built.bundle).totalAccounts} account(s) to WSL "${targetDistro}"?`,
+        [
+          ...this.formatTransferSummaryLines(built.bundle),
+          '',
+          mode === 'move'
+            ? `SwapDeck signs these accounts in inside "${targetDistro}" first, and only removes them from Windows after WSL confirms it worked.`
+            : `SwapDeck signs these accounts in inside "${targetDistro}". They will also stay on Windows.`,
+        ].join('\n'),
+        mode === 'move' ? 'Move to WSL' : 'Copy to WSL',
+      );
+      if (!confirmed) {
+        return;
+      }
+
+      let wslRes: WslImportResult | null = null;
+      const warnings = [...built.warnings];
+      let movedRemoved = 0;
+      try {
+        await this.runWithProgress(
+          `SwapDeck — Sending to ${targetDistro}`,
+          `Signing in accounts inside WSL "${targetDistro}"...`,
+          async (step) => {
+            wslRes = await this.importBundleToWslFn(targetDistro, built.bundle, {
+              force: true,
+              activate: true,
+            });
+            warnings.push(...wslRes.warnings);
+
+            if (mode === 'move' && binary && wslRes.ok) {
+              const rm = await this.removeTransferredSlots(binary, built.bundle, step);
+              movedRemoved = rm.removed;
+              warnings.push(...rm.warnings);
+              if (movedRemoved > 0) {
+                step('Refreshing Windows accounts...');
+                await this.refresh(true);
+              }
+            }
+          },
+        );
+      } catch (err) {
+        const message = redactSecrets(err instanceof Error ? err.message : String(err));
+        this.host.log('error', `WSL transfer failed: ${message}`);
+        this.addNotice('error', `WSL transfer to "${targetDistro}" failed: ${message}`);
+        this.pushState();
+        return;
+      }
+
+      if (!wslRes) {
+        return;
+      }
+      const finalWsl: WslImportResult = wslRes;
+      const parts: string[] = [];
+      if (finalWsl.claude) {
+        parts.push(
+          `Claude: ${finalWsl.claude.imported} imported, ${finalWsl.claude.overwritten} overwritten${finalWsl.claude.activatedSlot !== null ? ` (activated #${finalWsl.claude.activatedSlot})` : ''}`,
+        );
+      }
+      if (finalWsl.codex) {
+        parts.push(
+          `Codex: ${finalWsl.codex.imported} imported, ${finalWsl.codex.overwritten} overwritten${finalWsl.codex.activatedSlot !== null ? ` (activated #${finalWsl.codex.activatedSlot})` : ''}`,
+        );
+      }
+      if (finalWsl.agy) {
+        parts.push(
+          `Antigravity: ${finalWsl.agy.imported} imported, ${finalWsl.agy.overwritten} overwritten`,
+        );
+      }
+      const moveNote =
+        mode === 'move' && movedRemoved > 0 ? ` Removed ${movedRemoved} account(s) from Windows.` : '';
+      const warnSuffix = warnings.length > 0 ? ` — ${warnings.join(' ')}` : '';
+      this.addNotice(
+        warnings.length > 0 ? 'warning' : 'success',
+        `Sent to WSL "${targetDistro}" (${parts.join(' · ')}).${moveNote}${warnSuffix}`,
+        { quiet: false },
+      );
+      this.pushState();
+    } finally {
+      this.interactiveFlowDepth -= 1;
     }
   }
 }

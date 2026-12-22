@@ -34,6 +34,7 @@ test('compiled dist/extension.js registers full + compact Explorer views, all co
   const mockVscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    ProgressLocation: { Notification: 15, Window: 10, SourceControl: 1 },
     ViewColumn: { One: 1 },
     ThemeColor: class ThemeColor {
       readonly id: string;
@@ -43,6 +44,7 @@ test('compiled dist/extension.js registers full + compact Explorer views, all co
     },
     Uri: {
       joinPath: (base: MockUri, ...segments: string[]) => makeUri(join(base.fsPath, ...segments)),
+      file: (p: string) => makeUri(p),
     },
     window: {
       createStatusBarItem: () => ({
@@ -87,9 +89,11 @@ test('compiled dist/extension.js registers full + compact Explorer views, all co
       showInformationMessage: async () => undefined,
       showWarningMessage: async () => undefined,
       showErrorMessage: async () => undefined,
+      withProgress: async (_opts: unknown, task: (p: { report(): void }) => unknown) => task({ report() {} }),
       showInputBox: async () => undefined,
       showQuickPick: async () => undefined,
       showOpenDialog: async () => undefined,
+      showSaveDialog: async () => undefined,
       createTerminal: () => ({ show() {} }),
       onDidCloseTerminal: () => ({ dispose() {} }),
     },

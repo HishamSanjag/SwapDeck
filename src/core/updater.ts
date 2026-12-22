@@ -1,3 +1,4 @@
+import { detectPackageManager, type DiscoverBinaryOptions } from './binaryDiscovery.ts';
 import type { CliRunner } from './cliRunner.ts';
 import { buildUpgradeArgs, buildVersionArgs } from './commands.ts';
 import { redactSecrets } from './redactor.ts';
@@ -22,11 +23,16 @@ const ALLOWED_UPGRADE_PATTERNS: ReadonlyArray<{
   { regex: /\bpipx\s+upgrade\s+claude-swap\b/i, command: 'pipx', args: ['upgrade', 'claude-swap'] },
 ];
 
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*m/g, '');
+}
+
 export function parseAllowlistedUpgradeCommand(
   text: string,
 ): { command: string; args: string[]; displayCommand: string } | null {
+  const clean = stripAnsi(text);
   for (const candidate of ALLOWED_UPGRADE_PATTERNS) {
-    if (candidate.regex.test(text)) {
+    if (candidate.regex.test(clean)) {
       return {
         command: candidate.command,
         args: [...candidate.args],
@@ -38,7 +44,7 @@ export function parseAllowlistedUpgradeCommand(
 }
 
 function extractHeldBackNotice(text: string): string | null {
-  const lines = text
+  const lines = stripAnsi(text)
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => /cooldown|exclude-newer|held back/i.test(line));
@@ -54,6 +60,7 @@ export async function planToolUpdate(
   currentVersion: string,
   _capabilities: CliCapabilities,
   platform: NodeJS.Platform = process.platform,
+  discoveryOptions: DiscoverBinaryOptions = {},
 ): Promise<UpdatePlan> {
   const legacyMigrationNote = binary.isLegacyBinary
     ? `You are running legacy "${binary.kind}". Upgrading it stays on that package; to switch to the newer errhythm/ccswap line (multi-provider, history, standby), run "uv tool install ccswap" manually in a terminal.`
@@ -67,12 +74,15 @@ export async function planToolUpdate(
     const heldBackNotice = extractHeldBackNotice(combined);
 
     if (parsedCmd) {
+      const pkgMgr = detectPackageManager({ platform, ...discoveryOptions });
+      const resolvedCommand =
+        pkgMgr && pkgMgr.kind === parsedCmd.command ? pkgMgr.path : parsedCmd.command;
       return {
         currentVersion,
         binary,
         platform,
         canRunDirectly: true,
-        command: parsedCmd.command,
+        command: resolvedCommand,
         args: parsedCmd.args,
         displayCommand: parsedCmd.displayCommand,
         reason:

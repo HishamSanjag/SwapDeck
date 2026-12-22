@@ -1,9 +1,7 @@
 import type { CliCapabilities, SortOrder } from './types.ts';
 
-// Commands intentionally excluded to prevent copying, exporting, or destructively wiping credentials.
+// Commands intentionally excluded to prevent leaking raw provider creds or destructively wiping all data.
 const FORBIDDEN_TOP_LEVEL_COMMANDS = new Set([
-  'export',
-  'import',
   'export-cred',
   'purge',
 ]);
@@ -11,7 +9,7 @@ const FORBIDDEN_TOP_LEVEL_COMMANDS = new Set([
 export class ForbiddenCommandError extends Error {
   constructor(command: string) {
     super(
-      `Command "${command}" is intentionally blocked by CC Swap extension safety policy (no credential copying or destructive purge).`,
+      `Command "${command}" is intentionally blocked by SwapDeck safety policy (no raw credential dump or destructive purge).`,
     );
     this.name = 'ForbiddenCommandError';
   }
@@ -80,6 +78,32 @@ export function buildSwitchArgs(
   return assertAllowedArgs(args);
 }
 
+export function buildForceSwitchArgs(provider: string, accountNumber: number): string[] {
+  if (!provider || provider === 'claude') {
+    return assertAllowedArgs(['switch', String(accountNumber), '--force', '--json']);
+  }
+  return buildSwitchArgs(provider, { accountNumber });
+}
+
+export function buildExportArgs(options: { account?: number | string; full?: boolean } = {}): string[] {
+  const args: string[] = ['export', '-'];
+  if (options.account !== undefined) {
+    args.push('--account', String(options.account));
+  }
+  if (options.full) {
+    args.push('--full');
+  }
+  return assertAllowedArgs(args);
+}
+
+export function buildImportArgs(options: { force?: boolean } = {}): string[] {
+  const args: string[] = ['import', '-'];
+  if (options.force) {
+    args.push('--force');
+  }
+  return assertAllowedArgs(args);
+}
+
 export function buildAddArgs(
   provider: string,
   options: { slot?: number; alias?: string } = {},
@@ -111,7 +135,9 @@ export function buildAddTokenArgs(options: { slot?: number; email?: string } = {
 
 export function buildRemoveArgs(provider: string, target: number | string, assumeYes = true): string[] {
   const args: string[] = [...providerPrefix(provider), 'remove', String(target)];
-  if (assumeYes) {
+  // Top-level Claude `remove` does not accept --yes (it reads [y/N] from stdin);
+  // provider subcommands (`codex`, `agy`, `opencode-ultra`) accept --yes.
+  if (assumeYes && Boolean(provider && provider !== 'claude')) {
     args.push('--yes');
   }
   return assertAllowedArgs(args);

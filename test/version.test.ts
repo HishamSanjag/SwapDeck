@@ -41,7 +41,8 @@ test('classifyCompatibilityTier never guarantees unknown future versions', () =>
   assert.equal(classifyCompatibilityTier(parseVersion('1.8.5'), 'ccswap', 1), 'tested');
   assert.equal(classifyCompatibilityTier(parseVersion('1.9.1'), 'ccswap', 1), 'tested');
   assert.equal(classifyCompatibilityTier(parseVersion('1.10.0'), 'ccswap', 1), 'tested');
-  assert.equal(classifyCompatibilityTier(parseVersion('1.11.0'), 'ccswap', 1), 'forward-unverified');
+  assert.equal(classifyCompatibilityTier(parseVersion('1.11.1'), 'ccswap', 1), 'tested');
+  assert.equal(classifyCompatibilityTier(parseVersion('1.12.0'), 'ccswap', 1), 'forward-unverified');
   assert.equal(classifyCompatibilityTier(parseVersion('2.0.0'), 'ccswap', 2), 'unsupported-schema');
   assert.equal(classifyCompatibilityTier(parseVersion('1.9.1'), 'ccswap', 2), 'unsupported-schema');
   assert.equal(classifyCompatibilityTier(null, 'ccswap', null), 'unknown');

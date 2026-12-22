@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -110,6 +110,24 @@
         "title": "SwapDeck: Open Session...",
         "category": "SwapDeck",
         "icon": "$(play)"
+      },
+      {
+        "command": "ccswap.exportSessions",
+        "title": "SwapDeck: Save / Move Accounts to File...",
+        "category": "SwapDeck",
+        "icon": "$(export)"
+      },
+      {
+        "command": "ccswap.importSessions",
+        "title": "SwapDeck: Load Accounts from File...",
+        "category": "SwapDeck",
+        "icon": "$(import)"
+      },
+      {
+        "command": "ccswap.sendToWsl",
+        "title": "SwapDeck: Move / Copy Accounts to WSL...",
+        "category": "SwapDeck",
+        "icon": "$(terminal-linux)"
       },
       {
         "command": "ccswap.checkUpdate",
@@ -269,6 +287,29 @@
           ],
           "default": "usable-first",
           "description": "Default ordering for accounts in the sidebar when supported by the installed CLI version."
+        },
+        "ccswap.groupOrder": {
+          "type": "array",
+          "scope": "application",
+          "items": {
+            "type": "string",
+            "enum": [
+              "active",
+              "sign-in",
+              "ready",
+              "standby",
+              "attention"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "active",
+            "sign-in",
+            "ready",
+            "standby",
+            "attention"
+          ],
+          "description": "Order of account groups on the Accounts page and Explorer view. You can also drag and drop group headers directly in SwapDeck."
         },
         "ccswap.confirmBeforeSwitch": {
           "type": "boolean",

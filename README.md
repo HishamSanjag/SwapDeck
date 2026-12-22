@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Extension-v1.0.2-4FA67B?labelColor=173F33" alt="Extension v1.0.2" />
+  <img src="https://img.shields.io/badge/Extension-v1.0.4-4FA67B?labelColor=173F33" alt="Extension v1.0.4" />
   <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
   <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
   <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
@@ -93,9 +93,10 @@ Built to work seamlessly with both upstream projects:
 - **Universal `Open ▾` Session Launcher** — Launch **VS Code Tabs** (Claude Code / Codex), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
-- **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Ready**, **Standby**, and **Paused & Attention** groups with self-explanatory options organized into *Session*, *Rotation*, and *Account*.
+- **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
+- **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.2` and your active CLI version (`ccswap v1.10.0` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.0.4` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
@@ -123,7 +124,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension swapdeck-1.0.2.vsix --force
+   code --install-extension swapdeck-1.0.4.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -142,14 +143,17 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | --- | --- |
 | `ccswap.openPanel` | SwapDeck: Open Panel |
 | `ccswap.openSetup` | SwapDeck: Open Setup Guide |
-| `ccswap.refresh` | SwapDeck: Refresh Quotas |
-| `ccswap.addAccount` | SwapDeck: Add Account |
+| `ccswap.refresh` | SwapDeck: Refresh |
+| `ccswap.addAccount` | SwapDeck: Add Account... |
 | `ccswap.switchBest` | SwapDeck: Switch to Best Account |
-| `ccswap.switchAccount` | SwapDeck: Switch Account |
-| `ccswap.openSession` | SwapDeck: Open Session (Tab / Terminal / Desktop) |
+| `ccswap.switchAccount` | SwapDeck: Switch Account... |
+| `ccswap.openSession` | SwapDeck: Open Session... |
+| `ccswap.exportSessions` | SwapDeck: Save / Move Accounts to File... |
+| `ccswap.importSessions` | SwapDeck: Load Accounts from File... |
+| `ccswap.sendToWsl` | SwapDeck: Move / Copy Accounts to WSL... |
 | `ccswap.checkUpdate` | SwapDeck: Check / Update CLI Tool |
-| `ccswap.showDiagnostics` | SwapDeck: Show Version & Compatibility Diagnostics |
-| `ccswap.showOutput` | SwapDeck: Open Output Log |
+| `ccswap.showDiagnostics` | SwapDeck: Show Compatibility Diagnostics |
+| `ccswap.showOutput` | SwapDeck: Show Output Log |
 
 ---
 
@@ -175,6 +179,7 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 | `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
 | `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Config. |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
+| `ccswap.groupOrder` | `["active", "sign-in", "ready", "standby", "attention"]` | application | Order of account groups on the Accounts page and Explorer view (drag group headers to reorder). |
 | `ccswap.confirmBeforeSwitch` | `false` | window | Show a modal confirmation dialog before switching accounts. |
 | `ccswap.showStatusBar` | `true` | window | Show the active account and primary quota in the status bar across projects. |
 | `ccswap.includeTokenStatus` | `false` | window | Pass `--token-status` when listing (diagnostics only; never exposes tokens). |
@@ -185,9 +190,10 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 
 ## Security & Privacy
 
-- **Zero credential reads:** Never accesses `~/.claude/.credentials.json`, `~/.ccswap/`, Keychain, or any secret store.
+- **No background credential reads:** Routine quota and switching operations never access `~/.claude/.credentials.json`, `~/.ccswap/`, Keychain, or any secret store. Explicit user-initiated **Save / Move / Load / Send to WSL** transfers handle local session files on your machine only after confirmation, with optional AES-256-GCM encryption.
 - **No secrets in argv:** `add-token` strictly uses `add-token -` and writes the token over `stdin` only.
-- **Dangerous commands blocked:** `export`, `import`, `opencode-ultra export-cred`, and `purge` are refused by `assertAllowedArgs`.
+- **Encrypted session transfer:** Export/import uses explicit user confirmation, optional AES-256-GCM password-protected `.swapdeck` bundles (`scrypt` + `aes-256-gcm`), and `stdin` piping (no decrypted temp files, no tokens in argv or logs).
+- **Dangerous commands blocked:** `opencode-ultra export-cred` and `purge` remain refused by `assertAllowedArgs`.
 - **Automatic redaction:** Scrubs `sk-ant-...`, `sk-...`, JWTs, Bearer headers, and sensitive JSON/key-value fields from logs and diagnostics.
 - **Safe Webview UI:** Strict nonce-based CSP and pure DOM construction (`document.createElement` + `textContent` + `replaceChildren` — zero `innerHTML`, zero inline `style:`).
 

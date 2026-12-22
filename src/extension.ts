@@ -72,6 +72,15 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('ccswap.openSession', async () => {
       await controller?.openSessionQuickPick();
     }),
+    vscode.commands.registerCommand('ccswap.exportSessions', async () => {
+      await controller?.exportSessionsFlow();
+    }),
+    vscode.commands.registerCommand('ccswap.importSessions', async () => {
+      await controller?.importSessionsFlow();
+    }),
+    vscode.commands.registerCommand('ccswap.sendToWsl', async () => {
+      await controller?.sendToWslFlow();
+    }),
     vscode.commands.registerCommand('ccswap.checkUpdate', async () => {
       await controller?.checkAndUpgradeTool();
     }),

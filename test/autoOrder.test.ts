@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeAutoSwitchQueue } from '../src/core/autoOrder.ts';
+import {
+  DEFAULT_GROUP_ORDER,
+  computeAutoSwitchQueue,
+  normalizeGroupOrder,
+  reorderGroupIds,
+} from '../src/core/autoOrder.ts';
 import type { AccountRow, ProviderSnapshot } from '../src/core/types.ts';
 
 function makeAccount(overrides: Partial<AccountRow> & { number: number }): AccountRow {
@@ -112,4 +117,35 @@ test('computeAutoSwitchQueue (next-available): orders circularly after activeAcc
   );
   assert.equal(queue.items[0].reason, 'next slot');
   assert.equal(queue.items[3].reason, 'next slot · standby');
+});
+
+test('normalizeGroupOrder deduplicates, ignores invalid IDs, and fills missing groups', () => {
+  assert.deepEqual(normalizeGroupOrder(undefined), [...DEFAULT_GROUP_ORDER]);
+  assert.deepEqual(
+    normalizeGroupOrder(['ready', 'invalid', 'ready', 'sign-in']),
+    ['ready', 'sign-in', 'active', 'standby', 'attention'],
+  );
+});
+
+test('reorderGroupIds handles dragging before/after including hidden groups', () => {
+  // User has active, sign-in, ready visible (standby/attention hidden) and drags sign-in after ready.
+  assert.deepEqual(
+    reorderGroupIds(DEFAULT_GROUP_ORDER, 'sign-in', 'ready', 'after'),
+    ['active', 'ready', 'sign-in', 'standby', 'attention'],
+  );
+  // Drag ready before sign-in.
+  assert.deepEqual(
+    reorderGroupIds(DEFAULT_GROUP_ORDER, 'ready', 'sign-in', 'before'),
+    ['active', 'ready', 'sign-in', 'standby', 'attention'],
+  );
+  // Drag attention to the very top before active.
+  assert.deepEqual(
+    reorderGroupIds(DEFAULT_GROUP_ORDER, 'attention', 'active', 'before'),
+    ['attention', 'active', 'sign-in', 'ready', 'standby'],
+  );
+  // Same source & target is a no-op.
+  assert.deepEqual(
+    reorderGroupIds(DEFAULT_GROUP_ORDER, 'ready', 'ready', 'before'),
+    [...DEFAULT_GROUP_ORDER],
+  );
 });

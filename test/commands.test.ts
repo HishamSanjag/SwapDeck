@@ -8,12 +8,16 @@ import {
   buildCodexUsageArgs,
   buildDesktopArgs,
   buildDesktopListArgs,
+  buildExportArgs,
+  buildForceSwitchArgs,
+  buildImportArgs,
   buildListArgs,
   buildMapArgs,
   buildPriorityArgs,
   buildRcArgs,
   buildRedeemResetArgs,
   buildReloginArgs,
+  buildRemoveArgs,
   buildSwitchArgs,
   buildThresholdArgs,
   buildTokensArgs,
@@ -21,12 +25,19 @@ import {
 } from '../src/core/commands.ts';
 import { parseAllowlistedUpgradeCommand, planBackendInstall } from '../src/core/updater.ts';
 
-test('assertAllowedArgs blocks bare invocation and credential-copying/purge commands', () => {
+test('assertAllowedArgs blocks bare invocation and destructive/raw-dump commands', () => {
   assert.throws(() => assertAllowedArgs([]));
-  assert.throws(() => assertAllowedArgs(['export', 'out.json']), ForbiddenCommandError);
-  assert.throws(() => assertAllowedArgs(['import', 'in.json']), ForbiddenCommandError);
   assert.throws(() => assertAllowedArgs(['purge']), ForbiddenCommandError);
   assert.throws(() => assertAllowedArgs(['opencode-ultra', 'export-cred', '1']), ForbiddenCommandError);
+  assert.deepEqual(buildExportArgs(), ['export', '-']);
+  assert.deepEqual(buildExportArgs({ account: 2, full: true }), ['export', '-', '--account', '2', '--full']);
+  assert.deepEqual(buildImportArgs(), ['import', '-']);
+  assert.deepEqual(buildImportArgs({ force: true }), ['import', '-', '--force']);
+  assert.deepEqual(buildForceSwitchArgs('claude', 2), ['switch', '2', '--force', '--json']);
+  assert.deepEqual(buildForceSwitchArgs('codex', 3), ['codex', 'switch', '3', '--json']);
+  assert.deepEqual(buildRemoveArgs('claude', 1), ['remove', '1']);
+  assert.deepEqual(buildRemoveArgs('codex', 1), ['codex', 'remove', '1', '--yes']);
+  assert.deepEqual(buildRemoveArgs('agy', 2), ['agy', 'remove', '2', '--yes']);
 });
 
 test('buildAddTokenArgs strictly passes "-" and never puts token values in argv', () => {

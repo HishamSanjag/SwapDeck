@@ -34,6 +34,8 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
 
 ### Organizing Accounts (`⋯` Menu)
 
+Drag and drop any group header on the **Accounts** tab (or click its hover `↑` / `↓` buttons) to reorder **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** across both views.
+
 Every account card has a **`⋯`** button grouped into three clear sections:
 
 - **Session:** `VS Code Tab`, `Terminal CLI`, `Claude Desktop` / `Codex Desktop`, `Remote Control (rc)`, `Pin Folder` (map the current workspace folder to this account for isolated `run` sessions).
@@ -104,15 +106,25 @@ SwapDeck keeps the panel calm by default:
 
 ---
 
-## 7. Using SwapDeck on Another Device or WSL
+## 7. Moving Sessions to Another Server, Device, or WSL
 
-1. **Install the `.vsix` on the target machine/WSL:**
+1. **Save / Move Accounts (any OS):** Click **`↑ Save / Move`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Save to File…**, click **`⋯ → Save / Move to File`** on any account card, or run `SwapDeck: Save / Move Accounts to File...`.
+   - Choose **All Saved Accounts** (Claude, Codex, Antigravity) or a single provider/account.
+   - Choose **Move to Another Machine (Recommended)** to remove transferred accounts from this machine after the file is saved and verified. This prevents single-use rotating OAuth refresh tokens from conflicting and asking you to re-auth.
+   - Choose **Password-Protected File (`.swapdeck` — Recommended)** for AES-256-GCM password protection, or **Plain JSON (`.json`)**. Plain Claude-only exports can also be imported directly on headless servers via `ccswap import <file> --force`.
+2. **Load Accounts (target server/PC):** Click **`↓ Load File`** in the **Accounts** quick bar, choose **`+ Add → Load from Saved File`**, open **System → Move or Backup Accounts → Load from File…**, or run `SwapDeck: Load Accounts from File...`.
+   - Accepts encrypted `.swapdeck`, plain SwapDeck multi-provider `.json`, and native `ccswap export` `.json` files.
+   - Automatically activates the imported active account, ensures `~/.claude.json` marks onboarding complete when absent, and sets `cli_auth_credentials_store = "file"` at the top of `~/.codex/config.toml` when unset.
+3. **Send Directly to WSL (Windows):** Click **`→ Send to WSL`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Send to WSL…**, click **`⋯ → Send to WSL`** on an account card, or run `SwapDeck: Move / Copy Accounts to WSL...`.
+   - Pick any installed WSL distribution (Docker Desktop internal distros are hidden).
+   - Transfers the bundle over `stdin` directly into that distro — never writing decrypted temp files on disk. Works even if `ccswap` is not installed in WSL yet.
+   - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.
+4. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension swapdeck-1.0.2.vsix --force
+   code --install-extension swapdeck-1.0.4.vsix --force
    ```
-2. **Install or verify the CLI backend** inside that machine/WSL directly from **SwapDeck Setup** or **System → CLI Backend**.
-3. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
-4. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.
+5. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
+6. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.
 
 ---
 

@@ -23,6 +23,7 @@ test('detectCapabilitiesFromHelp accurately differentiates legacy 1.7 vs full 1.
   assert.equal(legacyCaps.map, true);
   assert.equal(legacyCaps.desktop, true);
   assert.equal(legacyCaps.tokens, true);
+  assert.equal(legacyCaps.exportImport, false);
   assert.deepEqual(legacyCaps.switchStrategies, ['best', 'next-available']);
 
   const modernCaps = detectCapabilitiesFromHelp(HELP_V1_9_FULL);
@@ -52,6 +53,7 @@ test('detectCapabilitiesFromHelp ignores prose in options for ccswap 1.10.0', ()
   assert.equal(caps.agy, true);
   assert.equal(caps.opencodeUltra, true);
   assert.equal(caps.relogin, true);
+  assert.equal(caps.exportImport, true);
 });
 
 test('buildCompatibilityGaps reports legacy and Windows self-upgrade gaps honestly', () => {

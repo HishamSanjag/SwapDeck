@@ -1,5 +1,6 @@
 export type QuotaDisplayMode = 'used' | 'remaining' | 'provider';
 export type SortOrder = 'default' | 'usable-first' | 'reset';
+export type AccountGroupId = 'active' | 'sign-in' | 'ready' | 'standby' | 'attention';
 export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
 export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app';
 export type DesktopAppProvider = 'claude' | 'codex' | 'agy';
@@ -348,6 +349,7 @@ export interface CliCapabilities {
   hub: boolean;
   guard: boolean;
   upgrade: boolean;
+  exportImport: boolean;
   codex: boolean;
   codexRedeemReset: boolean;
   agy: boolean;
@@ -420,6 +422,7 @@ export interface ExtensionConfig {
   autoRefreshSeconds: number;
   quotaDisplay: QuotaDisplayMode;
   sortOrder: SortOrder;
+  groupOrder?: AccountGroupId[];
   confirmBeforeSwitch: boolean;
   showStatusBar: boolean;
   includeTokenStatus: boolean;
@@ -465,6 +468,7 @@ export interface AutoSwitchQueue {
 }
 
 export interface SidebarState {
+  platform: NodeJS.Platform;
   showClaudeResetTip: boolean;
   showClaudeSwitchTip: boolean;
   enabledProviders: string[];
@@ -473,6 +477,7 @@ export interface SidebarState {
   selectedProvider: string;
   quotaDisplay: QuotaDisplayMode;
   sortOrder: SortOrder;
+  groupOrder: AccountGroupId[];
   loading: boolean;
   busyAction: string | null;
   binaryMissing: boolean;
@@ -509,6 +514,7 @@ export type WebviewToHostMessage =
   | { type: 'selectTab'; tab: SidebarTab }
   | { type: 'selectProvider'; providerId: string }
   | { type: 'setSortOrder'; sortOrder: SortOrder }
+  | { type: 'setGroupOrder'; groupOrder: AccountGroupId[] }
   | { type: 'dismissClaudeSwitchTip' | 'dismissClaudeResetTip' }
   | { type: 'setQuotaDisplay'; quotaDisplay: QuotaDisplayMode }
   | { type: 'dismissNotice'; id: string }
@@ -558,6 +564,9 @@ export type WebviewToHostMessage =
   | { type: 'openSetupGuide' }
   | { type: 'setEnabledProviders'; providers: string[] }
   | { type: 'finishOnboarding'; providers?: string[] }
+  | { type: 'exportSessions'; provider?: string; accountNumber?: number; label?: string }
+  | { type: 'importSessions' }
+  | { type: 'sendToWsl'; provider?: string; accountNumber?: number; label?: string }
   | { type: 'openSettings' }
   | { type: 'openOutput' };
 

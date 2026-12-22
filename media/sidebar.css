@@ -317,12 +317,73 @@ button.btn.ghost:hover:not(:disabled) {
 }
 
 .busy-bar {
-  font-size: 10.5px;
-  color: var(--info);
-  padding: 3px 7px;
-  border-left: 2px solid var(--info);
-  background: rgba(78, 161, 216, 0.1);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  position: sticky;
+  top: 4px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+  padding: 6px 9px;
+  border: 1px solid rgba(78, 161, 216, 0.65);
+  border-left: 3px solid var(--info);
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.busy-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(78, 161, 216, 0.28);
+  border-top-color: var(--info);
+  flex-shrink: 0;
+  animation: swapdeck-spin 0.75s linear infinite;
+}
+
+.busy-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-btn.is-spinning {
+  animation: swapdeck-spin 0.9s linear infinite;
+}
+
+@keyframes swapdeck-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.quick-transfer-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 4px;
+}
+
+button.btn.transfer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px 5px;
+  font-size: 10px;
+  font-weight: 500;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.btn.transfer-pill:hover:not(:disabled) {
+  border-color: var(--info);
+  background: var(--card-hover);
 }
 
 /* Auto-Switch Control Bar */
@@ -522,10 +583,42 @@ input.input {
 }
 
 /* Account Groups */
+.groups-container.is-reordering-groups {
+  user-select: none;
+  cursor: grabbing;
+}
+
 .group-block {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.group-block.is-dragging {
+  opacity: 0.55;
+}
+
+.group-block.drop-before::before,
+.group-block.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--info);
+  border-radius: 2px;
+  pointer-events: none;
+  box-shadow: 0 0 6px rgba(78, 161, 216, 0.7);
+  z-index: 5;
+}
+
+.group-block.drop-before::before {
+  top: -3px;
+}
+
+.group-block.drop-after::after {
+  bottom: -3px;
 }
 
 .group-header {
@@ -543,6 +636,11 @@ input.input {
   padding: 2px 2px 1px;
   cursor: pointer;
   border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+  touch-action: none;
+}
+
+.group-header.is-draggable {
+  cursor: grab;
 }
 
 .group-header:hover {
@@ -553,6 +651,60 @@ input.input {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.group-drag-grip {
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.55;
+  letter-spacing: -1px;
+}
+
+.group-header:hover .group-drag-grip {
+  opacity: 1;
+  color: var(--info);
+}
+
+.group-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.group-move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.group-header:hover .group-move-btn,
+.group-header:focus-within .group-move-btn,
+.group-move-btn:focus-visible {
+  opacity: 1;
+}
+
+.group-move-btn:hover:not(:disabled) {
+  background: var(--card-hover);
+  border-color: var(--border);
+  color: var(--vscode-foreground);
+}
+
+.group-move-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
 }
 
 .account-list {

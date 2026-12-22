@@ -103,6 +103,7 @@ export function detectCapabilitiesFromHelp(helpText: string): CliCapabilities {
     hub: commands.has('hub'),
     guard: commands.has('guard'),
     upgrade: commands.has('upgrade') || commands.has('update'),
+    exportImport: commands.has('export') && commands.has('import'),
     codex: commands.has('codex'),
     codexRedeemReset: hasWord(helpText, 'redeem-reset') || commands.has('codex'),
     agy: commands.has('agy'),
@@ -137,16 +138,16 @@ export function buildCompatibilityGaps(
     {
       id: 'interactive-auth',
       severity: 'limitation',
-      title: 'Interactive login & session commands require a terminal',
+      title: 'Browser sign-in opens in a VS Code terminal',
       detail:
-        'Browser OAuth flows (login / relogin) and interactive sessions (run) cannot be embedded in a sidebar Webview. Clicking them offers to launch the official CLI command in a VS Code terminal.',
+        'Sign-in pages and live CLI chats open in a VS Code terminal rather than inside the sidebar.',
     },
     {
       id: 'credential-safety-exclusions',
       severity: 'info',
-      title: 'Credential export/import & purge are intentionally excluded',
+      title: 'Full data wipe commands stay blocked',
       detail:
-        'Commands that copy raw credentials (export, import, opencode-ultra export-cred) or wipe all stored data (purge) are blocked by design.',
+        'Commands that wipe all data (purge) or dump raw provider keys stay blocked for safety. Moving accounts always asks confirmation first and supports password locking.',
     },
   ];
 
@@ -154,9 +155,9 @@ export function buildCompatibilityGaps(
     gaps.push({
       id: 'windows-self-upgrade',
       severity: 'warning',
-      title: 'Windows self-upgrade lock behavior',
+      title: 'How CLI updates work on Windows',
       detail:
-        'On Windows, ccswap cannot replace its own running executable. The extension asks the CLI for its recommended uv/pipx upgrade command and runs it only after your explicit confirmation.',
+        'Windows locks running .exe files, so SwapDeck pauses Auto-Switch and updates the CLI through uv or pipx after you confirm.',
     });
     if (capabilities.agy) {
       gaps.push({
@@ -201,7 +202,7 @@ export function buildCompatibilityGaps(
       severity: 'warning',
       title: 'Newer CLI version (unverified)',
       detail:
-        'This version is newer than the tested 1.8–1.9 range. Compatibility with unknown future releases is not guaranteed; new additive JSON fields are ignored safely, and new schema versions fail loudly.',
+        'This version is newer than the tested 1.8–1.11 range. Compatibility with unknown future releases is not guaranteed; new additive JSON fields are ignored safely, and new schema versions fail loudly.',
     });
   }
 
@@ -243,7 +244,7 @@ export async function probeCapabilities(
   }
   if (tier === 'forward-unverified') {
     notices.push(
-      `Version ${versionRaw} is newer than tested versions (1.8–1.9). Run compatibility checks after upgrading.`,
+      `Version ${versionRaw} is newer than tested versions (1.8–1.11). Run compatibility checks after upgrading.`,
     );
   }
 

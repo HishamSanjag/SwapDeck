@@ -250,6 +250,130 @@
     return false;
   }
 
+  const DEFAULT_GROUP_ORDER = ['active', 'sign-in', 'ready', 'standby', 'attention'];
+  let suppressNextGroupClick = false;
+
+  function normalizeGroupOrder(raw) {
+    const out = [];
+    const seen = new Set();
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (DEFAULT_GROUP_ORDER.includes(item) && !seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+      }
+    }
+    for (const id of DEFAULT_GROUP_ORDER) {
+      if (!seen.has(id)) out.push(id);
+    }
+    return out;
+  }
+
+  function reorderGroupList(currentOrder, draggedId, targetId, position) {
+    const normalized = normalizeGroupOrder(currentOrder);
+    if (draggedId === targetId) return normalized;
+    const without = normalized.filter((id) => id !== draggedId);
+    const targetIdx = without.indexOf(targetId);
+    if (targetIdx < 0) return normalized;
+    without.splice(position === 'before' ? targetIdx : targetIdx + 1, 0, draggedId);
+    return without;
+  }
+
+  function commitGroupReorder(draggedId, targetId, position) {
+    const current = normalizeGroupOrder(state?.groupOrder);
+    const next = reorderGroupList(current, draggedId, targetId, position);
+    if (next.join(',') === current.join(',')) return;
+    state.groupOrder = next;
+    render();
+    post({ type: 'setGroupOrder', groupOrder: next });
+  }
+
+  function attachGroupDrag(headerEl, blockEl, groupId) {
+    headerEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('.group-move-btn')) return;
+
+      const startY = e.clientY;
+      let dragging = false;
+      /** @type {string | null} */
+      let dropTargetId = null;
+      /** @type {'before' | 'after'} */
+      let dropPos = 'after';
+      const container = blockEl.parentElement;
+
+      const clearIndicators = () => {
+        if (!container) return;
+        for (const sib of container.querySelectorAll('.group-block')) {
+          sib.classList.remove('drop-before', 'drop-after');
+        }
+      };
+
+      const onMove = (ev) => {
+        if (!dragging && Math.abs(ev.clientY - startY) < 5) return;
+        if (!dragging) {
+          dragging = true;
+          suppressNextGroupClick = true;
+          blockEl.classList.add('is-dragging');
+          container?.classList.add('is-reordering-groups');
+          try {
+            headerEl.setPointerCapture(ev.pointerId);
+          } catch {
+            // Pointer capture is optional.
+          }
+        }
+        ev.preventDefault();
+        if (!container) return;
+
+        const siblings = Array.from(container.querySelectorAll('.group-block[data-group-id]'));
+        clearIndicators();
+        dropTargetId = null;
+
+        let chosen = null;
+        for (const sib of siblings) {
+          const rect = sib.getBoundingClientRect();
+          const mid = rect.top + rect.height / 2;
+          if (ev.clientY < mid) {
+            chosen = { el: sib, id: sib.dataset.groupId, pos: 'before' };
+            break;
+          }
+        }
+        if (!chosen && siblings.length > 0) {
+          const last = siblings[siblings.length - 1];
+          chosen = { el: last, id: last.dataset.groupId, pos: 'after' };
+        }
+        if (chosen && chosen.id && chosen.id !== groupId) {
+          dropTargetId = chosen.id;
+          dropPos = chosen.pos;
+          chosen.el.classList.add(chosen.pos === 'before' ? 'drop-before' : 'drop-after');
+        }
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        clearIndicators();
+        blockEl.classList.remove('is-dragging');
+        container?.classList.remove('is-reordering-groups');
+        if (dragging) {
+          const target = dropTargetId;
+          const pos = dropPos;
+          window.setTimeout(() => {
+            suppressNextGroupClick = false;
+          }, 0);
+          if (target && target !== groupId) {
+            commitGroupReorder(groupId, target, pos);
+          }
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    });
+  }
+
   function groupAccounts(accounts) {
     const active = [];
     const ready = [];
@@ -271,14 +395,15 @@
       }
     }
 
-    const groups = [
-      { id: 'active', label: 'Active', items: active },
-      { id: 'sign-in', label: 'Sign-in required', items: signIn },
-      { id: 'ready', label: 'Ready', items: ready },
-      { id: 'standby', label: 'Standby', items: standby },
-      { id: 'attention', label: 'Paused & Attention', items: attention },
-    ];
-    return groups.filter((g) => g.items.length > 0);
+    const byId = {
+      active: { id: 'active', label: 'Active', items: active },
+      'sign-in': { id: 'sign-in', label: 'Sign-in required', items: signIn },
+      ready: { id: 'ready', label: 'Ready', items: ready },
+      standby: { id: 'standby', label: 'Standby', items: standby },
+      attention: { id: 'attention', label: 'Paused & Attention', items: attention },
+    };
+    const order = normalizeGroupOrder(state?.groupOrder);
+    return order.map((id) => byId[id]).filter((g) => g && g.items.length > 0);
   }
 
   const CONFIG_DESCRIPTIONS = {
@@ -288,10 +413,10 @@
     'autoswitch.threshold7d': 'Override switch-away % for the 7d/weekly window.',
     'autoswitch.intervalSeconds': 'Check usage at least 15 seconds apart.',
     'autoswitch.cooldownSeconds': 'Wait this long before switching again.',
-    'autoswitch.hysteresisPct': 'New account must have this much more headroom before switching.',
+    'autoswitch.hysteresisPct': 'Only switch if the next account has at least this much more free quota.',
     'autoswitch.strategy': 'Choose which available account to use next.',
     'autoswitch.includeApiKeyAccounts': 'Allow switching onto pay-per-token API-key accounts.',
-    'autoswitch.unhealthyTicks': 'Failed checks before an account is marked unhealthy.',
+    'autoswitch.unhealthyTicks': 'How many failed checks in a row before temporarily skipping an account.',
     'autoswitch.model': 'Also switch when these model weekly limits fill (e.g. Fable, all).',
     'autoswitch.modelThresholds': 'Per-model switch thresholds (e.g. Fable=40,Opus=60).',
     'autoswitch.windows': 'Which windows trigger switching: both, 5h, or 7d.',
@@ -305,10 +430,10 @@
     'ui.orgTag': 'Show [org] tag beside accounts when emails overlap.',
     'run.shareHistory': 'Share one chat history across accounts launched with run.',
     'updates.check': 'Check PyPI once daily for newer CLI releases.',
-    'usage.headerProbe': 'Opt-in: 1-token Haiku probe to read setup-token rate limits.',
-    'usage.fableProbe': 'Opt-in: 1-token Fable probe (needs usage.headerProbe).',
+    'usage.headerProbe': 'Send a tiny 1-token Haiku message to check usage on setup-token accounts.',
+    'usage.fableProbe': 'Also check Fable weekly limits with a 1-token message (needs Header Probe on).',
     'usage.resetGrants': 'Check all eligible Claude accounts for free resets and expiry dates up to once every 6 hours. Requires Claude Code. Never spends a reset.',
-    'usage.requestLog': 'Log one metadata line per usage request for 429 debugging.',
+    'usage.requestLog': 'Save a basic log line for each usage check (helpful for troubleshooting rate limits).',
     'history.enabled': 'Record local quota history snapshots for projections.',
     'history.retentionDays': 'Days to keep local usage history files.',
   };
@@ -394,7 +519,7 @@
             })
           : null,
         el('button', {
-          class: 'btn icon-btn',
+          class: `btn icon-btn${state.loading || Boolean(state.busyAction) ? ' is-spinning' : ''}`,
           text: '↻',
           title: 'Refresh accounts and quotas',
           disabled: Boolean(state.loading),
@@ -448,10 +573,48 @@
     }
   }
 
+  function renderBusyBanner() {
+    const text = state.busyAction || (state.loading ? 'Refreshing accounts & usage...' : null);
+    if (!text) return null;
+    return el('div', { class: 'busy-bar', role: 'status', 'aria-live': 'polite' }, [
+      el('span', { class: 'busy-spinner', 'aria-hidden': 'true' }),
+      el('span', { class: 'busy-text', text, title: text }),
+    ]);
+  }
+
+  function renderQuickTransferBar(busy) {
+    return el('div', { class: 'quick-transfer-bar', role: 'group', 'aria-label': 'Move or backup accounts' }, [
+      el('button', {
+        class: 'btn compact transfer-pill',
+        text: '↑ Save / Move',
+        title: 'Save or move signed-in accounts to a file for another server or PC',
+        disabled: busy,
+        onClick: () => post({ type: 'exportSessions' }),
+      }),
+      el('button', {
+        class: 'btn compact transfer-pill',
+        text: '↓ Load File',
+        title: 'Load signed-in accounts from a .swapdeck or .json file',
+        disabled: busy,
+        onClick: () => post({ type: 'importSessions' }),
+      }),
+      state.platform === 'win32'
+        ? el('button', {
+            class: 'btn compact transfer-pill',
+            text: '→ Send to WSL',
+            title: 'Move or copy signed-in accounts straight into one of your WSL Linux setups',
+            disabled: busy,
+            onClick: () => post({ type: 'sendToWsl' }),
+          })
+        : null,
+    ]);
+  }
+
   function renderSingleToast() {
     const nodes = [];
-    if (state.busyAction) {
-      nodes.push(el('div', { class: 'busy-bar', text: state.busyAction }));
+    const busyNode = renderBusyBanner();
+    if (busyNode) {
+      nodes.push(busyNode);
     }
 
     const notices = state.notices || [];
@@ -604,11 +767,7 @@
       ]),
       el('div', {
         class: 'account-sub wrap',
-        text: 'Pick the primary multi-provider ccswap CLI or switch to the original claude-swap (cswap). Installs ask confirmation first.',
-      }),
-      el('div', {
-        class: 'account-sub wrap',
-        text: 'Claude accounts are already shared between ccswap and claude-swap (same local backup store — no credential copying needed). Choose which providers appear under Config.',
+        text: 'Switch between ccswap (Claude, Codex, Antigravity & OpenCode) and the original claude-swap. Both share your saved Claude accounts automatically.',
       }),
       ...items.map((b) =>
         el('div', { class: 'kv-row' }, [
@@ -1621,7 +1780,7 @@
             el('span', { class: 'option-title', text: 'Browser Login (Recommended)' }),
             el('span', {
               class: 'option-desc',
-              text: 'Sign in to another account in terminal without replacing your active login.',
+              text: 'Opens a terminal so you can sign in with your browser without logging out your current account.',
             }),
           ],
         ),
@@ -1631,10 +1790,10 @@
     if (caps.add) {
       const saveDesc =
         target.id === 'codex'
-          ? 'Runs ccswap codex add to save whichever Codex account is signed in right now (run codex login first if needed).'
+          ? 'Saves whichever Codex account is signed in on this computer right now.'
           : target.id === 'agy'
-            ? 'Runs ccswap agy add to save the currently signed-in Antigravity account.'
-            : `Register whichever ${target.label} account is signed in right now.`;
+            ? 'Saves whichever Antigravity account is signed in on this computer right now.'
+            : `Saves whichever ${target.label} account is signed in on this computer right now.`;
       options.push(
         el(
           'button',
@@ -1671,12 +1830,32 @@
             el('span', { class: 'option-title', text: 'Setup-Token or API Key' }),
             el('span', {
               class: 'option-desc',
-              text: 'Paste a sk-ant-... token via masked stdin prompt (never logged).',
+              text: 'Paste a sk-ant-... token or API key (hidden while typing and never logged).',
             }),
           ],
         ),
       );
     }
+
+    options.push(
+      el(
+        'button',
+        {
+          class: 'option-card',
+          onClick: () => {
+            addDrawerOpen = false;
+            post({ type: 'importSessions' });
+          },
+        },
+        [
+          el('span', { class: 'option-title', text: 'Load from Saved File' }),
+          el('span', {
+            class: 'option-desc',
+            text: 'Import a .swapdeck or .json file saved from another machine.',
+          }),
+        ],
+      ),
+    );
 
     const pickerRow =
       addable.length > 1
@@ -2191,6 +2370,38 @@
         ),
       );
     }
+    if (provider.id === 'claude' || provider.id === 'codex' || provider.id === 'agy') {
+      accountActions.push(
+        actionChip(
+          'Save Account to File…',
+          'Save this signed-in account to a file so you can load it on another server or PC',
+          () =>
+            post({
+              type: 'exportSessions',
+              provider: provider.id,
+              accountNumber: account.number,
+              label: displayName,
+            }),
+          { disabled: busy },
+        ),
+      );
+      if (state.platform === 'win32') {
+        accountActions.push(
+          actionChip(
+            'Send Account to WSL…',
+            'Move or copy this signed-in account straight into one of your WSL Linux setups',
+            () =>
+              post({
+                type: 'sendToWsl',
+                provider: provider.id,
+                accountNumber: account.number,
+                label: displayName,
+              }),
+            { disabled: busy },
+          ),
+        );
+      }
+    }
     if (caps.remove) {
       removeAction = actionChip(
         'Remove Account',
@@ -2594,8 +2805,17 @@
     if (!current) {
       const first = getAddableProviders(snapshot, caps)[0];
       return el('div', { class: 'account-list' }, [
+        renderQuickTransferBar(Boolean(state.busyAction)),
         first ? renderAddAccountDrawer(first, caps, snapshot) : null,
-        el('div', { class: 'empty-state', text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Config or switch CLI.' }),
+        el('div', { class: 'empty-state' }, [
+          el('div', { text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Config or switch CLI.' }),
+          el('button', {
+            class: 'btn compact',
+            text: '↓ Load Accounts from File',
+            disabled: Boolean(state.busyAction),
+            onClick: () => post({ type: 'importSessions' }),
+          }),
+        ]),
       ]);
     }
 
@@ -2699,6 +2919,7 @@
     return el('div', { class: 'account-list' }, [
       renderAddAccountDrawer(current, caps, snapshot),
       renderAutoSwitchBar(current, caps),
+      renderQuickTransferBar(Boolean(state.busyAction)),
       providerBar,
       tips,
       current.id === 'agy' && state.compatibility?.platform === 'win32'
@@ -2716,41 +2937,107 @@
       current.accounts.length === 0
         ? el('div', { class: 'empty-state' }, [
             el('div', { text: `No saved accounts for ${current.label}.` }),
-            el('button', {
-              class: 'btn primary compact',
-              text: `+ Add ${current.label} Account`,
-              onClick: () => {
-                addProviderId = current.id;
-                addDrawerOpen = true;
-                render();
-              },
-            }),
+            el('div', { class: 'toolbar-group' }, [
+              el('button', {
+                class: 'btn primary compact',
+                text: `+ Add ${current.label} Account`,
+                onClick: () => {
+                  addProviderId = current.id;
+                  addDrawerOpen = true;
+                  render();
+                },
+              }),
+              el('button', {
+                class: 'btn compact',
+                text: '↓ Load Accounts from File',
+                disabled: Boolean(state.busyAction),
+                onClick: () => post({ type: 'importSessions' }),
+              }),
+            ]),
           ])
         : el(
             'div',
-            { class: 'account-list' },
-            groups.map((group) => {
+            { class: 'account-list groups-container' },
+            groups.map((group, idx) => {
               const gKey = `${current.id}:${group.id}${filtering ? ':resets' : ''}`;
               const isCollapsed = collapsedGroups.has(gKey);
-              return el('div', { class: 'group-block' }, [
-                el(
-                  'button',
-                  {
-                    class: 'group-header',
-                    onClick: () => {
-                      if (isCollapsed) collapsedGroups.delete(gKey);
-                      else collapsedGroups.add(gKey);
-                      render();
-                    },
+              const canReorder = groups.length > 1;
+              const toggleCollapse = () => {
+                if (isCollapsed) collapsedGroups.delete(gKey);
+                else collapsedGroups.add(gKey);
+                render();
+              };
+              const headerEl = el(
+                'div',
+                {
+                  class: `group-header${canReorder ? ' is-draggable' : ''}`,
+                  role: 'button',
+                  tabindex: '0',
+                  'aria-expanded': String(!isCollapsed),
+                  title: canReorder ? 'Click to collapse · Drag up or down to reorder' : 'Click to collapse',
+                  onClick: () => {
+                    if (suppressNextGroupClick) {
+                      suppressNextGroupClick = false;
+                      return;
+                    }
+                    toggleCollapse();
                   },
-                  [
-                    el('span', { class: 'group-header-left' }, [
-                      el('span', { text: isCollapsed ? '▸' : '▾' }),
-                      el('span', { text: group.label }),
-                    ]),
+                  onKeydown: (e) => {
+                    if (e.target !== headerEl) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleCollapse();
+                    }
+                  },
+                },
+                [
+                  el('span', { class: 'group-header-left' }, [
+                    canReorder
+                      ? el('span', {
+                          class: 'group-drag-grip',
+                          'aria-hidden': 'true',
+                          text: '⠿',
+                          title: 'Drag up or down to reorder groups',
+                        })
+                      : null,
+                    el('span', { text: isCollapsed ? '▸' : '▾' }),
+                    el('span', { text: group.label }),
+                  ]),
+                  el('span', { class: 'group-header-right' }, [
+                    canReorder
+                      ? el('button', {
+                          type: 'button',
+                          class: 'group-move-btn',
+                          text: '↑',
+                          title: `Move "${group.label}" group up`,
+                          'aria-label': `Move ${group.label} group up`,
+                          disabled: idx === 0,
+                          onClick: (e) => {
+                            e.stopPropagation();
+                            if (idx > 0) commitGroupReorder(group.id, groups[idx - 1].id, 'before');
+                          },
+                        })
+                      : null,
+                    canReorder
+                      ? el('button', {
+                          type: 'button',
+                          class: 'group-move-btn',
+                          text: '↓',
+                          title: `Move "${group.label}" group down`,
+                          'aria-label': `Move ${group.label} group down`,
+                          disabled: idx === groups.length - 1,
+                          onClick: (e) => {
+                            e.stopPropagation();
+                            if (idx < groups.length - 1) commitGroupReorder(group.id, groups[idx + 1].id, 'after');
+                          },
+                        })
+                      : null,
                     el('span', { class: 'badge', text: String(group.items.length) }),
-                  ],
-                ),
+                  ]),
+                ],
+              );
+              const blockEl = el('div', { class: 'group-block', 'data-group-id': group.id }, [
+                headerEl,
                 !isCollapsed
                   ? el(
                       'div',
@@ -2759,6 +3046,10 @@
                     )
                   : null,
               ]);
+              if (canReorder) {
+                attachGroupDrag(headerEl, blockEl, group.id);
+              }
+              return blockEl;
             }),
           ),
       !filtering && renderResetTimeline(current, caps),
@@ -2867,7 +3158,7 @@
         : [el('div', { class: 'account-sub wrap', text: 'No eligible backup accounts right now.' })]),
       el('div', {
         class: 'account-sub wrap',
-        text: 'Order mirrors autoswitch.strategy (standby ranked last); live cooldown and hysteresis are enforced by ccswap auto.',
+        text: 'Accounts are tried from top to bottom. Standby accounts are saved as a last resort.',
       }),
     ]);
 
@@ -3507,6 +3798,40 @@
           ),
     ]);
 
+    const transferCard = el('div', { class: 'card' }, [
+      el('div', { class: 'account-name', text: 'Move or Backup Accounts' }),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Move your signed-in accounts to another server, PC, or WSL without signing in again.',
+      }),
+      el('div', { class: 'toolbar-group' }, [
+        el('button', {
+          class: 'btn primary compact',
+          text: 'Save to File…',
+          disabled: Boolean(state.busyAction),
+          onClick: () => post({ type: 'exportSessions' }),
+        }),
+        el('button', {
+          class: 'btn compact',
+          text: 'Load from File…',
+          disabled: Boolean(state.busyAction),
+          onClick: () => post({ type: 'importSessions' }),
+        }),
+        state.platform === 'win32'
+          ? el('button', {
+              class: 'btn compact',
+              text: 'Send to WSL…',
+              disabled: Boolean(state.busyAction),
+              onClick: () => post({ type: 'sendToWsl' }),
+            })
+          : null,
+      ]),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Tip: Choose "Move" when sending accounts to another machine so the two machines do not log each other out.',
+      }),
+    ]);
+
     const capItems = compat
       ? [
           ['list', compat.capabilities.list],
@@ -3517,6 +3842,7 @@
           ['relogin', compat.capabilities.relogin],
           ['history', compat.capabilities.history],
           ['config', compat.capabilities.config],
+          ['export/import', compat.capabilities.exportImport],
           ['codex', compat.capabilities.codex],
           ['agy', compat.capabilities.agy],
           ['opencode-ultra', compat.capabilities.opencodeUltra],
@@ -3557,13 +3883,13 @@
     const unclaimedCard =
       state.unclaimed && state.unclaimed.length > 0
         ? el('div', { class: 'card' }, [
-            el('div', { class: 'account-name', text: 'Unclaimed Entries' }),
+            el('div', { class: 'account-name', text: 'Leftover Backup Logins' }),
             ...state.unclaimed.map((u) =>
               el('div', { class: 'kv-row' }, [
                 el('span', { class: 'kv-key', text: u.rawLine }),
                 el('button', {
                   class: 'btn danger compact',
-                  text: 'Drop',
+                  text: 'Delete',
                   onClick: () => post({ type: 'purgeUnclaimed', id: u.id }),
                 }),
               ]),
@@ -3571,7 +3897,7 @@
           ])
         : null;
 
-    return el('div', { class: 'account-list' }, [versionCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
+    return el('div', { class: 'account-list' }, [versionCard, transferCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
   }
 
   function renderCompactExplorerView() {
@@ -3675,8 +4001,9 @@
           )
         : null;
 
-    const statusLine = state.busyAction
-      ? el('div', { class: 'busy-bar', text: state.busyAction })
+    const busyNode = renderBusyBanner();
+    const statusLine = busyNode
+      ? busyNode
       : state.lastError
         ? el('div', { class: 'toast error' }, [
             el('span', { class: 'toast-msg', text: state.lastError, title: state.lastError }),

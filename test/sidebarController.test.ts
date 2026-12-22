@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { CcswapClient } from '../src/core/ccswapClient.ts';
 import type { CliExecResult, CliProcessHandle, CliRunOptions, CliRunner, CliStreamCallbacks } from '../src/core/cliRunner.ts';
+import { decryptSessionBundle, encryptSessionBundle, isEncryptedBundleObject } from '../src/core/sessionTransfer.ts';
+import type { SessionBundle } from '../src/core/sessionTransfer.ts';
 import type {
   DesktopAppProvider,
   ExtensionConfig,
@@ -12,7 +15,7 @@ import type {
 } from '../src/core/types.ts';
 import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../src/host/hostAdapter.ts';
 import { SidebarController } from '../src/host/sidebarController.ts';
-import { HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
+import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
 
 const fixturesDir = join(import.meta.dirname, 'fixtures');
 const v19List = readFileSync(join(fixturesDir, 'list-v1.9-full.json'), 'utf8');
@@ -99,6 +102,9 @@ class MockHost implements HostAdapter {
   async setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void> {
     this.config.quotaDisplay = mode;
   }
+  async setGroupOrder(groupOrder: NonNullable<ExtensionConfig['groupOrder']>): Promise<void> {
+    this.config.groupOrder = groupOrder;
+  }
   async setEnabledProviders(providers: string[]): Promise<void> {
     this.config.enabledProviders = providers;
   }
@@ -116,6 +122,14 @@ class MockHost implements HostAdapter {
   async pickExecutableFile(): Promise<string | undefined> {
     return this.pickedExecutable;
   }
+  pickedSaveFile: string | undefined = undefined;
+  async pickSaveFile(): Promise<string | undefined> {
+    return this.pickedSaveFile;
+  }
+  pickedOpenFile: string | undefined = undefined;
+  async pickOpenFile(): Promise<string | undefined> {
+    return this.pickedOpenFile;
+  }
   ideCaps = { claudeCodeExt: true, codexExt: true };
   getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean } {
     return this.ideCaps;
@@ -131,9 +145,18 @@ class MockHost implements HostAdapter {
   showInfo(): void {}
   showWarning(): void {}
   showError(): void {}
+  progressSteps: string[] = [];
   async confirmModal(message: string): Promise<boolean> {
     this.confirmCalls.push(message);
     return this.confirmResult;
+  }
+  async withProgress<T>(
+    _title: string,
+    task: (report: (message: string) => void) => Promise<T>,
+  ): Promise<T> {
+    return task((message) => {
+      this.progressSteps.push(message);
+    });
   }
   async promptInput(_options: PromptInputOptions): Promise<string | undefined> {
     return this.promptQueue.shift();
@@ -712,5 +735,452 @@ test('quota presets persist and keep the status bar consistent when changing pro
   controller.dispose();
   const reopened = new SidebarController(client, host);
   assert.equal(reopened.getState().quotaDisplay, 'provider');
+  reopened.dispose();
+});
+
+test('exportSessionsFlow saves verified encrypted bundle and removes moved accounts after confirmation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-ctrl-export-'));
+  try {
+    const savePath = join(dir, 'moved.swapdeck');
+    const claudeExport = {
+      version: 1,
+      exportedAt: '2026-12-22T00:00:00Z',
+      exportedFrom: 'windows',
+      activeAccountNumber: 1,
+      accounts: [
+        {
+          number: 1,
+          email: 'primary@acme.dev',
+          organizationUuid: 'org-1',
+          credentials: { claudeAiOauth: { accessToken: 'sk-ant-oat01-secret', refreshToken: 'rt-1' } },
+          config: { oauthAccount: { emailAddress: 'primary@acme.dev' } },
+        },
+      ],
+    };
+
+    const calls: Array<{ args: string[]; stdin?: string }> = [];
+    const runner: CliRunner = {
+      async run(_bin, args, opts) {
+        calls.push({ args, stdin: opts?.stdinText });
+        if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
+        if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
+        if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'export') return { exitCode: 0, stdout: JSON.stringify(claudeExport), stderr: '', timedOut: false };
+        if (args[0] === 'remove') return { exitCode: 0, stdout: 'Removed #1', stderr: '', timedOut: false };
+        return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+      },
+    };
+
+    const host = new MockHost();
+    host.quickPickQueue = ['move', 'encrypted'];
+    host.promptQueue = ['strong-pass-1', 'strong-pass-1'];
+    host.pickedSaveFile = savePath;
+    host.confirmResult = true;
+
+    const client = new CcswapClient({ runner, platform: 'win32' });
+    client.discover = () => ({ path: 'ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, host, {
+      platform: 'win32',
+      storeEnv: { platform: 'win32', homeDir: dir, env: {} },
+    });
+    await controller.refresh();
+    await controller.exportSessionsFlow({ provider: 'claude' });
+
+    const saved = JSON.parse(readFileSync(savePath, 'utf8'));
+    assert.equal(isEncryptedBundleObject(saved), true);
+    const decrypted = decryptSessionBundle(saved, 'strong-pass-1');
+    assert.equal(decrypted.providers.claude?.accounts[0]?.email, 'primary@acme.dev');
+    assert.ok(calls.some((c) => c.args[0] === 'export' && c.args[1] === '-'));
+    assert.ok(calls.some((c) => c.args[0] === 'remove' && c.args[1] === '1'));
+    assert.ok(host.progressSteps.some((s) => /Removing account 1 of 1/i.test(s)));
+    assert.ok(host.progressSteps.some((s) => /Refreshing/i.test(s)));
+    // Ensure secret token never leaked into host logs or notices.
+    assert.equal(host.logs.join(' ').includes('sk-ant-oat01-secret'), false);
+    assert.equal(controller.getState().notices.map((n) => n.message).join(' ').includes('sk-ant-oat01-secret'), false);
+    controller.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('importSessionsFlow decrypts bundle, imports Claude via stdin, force-activates, writes Codex + onboarding', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-ctrl-import-'));
+  try {
+    const bundlePath = join(dir, 'in.swapdeck');
+    const claudeCfgPath = join(dir, '.claude.json');
+    writeFileSync(claudeCfgPath, JSON.stringify({ theme: 'dark' }), 'utf8');
+
+    const bundle: SessionBundle = {
+      format: 'swapdeck-session-bundle',
+      version: 1,
+      exportedAt: '2026-12-22T00:00:00Z',
+      exportedFrom: 'windows',
+      providers: {
+        claude: {
+          version: 1,
+          activeAccountNumber: 1,
+          accounts: [
+            {
+              number: 1,
+              email: 'primary@acme.dev',
+              credentials: { claudeAiOauth: { accessToken: 'sk-ant-oat01-xyz', refreshToken: 'rt-xyz' } },
+              config: { oauthAccount: { emailAddress: 'primary@acme.dev' } },
+            },
+          ],
+        },
+        codex: {
+          activeAccountNumber: 1,
+          accounts: [
+            {
+              number: 1,
+              email: 'codex@acme.dev',
+              accountId: 'acc-123',
+              auth: { tokens: { access_token: 'tok-a', refresh_token: 'tok-r', account_id: 'acc-123' } },
+            },
+          ],
+        },
+      },
+    };
+    writeFileSync(bundlePath, JSON.stringify(encryptSessionBundle(bundle, 'my-secret-pw')), 'utf8');
+
+    const calls: Array<{ args: string[]; stdin?: string }> = [];
+    const runner: CliRunner = {
+      async run(_bin, args, opts) {
+        calls.push({ args, stdin: opts?.stdinText });
+        if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
+        if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
+        if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'import') return { exitCode: 0, stdout: '', stderr: 'Done: 1 imported, 0 overwritten, 0 skipped', timedOut: false };
+        if (args[0] === 'switch') return { exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, switched: true, from: null, to: 1 }), stderr: '', timedOut: false };
+        return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+      },
+    };
+
+    const host = new MockHost();
+    host.pickedOpenFile = bundlePath;
+    host.promptQueue = ['my-secret-pw'];
+    host.quickPickQueue = ['overwrite'];
+    host.confirmResult = true;
+
+    const client = new CcswapClient({ runner, platform: 'linux' });
+    client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, host, {
+      platform: 'linux',
+      storeEnv: { platform: 'linux', homeDir: dir, env: {} },
+    });
+    await controller.refresh();
+    await controller.importSessionsFlow();
+
+    const importCall = calls.find((c) => c.args[0] === 'import');
+    assert.deepEqual(importCall?.args, ['import', '-', '--force']);
+    assert.ok(importCall?.stdin?.includes('rt-xyz'));
+    assert.ok(calls.some((c) => c.args[0] === 'switch' && c.args.includes('--force')));
+    assert.ok(host.progressSteps.some((s) => /Loading Claude Code/i.test(s)));
+    assert.ok(host.progressSteps.some((s) => /Loading Codex/i.test(s)));
+    assert.ok(host.progressSteps.some((s) => /Refreshing/i.test(s)));
+
+    const updatedClaudeCfg = JSON.parse(readFileSync(claudeCfgPath, 'utf8'));
+    assert.equal(updatedClaudeCfg.theme, 'dark');
+    assert.equal(updatedClaudeCfg.hasCompletedOnboarding, true);
+
+    const codexAuth = JSON.parse(readFileSync(join(dir, '.codex', 'auth.json'), 'utf8'));
+    assert.equal(codexAuth.tokens.refresh_token, 'tok-r');
+    assert.match(readFileSync(join(dir, '.codex', 'config.toml'), 'utf8'), /^cli_auth_credentials_store = "file"/);
+    controller.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sendToWslFlow transfers bundle to selected distro and removes Windows accounts only after ok: true', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-ctrl-wsl-'));
+  try {
+    const calls: Array<{ args: string[] }> = [];
+    const runner: CliRunner = {
+      async run(_bin, args) {
+        calls.push({ args });
+        if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
+        if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
+        if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'export') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              version: 1,
+              activeAccountNumber: 1,
+              accounts: [
+                {
+                  number: 1,
+                  email: 'wsl@acme.dev',
+                  credentials: { claudeAiOauth: { accessToken: 'a', refreshToken: 'r' } },
+                  config: { oauthAccount: { emailAddress: 'wsl@acme.dev' } },
+                },
+              ],
+            }),
+            stderr: '',
+            timedOut: false,
+          };
+        }
+        if (args[0] === 'remove') return { exitCode: 0, stdout: 'Removed #1', stderr: '', timedOut: false };
+        return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+      },
+    };
+
+    let sentToDistro: string | null = null;
+    const host = new MockHost();
+    host.quickPickQueue = ['Ubuntu-Work', 'move'];
+    host.confirmResult = true;
+
+    const client = new CcswapClient({ runner, platform: 'win32' });
+    client.discover = () => ({ path: 'ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, host, {
+      platform: 'win32',
+      storeEnv: { platform: 'win32', homeDir: dir, env: {} },
+      listWslDistrosFn: async () => ['Ubuntu-Work', 'Ubuntu-DevOps'],
+      importBundleToWslFn: async (distro) => {
+        sentToDistro = distro;
+        return {
+          ok: true,
+          claude: { imported: 1, overwritten: 0, skipped: 0, activatedSlot: 1, ccswapFound: true },
+          warnings: [],
+        };
+      },
+    });
+    await controller.refresh();
+    await controller.sendToWslFlow({ provider: 'claude' });
+
+    assert.equal(sentToDistro, 'Ubuntu-Work');
+    assert.ok(calls.some((c) => c.args[0] === 'remove' && c.args[1] === '1'));
+    controller.dispose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('exportSessionsFlow in Move mode rotates away when another account remains and clears live credentials when sole account moves', async () => {
+  // Case A: Moving active #1 while #2 remains -> must switch to #2 BEFORE removing #1.
+  const dirA = mkdtempSync(join(tmpdir(), 'swapdeck-move-rotate-'));
+  try {
+    const savePath = join(dirA, 'single.json');
+    const order: string[] = [];
+    const runner: CliRunner = {
+      async run(_bin, args, opts) {
+        if (args[0] === 'switch' || args[0] === 'remove') {
+          order.push(`${args[0]}:${args[1]}:stdin=${(opts?.stdinText ?? '').trim()}`);
+        }
+        if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
+        if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
+        if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'export') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              version: 1,
+              activeAccountNumber: 1,
+              accounts: [
+                {
+                  number: 1,
+                  email: 'primary@acme.dev',
+                  credentials: { claudeAiOauth: { accessToken: 'a', refreshToken: 'r' } },
+                  config: { oauthAccount: { emailAddress: 'primary@acme.dev' } },
+                },
+              ],
+            }),
+            stderr: '',
+            timedOut: false,
+          };
+        }
+        if (args[0] === 'switch') {
+          return { exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, switched: true, from: 1, to: 2 }), stderr: '', timedOut: false };
+        }
+        if (args[0] === 'remove') return { exitCode: 0, stdout: 'Removed Account-1', stderr: '', timedOut: false };
+        return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+      },
+    };
+    const host = new MockHost();
+    host.quickPickQueue = ['move', 'plain'];
+    host.pickedSaveFile = savePath;
+    host.confirmResult = true;
+
+    const client = new CcswapClient({ runner, platform: 'win32' });
+    client.discover = () => ({ path: 'ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, host, {
+      platform: 'win32',
+      storeEnv: { platform: 'win32', homeDir: dirA, env: {} },
+    });
+    await controller.refresh();
+    await controller.exportSessionsFlow({ provider: 'claude', accountNumber: 1, label: 'primary' });
+
+    assert.equal(order[0]?.startsWith('switch:2'), true, `Expected switch to #2 first, got: ${order.join(', ')}`);
+    assert.equal(order[1], 'remove:1:stdin=y', `Expected stdin y confirmation on remove, got: ${order.join(', ')}`);
+    controller.dispose();
+  } finally {
+    rmSync(dirA, { recursive: true, force: true });
+  }
+
+  // Case B: Moving sole Claude account clears live ~/.claude.json oauthAccount and ~/.claude/.credentials.json.
+  const dirB = mkdtempSync(join(tmpdir(), 'swapdeck-move-sole-'));
+  try {
+    const savePath = join(dirB, 'sole.json');
+    const claudeDir = join(dirB, '.claude');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(
+      join(dirB, '.claude.json'),
+      JSON.stringify({ theme: 'light', oauthAccount: { emailAddress: 'sole@acme.dev' } }),
+      'utf8',
+    );
+    writeFileSync(join(claudeDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken: 'rt' } }), 'utf8');
+
+    const soleList = JSON.stringify({
+      schemaVersion: 1,
+      providers: [
+        {
+          id: 'claude',
+          label: 'Claude Code',
+          activeAccountNumber: 1,
+          capabilities: { switch: true, strategies: ['best'], disable: true, standby: true, autoSwitch: true, restartAfterSwitch: false, sessionMode: true },
+          accounts: [
+            { number: 1, email: 'sole@acme.dev', active: true, disabled: false, standby: false, usageStatus: 'ok', windows: [] },
+          ],
+        },
+      ],
+    });
+    const runner: CliRunner = {
+      async run(_bin, args) {
+        if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
+        if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
+        if (args[0] === 'list') return { exitCode: 0, stdout: soleList, stderr: '', timedOut: false };
+        if (args[0] === 'export') {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              version: 1,
+              activeAccountNumber: 1,
+              accounts: [
+                {
+                  number: 1,
+                  email: 'sole@acme.dev',
+                  credentials: { claudeAiOauth: { accessToken: 'a', refreshToken: 'rt' } },
+                  config: { oauthAccount: { emailAddress: 'sole@acme.dev' } },
+                },
+              ],
+            }),
+            stderr: '',
+            timedOut: false,
+          };
+        }
+        if (args[0] === 'remove') return { exitCode: 0, stdout: 'Removed Account-1', stderr: '', timedOut: false };
+        return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+      },
+    };
+    const host = new MockHost();
+    host.quickPickQueue = ['move', 'plain'];
+    host.pickedSaveFile = savePath;
+    host.confirmResult = true;
+
+    const client = new CcswapClient({ runner, platform: 'linux' });
+    client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, host, {
+      platform: 'linux',
+      storeEnv: { platform: 'linux', homeDir: dirB, env: {} },
+    });
+    await controller.refresh();
+    await controller.exportSessionsFlow({ provider: 'claude', accountNumber: 1, label: 'sole' });
+
+    const cfgAfter = JSON.parse(readFileSync(join(dirB, '.claude.json'), 'utf8'));
+    assert.equal(cfgAfter.theme, 'light');
+    assert.equal('oauthAccount' in cfgAfter, false);
+    assert.throws(() => readFileSync(join(claudeDir, '.credentials.json'), 'utf8'));
+    controller.dispose();
+  } finally {
+    rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
+test('checkAndUpgradeTool pauses running Auto-Switch during upgrade and resumes afterward', async () => {
+  const runner = new MockRunner();
+  const host = new MockHost();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+
+  let stoppedBeforeUpgrade = false;
+  const origRun = runner.run.bind(runner);
+  runner.run = async (bin, args, opts) => {
+    if (args[0] === 'upgrade') {
+      stoppedBeforeUpgrade = runner.streamStopped >= 1;
+    }
+    return origRun(bin, args, opts);
+  };
+
+  const controller = new SidebarController(client, host, { platform: 'linux' });
+  await controller.refresh();
+  await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
+  assert.equal(controller.getState().autoSwitch.running, true);
+
+  host.confirmResult = true;
+  await controller.checkAndUpgradeTool();
+
+  assert.equal(stoppedBeforeUpgrade, true, 'Auto-Switch should stop before running upgrade');
+  assert.equal(controller.getState().autoSwitch.running, true, 'Auto-Switch should resume after upgrade');
+  controller.dispose();
+});
+
+test('foreground refresh(true) called during an in-flight background poll is queued and executed', async () => {
+  const host = new MockHost();
+  const runner = new MockRunner();
+  let listCount = 0;
+  let releaseFirstList: (() => void) | null = null;
+  const firstListGate = new Promise<void>((resolve) => {
+    releaseFirstList = resolve;
+  });
+
+  const origRun = runner.run.bind(runner);
+  runner.run = async (bin, args, opts) => {
+    if (args[0] === 'list') {
+      listCount += 1;
+      if (listCount === 2) {
+        await firstListGate;
+      }
+    }
+    return origRun(bin, args, opts);
+  };
+
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host, { platform: 'linux' });
+  await controller.refresh();
+  assert.equal(listCount, 1);
+
+  const bgPromise = controller.refresh(false, true);
+  // Wait a microtask so background refresh enters list().
+  await Promise.resolve();
+  await Promise.resolve();
+  const fgPromise = controller.refresh(true, false);
+
+  releaseFirstList!();
+  await Promise.all([bgPromise, fgPromise]);
+
+  // listCount >= 3 proves the foreground refresh was NOT dropped while bgPromise was running.
+  assert.ok(listCount >= 3, `Expected queued foreground refresh to run, got listCount=${listCount}`);
+  controller.dispose();
+});
+
+test('setGroupOrder normalizes, persists, and survives controller restart', async () => {
+  const host = new MockHost();
+  const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host, { platform: 'linux' });
+
+  await controller.handleMessage({
+    type: 'setGroupOrder',
+    groupOrder: ['active', 'ready', 'sign-in'],
+  });
+  assert.deepEqual(controller.getState().groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
+  assert.deepEqual(host.config.groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
+  controller.dispose();
+
+  const reopened = new SidebarController(client, host, { platform: 'linux' });
+  assert.deepEqual(reopened.getState().groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
   reopened.dispose();
 });

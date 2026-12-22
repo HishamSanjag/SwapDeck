@@ -19,9 +19,12 @@ import {
   buildConfigUnsetArgs,
   buildDesktopArgs,
   buildDesktopListArgs,
+  buildExportArgs,
+  buildForceSwitchArgs,
   buildGuardStatusArgs,
   buildHistoryArgs,
   buildHubStatusArgs,
+  buildImportArgs,
   buildListArgs,
   buildMapArgs,
   buildMoveArgs,
@@ -53,6 +56,8 @@ import {
   parseUnclaimedOutput,
 } from './parser.ts';
 import { redactSecrets } from './redactor.ts';
+import type { SessionBundle } from './sessionTransfer.ts';
+import { importBundleIntoWsl, type WslImportResult } from './wslTransfer.ts';
 import type {
   AiToolStatus,
   AutoEvent,
@@ -213,6 +218,88 @@ export class CcswapClient {
     return parseSwitchOutput(res.stdout);
   }
 
+  async forceSwitchAccount(
+    binary: DetectedBinary,
+    provider: string,
+    accountNumber: number,
+  ): Promise<SwitchResult> {
+    const args = buildForceSwitchArgs(provider, accountNumber);
+    const res = await this.runner.run(binary.path, args);
+    if (res.timedOut) {
+      throw new Error('Switch command timed out.');
+    }
+    if (res.exitCode !== 0) {
+      const env = parseErrorEnvelope(res.stdout, res.stderr);
+      throw new Error(env?.message ?? `Switch failed with exit code ${res.exitCode}.`);
+    }
+    return parseSwitchOutput(res.stdout);
+  }
+
+  /**
+   * Exports Claude accounts as a parsed JSON envelope over stdout.
+   * Never logs stdout because it contains OAuth refresh tokens.
+   */
+  async exportClaudeAccounts(
+    binary: DetectedBinary,
+    options: { account?: number | string; full?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    const args = buildExportArgs(options);
+    const res = await this.runner.run(binary.path, args, { timeoutMs: 30_000 });
+    if (res.timedOut) {
+      throw new Error('Claude session export timed out.');
+    }
+    if (res.exitCode !== 0) {
+      const env = parseErrorEnvelope(res.stdout, res.stderr);
+      throw new Error(redactSecrets(env?.message ?? `Export failed with exit code ${res.exitCode}.`));
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.stdout);
+    } catch {
+      throw new Error('Export did not return valid JSON.');
+    }
+    if (
+      parsed === null ||
+      typeof parsed !== 'object' ||
+      !Array.isArray((parsed as Record<string, unknown>).accounts)
+    ) {
+      throw new Error('Export payload is missing an accounts list.');
+    }
+    return parsed as Record<string, unknown>;
+  }
+
+  /**
+   * Imports a Claude export envelope exclusively via stdin.
+   * Never logs stdin or raw credential material.
+   */
+  async importClaudeAccounts(
+    binary: DetectedBinary,
+    claudeEnvelope: Record<string, unknown>,
+    options: { force?: boolean } = {},
+  ): Promise<string> {
+    const args = buildImportArgs(options);
+    const res = await this.runner.run(binary.path, args, {
+      stdinText: `${JSON.stringify(claudeEnvelope)}\n`,
+      timeoutMs: 30_000,
+    });
+    if (res.timedOut) {
+      throw new Error('Claude session import timed out.');
+    }
+    if (res.exitCode !== 0) {
+      const env = parseErrorEnvelope(res.stdout, res.stderr);
+      throw new Error(redactSecrets(env?.message ?? `Import failed with exit code ${res.exitCode}.`));
+    }
+    return redactSecrets((res.stderr || res.stdout).trim());
+  }
+
+  async importBundleToWsl(
+    distro: string,
+    bundle: SessionBundle,
+    options: { force: boolean; activate: boolean },
+  ): Promise<WslImportResult> {
+    return importBundleIntoWsl(distro, bundle, options, this.runner);
+  }
+
   async addCurrentAccount(
     binary: DetectedBinary,
     provider: string,
@@ -240,7 +327,15 @@ export class CcswapClient {
   }
 
   async removeAccount(binary: DetectedBinary, provider: string, target: number | string): Promise<string> {
-    const stdout = await this.runChecked(binary, buildRemoveArgs(provider, target, true));
+    const isClaude = !provider || provider === 'claude';
+    const stdout = await this.runChecked(
+      binary,
+      buildRemoveArgs(provider, target, true),
+      isClaude ? 'y\n' : undefined,
+    );
+    if (/^cancelled$/im.test(stdout.trim())) {
+      throw new Error('Account removal was cancelled by CLI.');
+    }
     return redactSecrets(stdout.trim());
   }
 
