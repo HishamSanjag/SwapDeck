@@ -239,20 +239,31 @@
 
   /** An open extension keeps the login it started with until the window reloads. */
   function reloadBanner(provider) {
-    const item = (state.ideReload || []).find((p) => p.provider === provider.id);
+    const item = (state.ideReload || []).find((p) => p.provider === provider.id && !p.dismissed);
     if (!item) return null;
     const name = item.provider === 'codex' ? 'Codex' : 'Antigravity';
-    return el('div', { class: 'login-warning', role: 'status' }, [
-      el('strong', { text: `⚠ The open ${name} tab is not on ${item.activeLabel} yet` }),
-      el('button', {
-        class: 'btn primary compact',
-        text: 'Reload Window',
-        title: 'Reload VS Code so the extension picks up the active account',
-        onClick: () => post({ type: 'reloadWindow' }),
-      }),
+    return el('div', { class: 'login-warning reload-note', role: 'status' }, [
       el('span', {
         class: 'login-help',
-        text: `It still uses ${item.loadedLabel || 'the old sign-in'} until VS Code reloads.`,
+        text: `The ${name} tab in this window still uses ${item.loadedLabel || 'the old sign-in'}. It loads its account only when a window opens.`,
+      }),
+      el('button', {
+        class: 'btn primary compact',
+        text: 'Open New Window',
+        title: `Use ${item.activeLabel} in a second window. Everything here keeps running.`,
+        onClick: () => post({ type: 'openNewWindow', provider: item.provider }),
+      }),
+      el('button', {
+        class: 'btn compact',
+        text: 'Reload This Window',
+        title: 'AI chats running in tabs of this window stop',
+        onClick: () => post({ type: 'reloadWindow' }),
+      }),
+      el('button', {
+        class: 'btn compact ghost',
+        text: 'Not now',
+        title: `Keep using ${item.loadedLabel || 'the old sign-in'} here and hide this message`,
+        onClick: () => post({ type: 'dismissReload', provider: item.provider }),
       }),
     ]);
   }
@@ -3032,8 +3043,15 @@
         ? { text: 'Sign-in required', button: 'Re-authenticate', run: () => renewAccount(provider, active) }
         : { text: 'Sign-in required', button: 'Open', run: () => post({ type: 'selectProvider', providerId: provider.id }) };
     }
-    const stale = (state.ideReload || []).find((p) => p.provider === provider.id);
-    if (stale) return { text: 'The VS Code tab is on another account', button: 'Reload Window', run: () => post({ type: 'reloadWindow' }) };
+    const stale = (state.ideReload || []).find((p) => p.provider === provider.id && !p.dismissed);
+    if (stale) {
+      return {
+        text: 'The tab in this window is on another account',
+        button: 'Open New Window',
+        title: `Use ${stale.activeLabel} in a second window. Everything here keeps running.`,
+        run: () => post({ type: 'openNewWindow', provider: provider.id }),
+      };
+    }
     const autoOn = state.autoSwitch?.running && state.autoSwitch.provider === provider.id;
     if ((tightestWindow(active)?.pct ?? 0) >= 90 && !autoOn && provider.capabilities?.switch && caps.switch) {
       const next = provider.accounts

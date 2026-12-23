@@ -93,9 +93,13 @@ Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer 
 | **Antigravity App** | Switches active account if needed and opens the app. |
 | **Antigravity IDE** | Opens the current workspace in the IDE with a separate profile for that account. Sign in once per account. |
 
-### Why Codex Asks to Reload the Window
+### Why the Codex Tab Does Not Switch by Itself
 
-The Codex extension reads its login once, when VS Code starts. After a switch it keeps using the previous account until the window reloads. SwapDeck shows which account the tab is still using, with a **Reload Window** button. Reloading keeps unsaved files but stops running terminals and chats in that window.
+The Codex extension loads its account once, when a VS Code window opens. Claude Code picks up a switch by itself, but Codex has no way to. After a switch, choose one:
+
+- **Open New Window** opens the same folder in a second window, where Codex uses the new account. Everything in the first window keeps running, and its Codex tab stays on the old account.
+- **Reload This Window** restarts Codex here. AI chats running in tabs of this window stop.
+- **Not now** keeps the old account in this window and hides the message.
 
 ### Why Desktop Apps Ask You to Sign In Once
 

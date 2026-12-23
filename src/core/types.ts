@@ -458,6 +458,8 @@ export interface IdeReloadPending {
   activeLabel: string;
   /** Account the open extension is still using, when known. */
   loadedLabel: string | null;
+  /** The person chose to keep working on the old account for now. */
+  dismissed: boolean;
 }
 
 export interface SidebarNotice {
@@ -561,6 +563,7 @@ export type WebviewToHostMessage =
   | { type: 'removeAccount'; provider: string; accountNumber: number; label: string }
   | { type: 'reloginAccount'; provider?: string; accountNumber: number; label: string }
   | { type: 'reloadWindow' }
+  | { type: 'openNewWindow' | 'dismissReload'; provider: ReloadBoundProvider }
   | { type: 'loginAccount'; provider: string }
   | { type: 'runSession'; provider: string; accountNumber: number; label: string }
   | { type: 'warmupAccount'; provider: string; accountNumber: number; label: string }

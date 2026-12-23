@@ -63,9 +63,11 @@ export interface HostAdapter {
   isIdeExtensionActive(provider: ReloadBoundProvider): boolean;
   /** Codex CLI shipped inside the Codex extension, for people without the CLI. */
   getBundledCodexPath(): string | null;
-  /** Non-blocking message with a button that reloads the window. */
-  offerReload(message: string): void;
+  /** Non-blocking message offering a second window or a reload. */
+  offerReload(message: string): Promise<'new-window' | 'reload' | undefined>;
   reloadWindow(): Promise<void>;
+  /** Same folder in a second window, whose extensions start fresh. */
+  openNewWindow(): Promise<void>;
   postMessage(message: HostToWebviewMessage): void;
   showInfo(message: string): void;
   showWarning(message: string): void;

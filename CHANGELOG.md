@@ -16,7 +16,7 @@ This release fixes several ways a saved login could be lost. Update before you u
 
 ### Fixed: wrong account
 
-- The VS Code Codex tab keeps the account it started with until the window reloads. SwapDeck now says which account the tab is using and offers **Reload Window**.
+- The VS Code Codex tab keeps the account it started with until the window reloads. SwapDeck now says which account the tab is using. **Open New Window** uses the new account in a second window while everything in this one keeps running. You can also reload this window or keep the old account for now.
 - SwapDeck checks which account is active before it opens a session. A failed switch no longer opens a session under the wrong name.
 
 ### Added
@@ -34,6 +34,7 @@ This release fixes several ways a saved login could be lost. Update before you u
 - Antigravity shows limits you have not used yet, such as the 5-hour limit for Claude and GPT models, instead of leaving them out.
 - When a limit resets, its bar empties right away and the timer shows `--:--` until the next session starts, instead of keeping the old percentage and a reset time that has passed. Hover any bar for the time left.
 - A sign-in that the CLI is still renewing shows **renewing** instead of **Sign-in required**.
+- Codex free plans show their limit as **24h** instead of **5h**.
 - The sort menu keeps your choice after a restart, and SwapDeck reopens on the AI tool you were viewing.
 - The account list refreshes when a sign-in terminal closes.
 - **Antigravity IDE** opens the IDE. On Windows it started the console program, which showed nothing.

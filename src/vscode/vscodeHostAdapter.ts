@@ -227,11 +227,17 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     }
   }
 
-  offerReload(message: string): void {
-    const action = 'Reload Window';
-    void Promise.resolve(vscode.window.showWarningMessage(redactSecrets(message), action)).then((choice) => {
-      if (choice === action) void this.reloadWindow();
-    });
+  async offerReload(message: string): Promise<'new-window' | 'reload' | undefined> {
+    const choice = await vscode.window.showWarningMessage(redactSecrets(message), 'Open New Window', 'Reload Window');
+    return choice === 'Open New Window' ? 'new-window' : choice === 'Reload Window' ? 'reload' : undefined;
+  }
+
+  async openNewWindow(): Promise<void> {
+    await vscode.commands.executeCommand(
+      vscode.workspace.workspaceFolders?.length
+        ? 'workbench.action.duplicateWorkspaceInNewWindow'
+        : 'workbench.action.newWindow',
+    );
   }
 
   async reloadWindow(): Promise<void> {

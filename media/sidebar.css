@@ -2466,3 +2466,7 @@ body[data-mode='wizard'] #app {
   padding: 0 8px 8px;
   font-size: 12px;
 }
+
+.reload-note {
+  justify-content: flex-start;
+}

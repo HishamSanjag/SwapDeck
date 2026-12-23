@@ -170,8 +170,13 @@ class MockHost implements HostAdapter {
     return this.bundledCodex;
   }
   reloadOffers: string[] = [];
-  offerReload(message: string): void {
+  offerReload(message: string): Promise<'new-window' | 'reload' | undefined> {
     this.reloadOffers.push(message);
+    return Promise.resolve(undefined);
+  }
+  newWindows = 0;
+  async openNewWindow(): Promise<void> {
+    this.newWindows += 1;
   }
   reloads = 0;
   async reloadWindow(): Promise<void> {
@@ -1448,15 +1453,23 @@ test('Codex tab is never opened as an account it is not running on', async () =>
     await s.controller.refresh();
     const open = { type: 'openSession', provider: 'codex', accountNumber: 2, label: 'b', target: 'vscode-chat' } as const;
 
-    s.host.confirmResult = false;
+    s.host.quickPickQueue = [undefined];
     await s.controller.handleMessage(open);
     assert.deepEqual(s.host.openedIdeSessions, []);
-    assert.match(s.host.confirmCalls.at(-1) ?? '', /Reload VS Code/);
+    assert.deepEqual(s.host.quickPickCalls.at(-1)?.values, ['new-window', 'reload']);
     assert.equal(s.controller.getState().ideReload[0].loadedLabel, '#1 a@x.dev');
 
-    s.host.confirmResult = true;
+    s.host.quickPickQueue = ['reload'];
     await s.controller.handleMessage(open);
     assert.equal(s.host.reloads, 1);
+
+    // A second window leaves this one alone, and the choice sticks across polls.
+    s.host.quickPickQueue = ['new-window'];
+    await s.controller.handleMessage(open);
+    assert.deepEqual([s.host.newWindows, s.host.reloads], [1, 1]);
+    await s.controller.refresh(false, true);
+    assert.equal(s.controller.getState().ideReload[0].dismissed, true);
+    assert.deepEqual(s.host.openedIdeSessions, []);
 
     // Going back to the account the extension loaded needs no reload.
     await s.controller.handleMessage({ ...open, accountNumber: 1, label: 'a' });
@@ -1723,6 +1736,23 @@ test('a warm-up shows its timer at once and gives way to the next real reading',
     row.windows[0] = { id: '5h', label: '5h', pct: 1, resetsAt: at(17_000_000), countdown: '4h 43m' };
     await s.controller.refresh();
     assert.equal(five()?.countdown, '4h 43m');
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a 24-hour Codex limit is not called 5h, even near its end', async () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const row = { number: 2, email: 'free@x.dev', active: true, usageFetchedAt: at(0), windows: [{ id: '5h', label: '5h', pct: 0, resetsAt: at(86_000_000) }] };
+  const plus = { number: 1, email: 'plus@x.dev', usageFetchedAt: at(0), windows: [{ id: '5h', label: '5h', pct: 0, resetsAt: at(18_000_000) }] };
+  const s = statefulSetup({ codex: [row, plus] });
+  const labels = () => s.controller.getState().snapshot?.providers.find((p) => p.id === 'codex')?.accounts.map((a) => a.windows[0].label);
+  try {
+    await s.controller.refresh();
+    assert.deepEqual(labels(), ['24h', '5h']);
+    row.windows[0].resetsAt = at(3_600_000);
+    await s.controller.refresh();
+    assert.deepEqual(labels(), ['24h', '5h']);
   } finally {
     s.dispose();
   }

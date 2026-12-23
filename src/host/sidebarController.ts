@@ -117,6 +117,23 @@ export function settleElapsedWindow(window: QuotaWindow, now: number): QuotaWind
   return { ...window, pct: 0, countdown: null, clock: null, aheadOfPace: false, elapsed: true };
 }
 
+const DAY_S = 24 * 60 * 60;
+
+/** ccswap files any short Codex limit under "5h", but free plans have a 24-hour one. */
+export function relabelDailyWindow(account: AccountRow, known: boolean): AccountRow {
+  return {
+    ...account,
+    windows: account.windows.map((w) =>
+      w.id === '5h' && (known || isLongerThanFiveHours(w, account)) ? { ...w, label: '24h', durationS: DAY_S } : w,
+    ),
+  };
+}
+
+function isLongerThanFiveHours(window: QuotaWindow, account: AccountRow): boolean {
+  const readAt = Date.parse(account.usageFetchedAt ?? account.lastGoodFetchedAt ?? '');
+  return Date.parse(window.resetsAt ?? '') - readAt > FIVE_HOURS_MS + 10 * 60_000;
+}
+
 const FIVE_HOURS_MS = 5 * 60 * 60_000;
 // Long enough for the CLI's slowest check of an account that is not in use.
 const WARMUP_ESTIMATE_MS = 20 * 60_000;
@@ -220,6 +237,8 @@ export class SidebarController {
   private readonly ideRenewed = new Set<ReloadBoundProvider>();
   private holdReloadOffer = false;
   private readonly warmedAt = new Map<string, number>();
+  /** Accounts seen with a 24-hour limit; the length cannot be told once it is under 5h. */
+  private readonly dailyLimit = new Set<string>();
   private agyUsageRun: Promise<void> | null = null;
   private autoSwitchStopping: Promise<void> = Promise.resolve();
   private readonly signInDirs = new Set<string>();
@@ -974,7 +993,12 @@ export class SidebarController {
     const expired = new Map<string, number>();
     let providers = snapshot.providers.map((provider) => ({
       ...provider,
-      accounts: provider.accounts.map((row) => {
+      accounts: provider.accounts.map((listed) => {
+        let row = listed;
+        if (provider.id === 'codex') {
+          if (listed.windows.some((w) => w.id === '5h' && isLongerThanFiveHours(w, listed))) this.dailyLimit.add(listed.email);
+          row = relabelDailyWindow(listed, this.dailyLimit.has(listed.email));
+        }
         const account = showWarmedUpWindow(
           { ...row, windows: row.windows.map((w) => settleElapsedWindow(w, now)) },
           this.warmedAt.get(`${provider.id}:${row.email}`),
@@ -1055,16 +1079,41 @@ export class SidebarController {
       const loaded = this.ideLoaded.get(id) ?? { key, label };
       this.ideLoaded.set(id, loaded);
       if (!label || (loaded.key === key && !this.ideRenewed.has(id))) continue;
-      const item = { provider: id, activeLabel: label, loadedLabel: loaded.key === key ? null : loaded.label };
+      const known = this.state.ideReload.find((p) => p.provider === id && p.activeLabel === label);
+      const item = {
+        provider: id,
+        activeLabel: label,
+        loadedLabel: loaded.key === key ? null : loaded.label,
+        dismissed: known?.dismissed ?? false,
+      };
       pending.push(item);
-      const known = this.state.ideReload.some((p) => p.provider === id && p.activeLabel === label);
       if (!known && !this.holdReloadOffer) {
-        this.host.offerReload(
-          `${name} is now set to ${label}, but the open ${name} tab still uses ${item.loadedLabel ?? 'the old sign-in'}. Reload the window to apply it.`,
-        );
+        void this.host
+          .offerReload(
+            `${name} is now set to ${label}, but the open ${name} tab still uses ${item.loadedLabel ?? 'the old sign-in'}. Open a new window to use it without stopping anything here.`,
+          )
+          .then((choice) => this.applyReloadChoice(id, choice));
       }
     }
     this.state = { ...this.state, ideReload: pending };
+  }
+
+  private async applyReloadChoice(
+    provider: ReloadBoundProvider,
+    choice: 'new-window' | 'reload' | 'dismiss' | undefined,
+  ): Promise<void> {
+    if (choice === 'reload') {
+      await this.host.reloadWindow();
+      return;
+    }
+    if (choice === undefined) return;
+    // This window keeps its account on purpose from here on, so stop pointing it out.
+    this.state = {
+      ...this.state,
+      ideReload: this.state.ideReload.map((p) => (p.provider === provider ? { ...p, dismissed: true } : p)),
+    };
+    this.pushState();
+    if (choice === 'new-window') await this.host.openNewWindow();
   }
 
   private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
@@ -1709,15 +1758,29 @@ export class SidebarController {
       }
       const stale = this.state.ideReload.find((p) => p.provider === ideProvider);
       if (stale) {
-        const reload = await this.host.confirmModal(
-          `Reload VS Code to use ${name} as #${accountNumber} (${label})?`,
-          `The account is switched, but the ${name} extension still runs as ${stale.loadedLabel ?? 'the old sign-in'} until the window reloads. Unsaved files are kept. Running terminals and chats in this window stop.`,
-          'Reload Window',
+        const oldLabel = stale.loadedLabel ?? 'the old sign-in';
+        const choice = await this.host.pickQuickItem(
+          [
+            {
+              label: '$(multiple-windows) Open a New Window (Recommended)',
+              description: `${name} starts there as #${accountNumber}`,
+              detail: `Everything in this window keeps running. Its ${name} tab stays on ${oldLabel}.`,
+              value: 'new-window',
+            },
+            {
+              label: '$(refresh) Reload This Window',
+              description: `${name} restarts here as #${accountNumber}`,
+              detail: 'AI chats running in tabs of this window stop. Unsaved files are kept.',
+              value: 'reload',
+            },
+          ],
+          `${name} loads its account only when a window opens`,
+          `Use ${name} as #${accountNumber} (${label})`,
         );
-        if (reload) {
-          await this.host.reloadWindow();
+        if (choice === 'new-window' || choice === 'reload') {
+          await this.applyReloadChoice(stale.provider, choice);
         } else {
-          this.addNotice('warning', `${name} still uses ${stale.loadedLabel ?? 'the old sign-in'} until you reload the window.`);
+          this.addNotice('warning', `The ${name} tab in this window still uses ${oldLabel}.`);
           this.pushState();
         }
         return;
@@ -2601,6 +2664,14 @@ export class SidebarController {
 
       case 'reloadWindow':
         await this.host.reloadWindow();
+        return;
+
+      case 'openNewWindow':
+        await this.applyReloadChoice(msg.provider, 'new-window');
+        return;
+
+      case 'dismissReload':
+        await this.applyReloadChoice(msg.provider, 'dismiss');
         return;
 
       case 'loginAccount': {
