@@ -1702,3 +1702,28 @@ test('a window reload returns to the AI tool that was open', async () => {
     s.dispose();
   }
 });
+
+test('a warm-up shows its timer at once and gives way to the next real reading', async () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const row = {
+    number: 4,
+    email: 'idle@x.dev',
+    usageFetchedAt: at(-120_000),
+    windows: [{ id: '5h', label: '5h', pct: 0 }, { id: '7d', label: '7d', pct: 95, resetsAt: at(7_200_000) }] as Record<string, unknown>[],
+  };
+  const s = statefulSetup({ claude: [{ number: 5, email: 'me@x.dev', active: true }, row] });
+  const five = () => s.controller.getState().snapshot?.providers[0].accounts.find((a) => a.number === 4)?.windows[0];
+  try {
+    await s.controller.refresh();
+    assert.equal(five()?.countdown, null);
+    await s.controller.handleMessage({ type: 'warmupAccount', provider: 'claude', accountNumber: 4, label: 'idle' });
+    assert.match(five()?.countdown ?? '', /^~(5h 0m|4h 59m)$/);
+
+    row.usageFetchedAt = at(1_000);
+    row.windows[0] = { id: '5h', label: '5h', pct: 1, resetsAt: at(17_000_000), countdown: '4h 43m' };
+    await s.controller.refresh();
+    assert.equal(five()?.countdown, '4h 43m');
+  } finally {
+    s.dispose();
+  }
+});

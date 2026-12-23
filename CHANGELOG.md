@@ -26,7 +26,7 @@ This release fixes several ways a saved login could be lost. Update before you u
 - Antigravity works on Windows: save, switch, sign in and see quota. Open an account in the Antigravity app, the VS Code extension or the CLI. The Antigravity IDE keeps its own sign-in, so each account gets its own IDE profile.
 - **All** shows every tool at a glance: the account in use, the limit that will stop it first, and one button when something needs you.
 - Drag accounts into your own order with the grip on each card, or focus it and press ↑ ↓. Choose **My order** in the sort menu to return to it.
-- **Warm up** starts an account's idle 5-hour window with one tiny request (Claude Code and Codex).
+- **Warm up** starts an account's idle 5-hour window with one tiny request (Claude Code and Codex). The timer shows as an estimate (`~4h 59m`) until the next usage check.
 
 ### Improved
 

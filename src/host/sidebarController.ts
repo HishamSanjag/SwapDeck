@@ -117,6 +117,33 @@ export function settleElapsedWindow(window: QuotaWindow, now: number): QuotaWind
   return { ...window, pct: 0, countdown: null, clock: null, aheadOfPace: false, elapsed: true };
 }
 
+const FIVE_HOURS_MS = 5 * 60 * 60_000;
+// Long enough for the CLI's slowest check of an account that is not in use.
+const WARMUP_ESTIMATE_MS = 20 * 60_000;
+
+/**
+ * The CLI re-reads idle accounts only every ten minutes or so. Until it does, shows the
+ * timer a warm-up just started as an estimate instead of the reading from before it.
+ */
+export function showWarmedUpWindow(account: AccountRow, warmedAt: number | undefined, now: number): AccountRow {
+  const readAt = Date.parse(account.usageFetchedAt ?? account.lastGoodFetchedAt ?? '');
+  if (warmedAt === undefined || readAt > warmedAt || now - warmedAt > WARMUP_ESTIMATE_MS) return account;
+  const minutes = Math.max(0, Math.floor((warmedAt + FIVE_HOURS_MS - now) / 60_000));
+  return {
+    ...account,
+    windows: account.windows.map((w) =>
+      w.id === '5h' && !w.pct && (!w.resetsAt || w.elapsed)
+        ? {
+            ...w,
+            elapsed: false,
+            resetsAt: new Date(warmedAt + FIVE_HOURS_MS).toISOString(),
+            countdown: `~${Math.floor(minutes / 60)}h ${minutes % 60}m`,
+          }
+        : w,
+    ),
+  };
+}
+
 /** No usable reading, an old one, or one from before a reset. */
 function needsUsageReading(accounts: AccountRow[], maxAgeMs: number, now = Date.now()): boolean {
   return accounts.some(
@@ -192,6 +219,7 @@ export class SidebarController {
   private readonly ideLoaded = new Map<ReloadBoundProvider, { key: string; label: string | null }>();
   private readonly ideRenewed = new Set<ReloadBoundProvider>();
   private holdReloadOffer = false;
+  private readonly warmedAt = new Map<string, number>();
   private agyUsageRun: Promise<void> | null = null;
   private autoSwitchStopping: Promise<void> = Promise.resolve();
   private readonly signInDirs = new Set<string>();
@@ -947,7 +975,11 @@ export class SidebarController {
     let providers = snapshot.providers.map((provider) => ({
       ...provider,
       accounts: provider.accounts.map((row) => {
-        const account = { ...row, windows: row.windows.map((w) => settleElapsedWindow(w, now)) };
+        const account = showWarmedUpWindow(
+          { ...row, windows: row.windows.map((w) => settleElapsedWindow(w, now)) },
+          this.warmedAt.get(`${provider.id}:${row.email}`),
+          now,
+        );
         if (provider.id === 'codex' && account.usageStatus === 'unavailable' && this.codexDeadLogins.has(account.number)) {
           return { ...account, usageStatus: 'relogin_required' };
         }
@@ -2505,6 +2537,10 @@ export class SidebarController {
             `Starting 5-hour window for #${msg.accountNumber} (${msg.label})...`,
             async (step) => {
               await this.client.warmupAccount(binary, msg.provider, msg.accountNumber);
+              const warmed = this.allProviders
+                .find((p) => p.id === msg.provider)
+                ?.accounts.find((a) => a.number === msg.accountNumber);
+              if (warmed) this.warmedAt.set(`${msg.provider}:${warmed.email}`, Date.now());
               if (msg.provider === 'codex') {
                 step('Fetching updated Codex usage...');
                 try {
@@ -2515,7 +2551,7 @@ export class SidebarController {
               }
               step('Refreshing account quotas...');
               await this.refresh(true);
-              this.addNotice('success', `Warmed up #${msg.accountNumber} (${msg.label}) — 5-hour window started.`);
+              this.addNotice('success', `Warmed up #${msg.accountNumber} (${msg.label}) — 5-hour window started. The exact time appears at the next usage check.`);
             },
           );
         } catch (err) {
