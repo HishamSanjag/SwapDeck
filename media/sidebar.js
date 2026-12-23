@@ -257,6 +257,12 @@
     ]);
   }
 
+  /** Claude names a personal account's organization after its email, which says nothing new. */
+  function organizationLabel(account) {
+    const name = (account.organizationName || '').trim();
+    return name.toLowerCase() === `${account.email}'s organization`.toLowerCase() ? '' : name;
+  }
+
   function usageStamp(account) {
     if (!account.windows?.length) return null;
     const cached = account.windowsSource === 'lastGood' || needsLogin(account);
@@ -2366,7 +2372,8 @@
 
     const subParts = [];
     if (account.alias) subParts.push(account.email);
-    if (account.organizationName) subParts.push(account.organizationName);
+    const organization = organizationLabel(account);
+    if (organization) subParts.push(organization);
     if (account.planType) subParts.push(account.planType);
     if (account.usageError) subParts.push(`err: ${account.usageError}`);
 
@@ -2660,7 +2667,7 @@
       },
       [
         el('div', { class: 'card-top' }, [
-          el('div', { class: 'card-identity', title: `${account.email}${account.organizationName ? ` · ${account.organizationName}` : ''}` }, [
+          el('div', { class: 'card-identity', title: `${account.email}${organization ? ` · ${organization}` : ''}` }, [
             accountGrip(provider, account, group, displayName),
             el('span', { class: `status-dot ${dotClass}` }),
             el('span', { class: 'slot-num', text: `#${account.number}` }),
