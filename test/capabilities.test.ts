@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   detectPackageManager,
@@ -161,4 +163,18 @@ test('discoverBinary splits POSIX PATH independently of the host OS', () => {
   });
   assert.equal(result?.path, '/custom/bin/ccswap');
   assert.equal(result?.source, 'path');
+});
+
+test('the sidebar only checks capabilities the host really sends', () => {
+  const root = join(import.meta.dirname, '..');
+  const ui = readFileSync(join(root, 'media', 'sidebar.js'), 'utf8');
+  const types = readFileSync(join(root, 'src', 'core', 'types.ts'), 'utf8');
+  const fieldsOf = (name: string): string[] => {
+    const body = types.slice(types.indexOf(`export interface ${name} {`));
+    return [...body.slice(0, body.indexOf('\n}')).matchAll(/^\s+(\w+)\??:/gm)].map((m) => m[1]);
+  };
+  const known = new Set([...fieldsOf('CliCapabilities'), ...fieldsOf('ProviderCapabilities')]);
+  const used = [...ui.matchAll(/\b(?:caps|pCaps|capabilities)\??\.(\w+)/g)].map((m) => m[1]);
+  assert.ok(used.length > 20);
+  assert.deepEqual([...new Set(used)].filter((name) => !known.has(name)), []);
 });

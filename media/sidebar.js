@@ -2258,7 +2258,7 @@
   }
 
   function canWarmupAccount(provider, account, caps) {
-    if ((provider.id !== 'claude' && provider.id !== 'codex') || !caps.run) return false;
+    if ((provider.id !== 'claude' && provider.id !== 'codex') || !caps.runSession) return false;
     if (account.disabled || needsLogin(account)) return false;
     const weeklyExhausted = (account.windows || []).some(
       (w) =>
