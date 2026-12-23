@@ -77,7 +77,7 @@ test('buildCompatibilityGaps reports legacy and Windows self-upgrade gaps honest
     modernCaps,
     'win32',
   );
-  assert.ok(modernGaps.map((g) => g.id).includes('windows-agy-unsupported'));
+  assert.ok(modernGaps.map((g) => g.id).includes('windows-agy-native'));
 });
 
 test('discoverBinary prioritizes ccswap over legacy claude-swap and respects configuredPath', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,11 +14,14 @@ import type {
   StatusBarSummary,
 } from '../src/core/types.ts';
 import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../src/host/hostAdapter.ts';
-import { SidebarController } from '../src/host/sidebarController.ts';
+import { AgyWindowsAccounts } from '../src/core/agyLogin.ts';
+import { SidebarController, settleElapsedWindow, terminalCommand } from '../src/host/sidebarController.ts';
+import type { SidebarControllerOptions } from '../src/host/sidebarController.ts';
 import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
 
 const fixturesDir = join(import.meta.dirname, 'fixtures');
-const v19List = readFileSync(join(fixturesDir, 'list-v1.9-full.json'), 'utf8');
+// Fixed fixture dates run out, and a window past its reset is shown differently.
+const v19List = readFileSync(join(fixturesDir, 'list-v1.9-full.json'), 'utf8').replaceAll('"resetsAt": "2026-', '"resetsAt": "2099-');
 
 class MockRunner implements CliRunner {
   calls: Array<{ binaryPath: string; args: string[]; stdin?: string }> = [];
@@ -82,7 +85,14 @@ class MockHost implements HostAdapter {
   confirmResult = true;
   confirmCalls: string[] = [];
   promptQueue: Array<string | undefined> = [];
-  terminals: Array<{ id: string; title: string; command: string; args: string[]; onClosed?: () => void }> = [];
+  terminals: Array<{
+    id: string;
+    title: string;
+    command: string;
+    args: string[];
+    onClosed?: (exitCode?: number) => void;
+    env?: Record<string, string>;
+  }> = [];
   focusedTerminals: string[] = [];
   lastStatusBar: StatusBarSummary | null = null;
   logs: string[] = [];
@@ -104,6 +114,16 @@ class MockHost implements HostAdapter {
   }
   async setGroupOrder(groupOrder: NonNullable<ExtensionConfig['groupOrder']>): Promise<void> {
     this.config.groupOrder = groupOrder;
+  }
+  async setSortOrder(sortOrder: ExtensionConfig['sortOrder']): Promise<void> {
+    this.config.sortOrder = sortOrder;
+  }
+  accountOrder: Record<string, string[]> = {};
+  getAccountOrder(): Record<string, string[]> {
+    return this.accountOrder;
+  }
+  async setAccountOrder(order: Record<string, string[]>): Promise<void> {
+    this.accountOrder = order;
   }
   async setEnabledProviders(providers: string[]): Promise<void> {
     this.config.enabledProviders = providers;
@@ -130,12 +150,28 @@ class MockHost implements HostAdapter {
   async pickOpenFile(): Promise<string | undefined> {
     return this.pickedOpenFile;
   }
-  ideCaps = { claudeCodeExt: true, codexExt: true };
-  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean } {
+  ideCaps = { claudeCodeExt: true, codexExt: true, agyExt: true };
+  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean; agyExt: boolean } {
     return this.ideCaps;
   }
-  openedIdeSessions: Array<'claude' | 'codex'> = [];
-  async openIdeSession(provider: 'claude' | 'codex'): Promise<boolean> {
+  activeExtensions = new Set<string>();
+  isIdeExtensionActive(provider: 'codex' | 'agy'): boolean {
+    return this.activeExtensions.has(provider);
+  }
+  bundledCodex: string | null = null;
+  getBundledCodexPath(): string | null {
+    return this.bundledCodex;
+  }
+  reloadOffers: string[] = [];
+  offerReload(message: string): void {
+    this.reloadOffers.push(message);
+  }
+  reloads = 0;
+  async reloadWindow(): Promise<void> {
+    this.reloads += 1;
+  }
+  openedIdeSessions: Array<'claude' | 'codex' | 'agy'> = [];
+  async openIdeSession(provider: 'claude' | 'codex' | 'agy'): Promise<boolean> {
     this.openedIdeSessions.push(provider);
     return true;
   }
@@ -170,9 +206,15 @@ class MockHost implements HostAdapter {
     }
     return items[0]?.value;
   }
-  runInTerminal(title: string, command: string, args: string[], onClosed?: () => void): string {
+  runInTerminal(
+    title: string,
+    command: string,
+    args: string[],
+    onClosed?: (exitCode?: number) => void,
+    env?: Record<string, string>,
+  ): string {
     const id = `mock-term-${this.terminals.length + 1}`;
-    this.terminals.push({ id, title, command, args, onClosed });
+    this.terminals.push({ id, title, command, args, onClosed, env });
     return id;
   }
   focusTerminal(id: string): void {
@@ -375,11 +417,12 @@ test('addAccountQuickPick lets user choose codex while on claude tab and switche
   await controller.handleMessage({ type: 'ready' });
   assert.equal(controller.getState().selectedProvider, 'claude');
 
-  host.quickPickQueue.push('codex');
+  host.quickPickQueue.push('codex', 'add');
   host.confirmResult = true;
   await controller.addAccountQuickPick();
 
-  assert.equal(host.quickPickCalls.length, 1);
+  assert.equal(host.quickPickCalls.length, 2);
+  assert.deepEqual(host.quickPickCalls[1].values, ['login', 'add']);
   assert.deepEqual(host.quickPickCalls[0].values, ['claude', 'codex']);
   assert.equal(
     runner.calls.some((c) => c.args[0] === 'codex' && c.args[1] === 'add'),
@@ -520,13 +563,13 @@ test('openSession supports VS Code tab switch and interactive desktop path promp
 
   await controller.handleMessage({ type: 'ready' });
 
-  // 1. Open VS Code Codex tab on inactive Codex account #2 -> switches Codex & opens IDE tab.
+  // 1. Open VS Code Codex tab on the active account.
   runner.calls.length = 0;
   await controller.handleMessage({
     type: 'openSession',
     provider: 'codex',
-    accountNumber: 2,
-    label: 'team',
+    accountNumber: 1,
+    label: 'primary',
     target: 'vscode-chat',
   });
   assert.deepEqual(host.openedIdeSessions, ['codex']);
@@ -664,8 +707,9 @@ test('setup persists selected providers and filters account menus across restart
   const visible = () => controller.getState().snapshot?.providers.map((p) => p.id);
   assert.deepEqual(visible(), ['codex']);
   assert.equal(controller.getState().selectedProvider, 'codex');
+  host.quickPickQueue.push('add');
   await controller.addAccountQuickPick();
-  assert.equal(host.quickPickCalls.length, 0);
+  assert.deepEqual(host.quickPickCalls.map((c) => c.values), [['login', 'add']]);
   assert.ok(runner.calls.some((call) => call.args.join(' ') === 'codex add'));
   await controller.handleMessage({ type: 'setEnabledProviders', providers: ['agy', 'codex'] });
   assert.deepEqual(visible(), ['codex', 'agy']);
@@ -765,6 +809,7 @@ test('exportSessionsFlow saves verified encrypted bundle and removes moved accou
         if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
         if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
         if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'switch') return { exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, switched: true, from: 1, to: 2 }), stderr: '', timedOut: false };
         if (args[0] === 'export') return { exitCode: 0, stdout: JSON.stringify(claudeExport), stderr: '', timedOut: false };
         if (args[0] === 'remove') return { exitCode: 0, stdout: 'Removed #1', stderr: '', timedOut: false };
         return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
@@ -822,9 +867,9 @@ test('importSessionsFlow decrypts bundle, imports Claude via stdin, force-activa
           accounts: [
             {
               number: 1,
-              email: 'primary@acme.dev',
+              email: 'alice@example.com',
               credentials: { claudeAiOauth: { accessToken: 'sk-ant-oat01-xyz', refreshToken: 'rt-xyz' } },
-              config: { oauthAccount: { emailAddress: 'primary@acme.dev' } },
+              config: { oauthAccount: { emailAddress: 'alice@example.com' } },
             },
           ],
         },
@@ -902,6 +947,7 @@ test('sendToWslFlow transfers bundle to selected distro and removes Windows acco
         if (args[0] === '--version') return { exitCode: 0, stdout: 'ccswap 1.11.1', stderr: '', timedOut: false };
         if (args[0] === '--help') return { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false };
         if (args[0] === 'list') return { exitCode: 0, stdout: v19List, stderr: '', timedOut: false };
+        if (args[0] === 'switch') return { exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, switched: true, from: 1, to: 2 }), stderr: '', timedOut: false };
         if (args[0] === 'export') {
           return {
             exitCode: 0,
@@ -1240,4 +1286,374 @@ test('warmupAccount runs warmup with progress, fetches Codex usage, refreshes, a
     'Expected success notice after warmup',
   );
   controller.dispose();
+});
+
+interface FakeRow {
+  number: number;
+  email: string;
+  active?: boolean;
+  usageStatus?: string;
+  windows?: unknown[];
+}
+
+/** A CLI whose `list` reflects switches, so tests can check what is really active. */
+function statefulSetup(options: {
+  claude?: FakeRow[];
+  codex?: FakeRow[];
+  agy?: FakeRow[];
+  platform?: NodeJS.Platform;
+  onRun?: (args: string[]) => Partial<CliExecResult> | undefined;
+  controller?: SidebarControllerOptions;
+}) {
+  const rows: Record<string, FakeRow[]> = {
+    claude: options.claude ?? [],
+    codex: options.codex ?? [],
+    agy: options.agy ?? [],
+  };
+  const calls: string[][] = [];
+  const timeouts = new Map<string, number | undefined>();
+  const setActive = (provider: string, number: number) => {
+    for (const row of rows[provider]) row.active = row.number === number;
+  };
+  const runner: CliRunner = {
+    async run(_bin, args, opts) {
+      calls.push(args);
+      timeouts.set(args.join(' '), opts?.timeoutMs);
+      const reply = (stdout: string, extra: Partial<CliExecResult> = {}): CliExecResult => ({
+        exitCode: 0,
+        stdout,
+        stderr: '',
+        timedOut: false,
+        ...extra,
+      });
+      const custom = options.onRun?.(args);
+      if (custom) return reply('', custom);
+      if (args[0] === '--version') return reply('ccswap 1.11.1');
+      if (args[0] === '--help') return reply(HELP_V1_10_CCSWAP);
+      if (args[0] === 'list') {
+        return reply(
+          JSON.stringify({
+            schemaVersion: 1,
+            providers: Object.entries(rows).map(([id, accounts]) => ({
+              id,
+              label: id,
+              schemaVersion: 1,
+              capabilities: { switch: true, strategies: [], disable: true, autoSwitch: id !== 'agy', restartAfterSwitch: id !== 'claude', sessionMode: true },
+              activeAccountNumber: accounts.find((a) => a.active)?.number ?? null,
+              error: id === 'agy' ? 'Native Antigravity switching requires macOS Keychain or an SSH file backend' : null,
+              accounts: accounts.map((a) => ({ usageStatus: 'ok', windows: [], ...a })),
+            })),
+          }),
+        );
+      }
+      const sw = args.indexOf('switch');
+      if (sw === 0 || sw === 1) {
+        setActive(sw === 0 ? 'claude' : args[0], Number(args[sw + 1]));
+        return reply(JSON.stringify({ schemaVersion: 1, switched: true, from: null, to: Number(args[sw + 1]) }));
+      }
+      return reply('ok');
+    },
+  };
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-state-'));
+  const platform = options.platform ?? 'linux';
+  const host = new MockHost();
+  host.config.enabledProviders = ['claude', 'codex', 'agy'];
+  const client = new CcswapClient({ runner, platform });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  client.inspectAiTools = () =>
+    (['claude', 'codex', 'agy'] as const).map((id) => ({ id, name: id, installed: true, path: `/bin/${id}`, installCommand: '' }));
+  const controller = new SidebarController(client, host, {
+    platform,
+    storeEnv: { platform, homeDir: home, env: {} },
+    agyAccounts: null,
+    ...options.controller,
+  });
+  const messages = () => controller.getState().notices.map((n) => `${n.severity}: ${n.message}`);
+  const dispose = () => {
+    controller.dispose();
+    rmSync(home, { recursive: true, force: true });
+  };
+  return { controller, host, calls, timeouts, rows, setActive, home, messages, dispose };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+function fakeCodexAuth(email: string, refresh: string): string {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return JSON.stringify({
+    auth_mode: 'chatgpt',
+    tokens: { id_token: `${b64({})}.${b64({ email })}.s`, access_token: 'at', refresh_token: refresh, account_id: `ws-${email}` },
+    last_refresh: '2026-12-23T00:00:00Z',
+  });
+}
+
+test('re-authenticating the active Claude account signs in live and saves it', async () => {
+  const s = statefulSetup({ claude: [{ number: 1, email: 'me@x.dev', active: true, usageStatus: 'relogin_required' }] });
+  try {
+    await s.controller.refresh();
+    await s.controller.handleMessage({ type: 'reloginAccount', provider: 'claude', accountNumber: 1, label: 'me' });
+    assert.equal(s.host.terminals[0].command, '/bin/claude');
+    assert.deepEqual(s.host.terminals[0].args, ['auth', 'login', '--email', 'me@x.dev']);
+
+    s.host.terminals[0].onClosed?.(undefined);
+    await settle();
+    assert.equal(s.calls.some((c) => c[0] === 'add'), false, 'an abandoned sign-in must not be saved');
+
+    s.host.terminals[0].onClosed?.(0);
+    await settle();
+    assert.ok(s.calls.some((c) => c[0] === 'add'));
+    assert.ok(s.messages().some((m) => m.startsWith('success: Renewed the sign-in for #1')));
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Codex browser login adds an account without touching the live one and cleans up', async () => {
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }] });
+  try {
+    const live = join(s.home, '.codex', 'auth.json');
+    mkdirSync(join(s.home, '.codex'), { recursive: true });
+    writeFileSync(live, fakeCodexAuth('a@x.dev', 'rt-a'));
+    await s.controller.refresh();
+    await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
+    const term = s.host.terminals[0];
+    assert.deepEqual([term.command, term.args], ['/bin/codex', ['login']]);
+    const dir = term.env?.CODEX_HOME ?? '';
+    assert.notEqual(dir, join(s.home, '.codex'));
+    assert.match(readFileSync(join(dir, 'config.toml'), 'utf8'), /"file"/);
+
+    writeFileSync(join(dir, 'auth.json'), fakeCodexAuth('b@x.dev', 'rt-b'));
+    term.onClosed?.(0);
+    await settle();
+    assert.equal(JSON.parse(readFileSync(live, 'utf8')).tokens.refresh_token, 'rt-a');
+    assert.equal(existsSync(dir), false, 'temporary login files must be removed');
+    assert.ok(s.messages().some((m) => m.includes('(b@x.dev)')));
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Codex tab is never opened as an account it is not running on', async () => {
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }] });
+  try {
+    s.host.activeExtensions.add('codex');
+    await s.controller.refresh();
+    const open = { type: 'openSession', provider: 'codex', accountNumber: 2, label: 'b', target: 'vscode-chat' } as const;
+
+    s.host.confirmResult = false;
+    await s.controller.handleMessage(open);
+    assert.deepEqual(s.host.openedIdeSessions, []);
+    assert.match(s.host.confirmCalls.at(-1) ?? '', /Reload VS Code/);
+    assert.equal(s.controller.getState().ideReload[0].loadedLabel, '#1 a@x.dev');
+
+    s.host.confirmResult = true;
+    await s.controller.handleMessage(open);
+    assert.equal(s.host.reloads, 1);
+
+    // Going back to the account the extension loaded needs no reload.
+    await s.controller.handleMessage({ ...open, accountNumber: 1, label: 'a' });
+    assert.deepEqual(s.controller.getState().ideReload, []);
+    assert.deepEqual(s.host.openedIdeSessions, ['codex']);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a failed switch never opens a session under the requested name', async () => {
+  const s = statefulSetup({
+    codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }],
+    onRun: (args) => (args[1] === 'switch' ? { exitCode: 1, stderr: 'Error: login changed; retry' } : undefined),
+  });
+  try {
+    await s.controller.refresh();
+    await s.controller.handleMessage({ type: 'openSession', provider: 'codex', accountNumber: 2, label: 'b', target: 'vscode-chat' });
+    assert.deepEqual(s.host.openedIdeSessions, []);
+    assert.ok(s.messages().some((m) => m.startsWith('error: Switching codex to #2')));
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a switch made elsewhere offers one reload, not one per poll', async () => {
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }] });
+  try {
+    s.host.activeExtensions.add('codex');
+    await s.controller.refresh();
+    s.setActive('codex', 2);
+    await s.controller.refresh(false, true);
+    await s.controller.refresh(false, true);
+    assert.equal(s.host.reloadOffers.length, 1);
+    assert.match(s.host.reloadOffers[0], /#2 b@x\.dev.*#1 a@x\.dev/);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Codex quota checks are throttled, not killed early, and expose dead logins', async () => {
+  const s = statefulSetup({
+    codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev', usageStatus: 'unavailable' }],
+    onRun: (args) =>
+      args[1] === 'usage'
+        ? { stdout: JSON.stringify({ accounts: [{ number: 2, error: "Codex refresh token is expired, revoked, or already used; run 'codex login'" }] }) }
+        : undefined,
+  });
+  try {
+    for (let i = 0; i < 5; i += 1) await s.controller.refresh(false, true);
+    assert.equal(s.calls.filter((c) => c[1] === 'usage').length, 1);
+    const rows = s.controller.getState().snapshot?.providers.find((p) => p.id === 'codex')?.accounts;
+    assert.deepEqual(rows?.map((a) => a.usageStatus), ['ok', 'relogin_required']);
+    for (const [args, ms] of s.timeouts) {
+      if (/^list|usage/.test(args)) assert.ok((ms ?? 0) >= 120_000, `${args} may renew a login and must not be cut short`);
+    }
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a briefly expired token is not reported as a lost login', async (t) => {
+  const s = statefulSetup({ claude: [{ number: 1, email: 'a@x.dev', active: true, usageStatus: 'token_expired' }] });
+  try {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const status = () => s.controller.getState().snapshot?.providers[0].accounts[0].usageStatus;
+    await s.controller.refresh();
+    assert.equal(status(), 'token_expired');
+    t.mock.timers.tick(11 * 60_000);
+    await s.controller.refresh();
+    assert.equal(status(), 'relogin_required');
+  } finally {
+    s.dispose();
+  }
+});
+
+test('loading a Claude file saves the outgoing login instead of forcing over it', async () => {
+  const s = statefulSetup({ claude: [{ number: 1, email: 'old@x.dev', active: true }, { number: 2, email: 'new@x.dev' }] });
+  try {
+    const file = join(s.home, 'in.json');
+    writeFileSync(file, JSON.stringify({ version: 1, activeAccountNumber: 1, accounts: [{ number: 1, email: 'new@x.dev', credentials: {}, config: {} }] }));
+    s.host.pickedOpenFile = file;
+    s.host.quickPickQueue = ['overwrite'];
+    await s.controller.refresh();
+    await s.controller.importSessionsFlow();
+    const switches = s.calls.filter((c) => c[0] === 'switch');
+    assert.deepEqual(switches, [['switch', '2', '--json']]);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Antigravity works on Windows: active account, switch, browser login and quota', async () => {
+  const login = (email: string) =>
+    JSON.stringify({ auth_method: 'consumer', id_token_email: email, token: { access_token: 'a', refresh_token: `rt-${email}` } });
+  const vault = new Map([['gemini:antigravity', login('one@gmail.com')]]);
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-agy-ctl-'));
+  const agy = new AgyWindowsAccounts(
+    { read: async (t) => vault.get(t) ?? null, write: async (t, _u, v) => void vault.set(t, v) },
+    { platform: 'win32', homeDir: home, env: {} },
+  );
+  const s = statefulSetup({
+    platform: 'win32',
+    agy: [{ number: 1, email: 'one@gmail.com', usageStatus: 'unavailable' }, { number: 2, email: 'two@gmail.com', usageStatus: 'unavailable' }],
+    controller: { agyAccounts: agy, detectAgyDesktop: () => null },
+  });
+  try {
+    await s.controller.handleMessage({ type: 'addCurrentAccount', provider: 'agy' });
+    agy.save({ email: 'two@gmail.com', document: JSON.parse(login('two@gmail.com')) });
+    await s.controller.refresh();
+    const section = () => s.controller.getState().snapshot?.providers.find((p) => p.id === 'agy');
+    assert.equal(section()?.error, null);
+    assert.equal(section()?.activeAccountNumber, 1);
+    assert.ok(s.calls.some((c) => c.join(' ') === 'agy usage --json'));
+
+    await s.controller.handleMessage({ type: 'switchAccount', provider: 'agy', accountNumber: 2, label: 'two' });
+    assert.equal(section()?.activeAccountNumber, 2);
+    assert.equal(s.calls.some((c) => c[0] === 'agy' && c[1] === 'switch'), false);
+
+    await s.controller.handleMessage({ type: 'loginAccount', provider: 'agy' });
+    const term = s.host.terminals[0];
+    assert.equal(term.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+    const tokenDir = join(term.env?.USERPROFILE ?? '', '.gemini', 'antigravity-cli');
+    mkdirSync(tokenDir, { recursive: true });
+    writeFileSync(join(tokenDir, 'antigravity-oauth-token'), login('three@gmail.com'));
+    term.onClosed?.(0);
+    await settle();
+    assert.ok(s.messages().some((m) => m.includes('#3 (three@gmail.com)')));
+    assert.equal(JSON.parse(vault.get('gemini:antigravity') ?? '{}').id_token_email, 'two@gmail.com');
+  } finally {
+    s.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('terminalCommand starts npm shims through PowerShell with safe quoting', () => {
+  assert.deepEqual(terminalCommand('C:\\x\\claude.exe', ['login'], 'win32'), { command: 'C:\\x\\claude.exe', args: ['login'] });
+  const shim = terminalCommand("C:\\it's\\codex.cmd", ['login', '--email', "a'b@x.dev"], 'win32');
+  assert.equal(shim.command, 'powershell.exe');
+  assert.equal(shim.args.at(-1), "& 'C:\\it''s\\codex.cmd' 'login' '--email' 'a''b@x.dev'; exit $LASTEXITCODE");
+});
+
+test('a window that reset since its reading stops showing the old usage', async () => {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const s = statefulSetup({
+    claude: [
+      {
+        number: 5,
+        email: 'a@x.dev',
+        active: true,
+        windows: [
+          { id: '5h', label: '5h', pct: 96, resetsAt: past, clock: '12:50' },
+          { id: '7d', label: '7d', pct: 89, resetsAt: future, countdown: '1h' },
+        ],
+      },
+    ],
+  });
+  try {
+    await s.controller.refresh();
+    const [five, week] = s.controller.getState().snapshot?.providers[0].accounts[0].windows ?? [];
+    assert.deepEqual([five.pct, five.elapsed, five.clock], [0, true, null]);
+    assert.deepEqual([week.pct, week.elapsed, week.countdown], [89, undefined, '1h']);
+    assert.match(s.host.lastStatusBar?.text ?? '', / 0% used/);
+    assert.equal(s.host.lastStatusBar?.state, 'ok');
+    assert.equal(settleElapsedWindow({ ...week, resetsAt: null }, Date.now()).pct, 89);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Codex is asked for new usage once a limit resets, and not while readings are good', async () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const window = { id: '5h', label: '5h', pct: 90, resetsAt: at(3_600_000) };
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true, windows: [window] }] });
+  const checks = () => s.calls.filter((c) => c[1] === 'usage').length;
+  try {
+    await s.controller.refresh(false, true);
+    assert.equal(checks(), 0);
+    window.resetsAt = at(-1_000);
+    await s.controller.refresh(false, true);
+    await s.controller.refresh(false, true);
+    assert.equal(checks(), 1);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a dragged account order is saved, survives refresh and slot moves, and puts new accounts last', async () => {
+  const s = statefulSetup({
+    claude: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }, { number: 3, email: 'c@x.dev' }],
+  });
+  const shown = () => s.controller.getState().snapshot?.providers[0].accounts.map((a) => a.email[0]).join('');
+  try {
+    await s.controller.refresh();
+    await s.controller.handleMessage({ type: 'setAccountOrder', provider: 'claude', accountNumbers: [3, 1, 2] });
+    assert.equal(shown(), 'cab');
+    assert.equal(s.host.config.sortOrder, 'custom');
+    s.rows.claude = [{ number: 1, email: 'c@x.dev' }, { number: 2, email: 'b@x.dev' }, { number: 3, email: 'a@x.dev', active: true }, { number: 4, email: 'd@x.dev' }];
+    await s.controller.refresh();
+    assert.equal(shown(), 'cabd');
+    await s.controller.handleMessage({ type: 'setSortOrder', sortOrder: 'default' });
+    assert.equal(shown(), 'cbad');
+    assert.equal(s.host.config.sortOrder, 'default', 'the sort choice must survive a restart');
+  } finally {
+    s.dispose();
+  }
 });

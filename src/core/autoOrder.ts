@@ -216,3 +216,20 @@ export function computeAutoSwitchQueue(
     items,
   };
 }
+
+/** Follows the login, not its slot number, so moving a slot keeps the chosen place. */
+export function accountOrderKey(account: Pick<AccountRow, 'email' | 'organizationName'>): string {
+  return `${account.email.toLowerCase()}|${account.organizationName ?? ''}`;
+}
+
+/** Accounts missing from the saved order (new ones) go last, by slot number. */
+export function applyAccountOrder(accounts: AccountRow[], order: string[] | undefined): AccountRow[] {
+  if (!order?.length) {
+    return accounts;
+  }
+  const place = (account: AccountRow): number => {
+    const index = order.indexOf(accountOrderKey(account));
+    return index < 0 ? order.length : index;
+  };
+  return [...accounts].sort((a, b) => place(a) - place(b) || a.number - b.number);
+}

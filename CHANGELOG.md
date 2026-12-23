@@ -2,6 +2,40 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.1.0]
+
+This release fixes several ways a saved login could be lost. Update before you use **Load File** or **Send to WSL** again.
+
+### Fixed: lost logins
+
+- Two Codex accounts in the same ChatGPT workspace, or one email in two workspaces, no longer overwrite each other during **Load File** or **Send to WSL**.
+- Loading a file saves the newest login of the account in use before it switches. An older file no longer replaces a newer login.
+- SwapDeck gives the CLI time to finish renewing a login. Stopping it early could use up a sign-in without saving its replacement.
+- **Move** keeps an account on this PC when SwapDeck could not switch away from it first.
+- Auto-Switch pauses while accounts are being moved or loaded.
+
+### Fixed: wrong account
+
+- The VS Code Codex tab keeps the account it started with until the window reloads. SwapDeck now says which account the tab is using and offers **Reload Window**.
+- SwapDeck checks which account is active before it opens a session. A failed switch no longer opens a session under the wrong name.
+
+### Added
+
+- **Re-authenticate** works for the active account, and for Codex and Antigravity accounts. Signing in as the wrong account changes nothing.
+- **+ Add → Browser Login** for Codex and Antigravity. The account you use now stays signed in.
+- Antigravity works on Windows: save, switch, sign in and see quota. Open an account in the Antigravity IDE, the VS Code extension or the CLI.
+- Drag accounts into your own order with the grip on each card, or focus it and press ↑ ↓. Choose **My order** in the sort menu to return to it.
+- **Warm up** starts an account's idle 5-hour window with one tiny request (Claude Code and Codex).
+
+### Improved
+
+- Codex quota refreshes by itself instead of staying on old numbers. Accounts that cannot be read are checked every few minutes, not on every poll.
+- When a limit resets, its bar empties right away and the timer shows `--:--` until the next session starts, instead of keeping the old percentage and a reset time that has passed. Hover any bar for the time left.
+- A sign-in that the CLI is still renewing shows **renewing** instead of **Sign-in required**.
+- The sort menu keeps your choice after a restart.
+- The account list refreshes when a sign-in terminal closes.
+- **Antigravity IDE** opens the IDE. On Windows it started the console program, which showed nothing.
+
 ## [1.0.5]
 
 - Simplified Accounts by moving the quick transfer bar to System.

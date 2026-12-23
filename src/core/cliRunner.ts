@@ -36,7 +36,12 @@ export interface CliRunner {
   ): CliProcessHandle;
 }
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
+/**
+ * For commands that may renew a login. Refresh tokens work once, and the CLI allows
+ * 30 s for a single renewal: killing it midway spends the token and loses the login.
+ */
+export const LOGIN_SAFE_TIMEOUT_MS = 180_000;
 const MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 
 function createLineSplitter(onLine: (line: string) => void): {
@@ -105,6 +110,8 @@ export class NodeCliRunner implements CliRunner {
       );
 
       if (child.stdin) {
+        // The CLI may exit before reading its input; the exit code already says why.
+        child.stdin.on('error', () => {});
         if (options.stdinText !== undefined) {
           child.stdin.write(options.stdinText, 'utf8');
         }

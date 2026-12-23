@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import {
+  applyCodexSignIn,
+  dropStaleClaudeAccounts,
+  exportCodexAccounts,
+  importCodexAccounts,
+  clearLiveCodexAuthIfMoved,
+} from '../src/core/sessionTransfer.ts';
+import type { ClaudeExportEnvelope, CodexExportPayload } from '../src/core/sessionTransfer.ts';
+import { WSL_IMPORT_PYTHON_SCRIPT } from '../src/core/wslTransfer.ts';
+
+const WORKSPACE = 'ws-team';
+
+function codexAuth(email: string, accountId: string, refresh: string, lastRefresh: string): Record<string, unknown> {
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return {
+    auth_mode: 'chatgpt',
+    tokens: {
+      id_token: `${b64({ alg: 'none' })}.${b64({ email })}.sig`,
+      access_token: `at-${refresh}`,
+      refresh_token: refresh,
+      account_id: accountId,
+    },
+    last_refresh: lastRefresh,
+  };
+}
+
+function readJson(path: string): any {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+function writeJson(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value), 'utf8');
+}
+
+interface Home {
+  dir: string;
+  store: string;
+  live: string;
+  opts: { platform: NodeJS.Platform; homeDir: string; env: Record<string, string> };
+  seed(accounts: Record<string, { email: string; accountId: string; auth: Record<string, unknown> }>, live?: Record<string, unknown>): void;
+  saved(slot: number): any;
+}
+
+function withHome(fn: (home: Home) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-safety-'));
+  const store = join(dir, '.claude-swap-backup', 'codex');
+  const live = join(dir, '.codex', 'auth.json');
+  try {
+    fn({
+      dir,
+      store,
+      live,
+      opts: { platform: 'win32', homeDir: dir, env: {} },
+      seed(accounts, liveAuth) {
+        const map: Record<string, unknown> = {};
+        for (const [slot, a] of Object.entries(accounts)) {
+          map[slot] = { email: a.email, accountId: a.accountId, usageGeneration: `gen-${slot}` };
+          writeJson(join(store, 'credentials', `account-${slot}.json`), a.auth);
+        }
+        writeJson(join(store, 'sequence.json'), { activeAccountNumber: 1, accounts: map });
+        if (liveAuth) writeJson(live, liveAuth);
+      },
+      saved: (slot) => readJson(join(store, 'credentials', `account-${slot}.json`)),
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const payload = (number: number, email: string, auth: Record<string, unknown>, accountId = WORKSPACE): CodexExportPayload => ({
+  activeAccountNumber: number,
+  accounts: [{ number, email, accountId, auth }],
+});
+
+test('two Codex seats in one ChatGPT workspace never overwrite each other on import', () => {
+  withHome((h) => {
+    const a = codexAuth('a@team.dev', WORKSPACE, 'rt-a', '2026-12-20T00:00:00Z');
+    const b = codexAuth('b@team.dev', WORKSPACE, 'rt-b', '2026-12-21T00:00:00Z');
+    h.seed({ '1': { email: 'a@team.dev', accountId: WORKSPACE, auth: a } }, a);
+    const res = importCodexAccounts(payload(1, 'b@team.dev', b), { ...h.opts, force: true, activate: true });
+    assert.equal(res.imported, 1);
+    assert.equal(res.activatedSlot, 2);
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-a');
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-b');
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-b');
+  });
+});
+
+test('one email with seats in two workspaces keeps two Codex slots', () => {
+  withHome((h) => {
+    const one = codexAuth('a@x.dev', 'ws-1', 'rt-1', '2026-12-20T00:00:00Z');
+    const two = codexAuth('a@x.dev', 'ws-2', 'rt-2', '2026-12-20T00:00:00Z');
+    h.seed({ '1': { email: 'a@x.dev', accountId: 'ws-1', auth: one } }, one);
+    importCodexAccounts(payload(1, 'a@x.dev', two, 'ws-2'), { ...h.opts, force: true, activate: false });
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-1');
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-2');
+  });
+});
+
+test('exporting a Codex seat never picks up a workspace colleague live token', () => {
+  withHome((h) => {
+    const a = codexAuth('a@team.dev', WORKSPACE, 'rt-a', '2026-12-20T00:00:00Z');
+    const b = codexAuth('b@team.dev', WORKSPACE, 'rt-b', '2026-12-21T00:00:00Z');
+    h.seed(
+      {
+        '1': { email: 'a@team.dev', accountId: WORKSPACE, auth: a },
+        '2': { email: 'b@team.dev', accountId: WORKSPACE, auth: b },
+      },
+      b,
+    );
+    const out = exportCodexAccounts({ ...h.opts, accountNumber: 1 });
+    assert.equal((out?.accounts[0].auth.tokens as any).refresh_token, 'rt-a');
+    assert.equal(clearLiveCodexAuthIfMoved(['a@team.dev'], [WORKSPACE], h.opts), false);
+    assert.ok(existsSync(h.live));
+  });
+});
+
+test('activating an imported Codex account first saves the outgoing rotated login', () => {
+  withHome((h) => {
+    const saved = codexAuth('a@x.dev', 'ws-1', 'rt-old', '2026-12-01T00:00:00Z');
+    const rotated = codexAuth('a@x.dev', 'ws-1', 'rt-rotated', '2026-12-20T00:00:00Z');
+    h.seed({ '1': { email: 'a@x.dev', accountId: 'ws-1', auth: saved } }, rotated);
+    const b = codexAuth('b@x.dev', 'ws-2', 'rt-b', '2026-12-21T00:00:00Z');
+    importCodexAccounts(payload(2, 'b@x.dev', b, 'ws-2'), { ...h.opts, force: true, activate: true });
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-rotated');
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-b');
+  });
+});
+
+test('activating an import keeps a signed-in Codex account that was never saved', () => {
+  withHome((h) => {
+    writeJson(h.live, codexAuth('me@x.dev', 'ws-9', 'rt-unsaved', '2026-12-20T00:00:00Z'));
+    const b = codexAuth('b@x.dev', 'ws-2', 'rt-b', '2026-12-21T00:00:00Z');
+    const res = importCodexAccounts(payload(1, 'b@x.dev', b, 'ws-2'), { ...h.opts, force: true, activate: true });
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-b');
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-unsaved');
+    assert.ok(res.warnings.some((w) => w.includes('me@x.dev')));
+  });
+});
+
+test('an older file never replaces a newer Codex login', () => {
+  withHome((h) => {
+    const current = codexAuth('a@x.dev', 'ws-1', 'rt-new', '2026-12-20T00:00:00Z');
+    h.seed({ '1': { email: 'a@x.dev', accountId: 'ws-1', auth: current } }, current);
+    const stale = codexAuth('a@x.dev', 'ws-1', 'rt-stale', '2026-11-01T00:00:00Z');
+    const res = importCodexAccounts(payload(1, 'a@x.dev', stale, 'ws-1'), { ...h.opts, force: true, activate: true });
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-new');
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-new');
+    assert.equal(res.skipped, 1);
+  });
+});
+
+test('applyCodexSignIn renews the right slot, refuses the wrong account and adds new ones quietly', () => {
+  withHome((h) => {
+    const a = codexAuth('a@x.dev', 'ws-1', 'rt-a', '2026-12-20T00:00:00Z');
+    const b = codexAuth('b@x.dev', 'ws-2', 'rt-dead', '2026-12-20T00:00:00Z');
+    h.seed({ '1': { email: 'a@x.dev', accountId: 'ws-1', auth: a }, '2': { email: 'b@x.dev', accountId: 'ws-2', auth: b } }, a);
+
+    const wrong = codexAuth('c@x.dev', 'ws-3', 'rt-c', '2026-12-22T00:00:00Z');
+    assert.throws(() => applyCodexSignIn(wrong, { ...h.opts, expectedNumber: 2 }), /c@x\.dev.*b@x\.dev/);
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-dead');
+
+    const inactive = applyCodexSignIn(codexAuth('b@x.dev', 'ws-2', 'rt-b2', '2026-12-22T00:00:00Z'), { ...h.opts, expectedNumber: 2 });
+    assert.deepEqual([inactive.number, inactive.activated], [2, false]);
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-b2');
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-a');
+
+    const active = applyCodexSignIn(codexAuth('a@x.dev', 'ws-1', 'rt-a2', '2026-12-22T00:00:00Z'), { ...h.opts, expectedNumber: 1 });
+    assert.deepEqual([active.number, active.activated], [1, true]);
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-a2');
+
+    const added = applyCodexSignIn(wrong, h.opts);
+    assert.deepEqual([added.number, added.activated], [3, false]);
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-a2');
+  });
+});
+
+test('dropStaleClaudeAccounts keeps a newer local Claude login', () => {
+  withHome((h) => {
+    writeJson(join(h.dir, '.claude.json'), { oauthAccount: { emailAddress: 'c@x.dev', organizationUuid: 'org-1' } });
+    writeJson(join(h.dir, '.claude', '.credentials.json'), { claudeAiOauth: { expiresAt: 2_000, refreshToken: 'rt-live' } });
+    const account = (email: string, expiresAt: number) => ({
+      number: 1,
+      email,
+      organizationUuid: 'org-1',
+      credentials: { claudeAiOauth: { expiresAt, refreshToken: 'rt-file' } },
+      config: {},
+    });
+    const envelope: ClaudeExportEnvelope = { version: 1, accounts: [account('c@x.dev', 1_000), account('d@x.dev', 1_000)] };
+    const res = dropStaleClaudeAccounts(envelope, h.opts);
+    assert.deepEqual(res.envelope.accounts.map((a) => a.email), ['d@x.dev']);
+    assert.deepEqual(res.kept, ['c@x.dev']);
+    const fresh = dropStaleClaudeAccounts({ version: 1, accounts: [account('c@x.dev', 3_000)] }, h.opts);
+    assert.equal(fresh.envelope.accounts.length, 1);
+  });
+});
+
+test('WSL import follows the same Codex login safety rules', (t) => {
+  let python = '';
+  for (const cmd of ['python3', 'python']) {
+    try {
+      python = execFileSync(cmd, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (python) break;
+    } catch {
+      continue;
+    }
+  }
+  if (!python) {
+    t.skip('python not installed');
+    return;
+  }
+  withHome((h) => {
+    const store = join(h.dir, 'data', 'claude-swap', 'codex');
+    const slot = (n: number) => readJson(join(store, 'credentials', `account-${n}.json`)).tokens.refresh_token;
+    writeJson(join(store, 'sequence.json'), { activeAccountNumber: 1, accounts: { '1': { email: 'a@team.dev', accountId: WORKSPACE } } });
+    writeJson(join(store, 'credentials', 'account-1.json'), codexAuth('a@team.dev', WORKSPACE, 'rt-old', '2026-12-01T00:00:00Z'));
+    writeJson(h.live, codexAuth('a@team.dev', WORKSPACE, 'rt-rotated', '2026-12-20T00:00:00Z'));
+    const run = (codex: CodexExportPayload) =>
+      JSON.parse(
+        execFileSync(python, ['-c', WSL_IMPORT_PYTHON_SCRIPT], {
+          input: JSON.stringify({ bundle: { providers: { codex } }, force: true, activate: true }),
+          encoding: 'utf8',
+          env: { ...process.env, HOME: h.dir, USERPROFILE: h.dir, XDG_DATA_HOME: join(h.dir, 'data'), CODEX_HOME: join(h.dir, '.codex'), PATH: '' },
+        }),
+      );
+    const b = run(payload(1, 'b@team.dev', codexAuth('b@team.dev', WORKSPACE, 'rt-b', '2026-12-21T00:00:00Z')));
+    assert.equal(b.ok, true);
+    assert.equal(b.codex.activatedSlot, 2);
+    assert.deepEqual([slot(1), slot(2)], ['rt-rotated', 'rt-b']);
+    run(payload(1, 'a@team.dev', codexAuth('a@team.dev', WORKSPACE, 'rt-stale', '2026-11-01T00:00:00Z')));
+    assert.equal(slot(1), 'rt-rotated');
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-rotated');
+  });
+});

@@ -76,14 +76,26 @@ test('detectClaudeDesktop, detectCodexDesktop, and detectAgyDesktop resolve inst
     { kind: 'msix', path: msixCodex },
   );
 
-  const agyBin = path.join('C:\\Users\\dev\\AppData\\Local', 'agy', 'bin', 'agy.exe');
+  const agyCli = path.join('C:\\Users\\dev\\AppData\\Local', 'agy', 'bin', 'agy.exe');
+  const agyIde = path.join('C:\\Users\\dev\\AppData\\Local', 'Programs', 'Antigravity IDE', 'Antigravity IDE.exe');
   assert.deepEqual(
     detectAgyDesktop({
       platform: 'win32',
       env: { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
-      existsSync: (p) => p === agyBin,
+      // An old saved path may still name the console program.
+      configuredPath: agyCli,
+      existsSync: (p) => p === agyCli || p === agyIde,
     }),
-    { kind: 'cli-app', path: agyBin },
+    { kind: 'desktop-app', path: agyIde },
+  );
+  assert.equal(
+    detectAgyDesktop({
+      platform: 'win32',
+      env: { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
+      existsSync: (p) => p === agyCli,
+    }),
+    null,
+    'the agy console program must never be opened as a window',
   );
 
   assert.equal(

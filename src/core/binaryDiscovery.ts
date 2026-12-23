@@ -158,6 +158,19 @@ export function isForeignOsPath(targetPath: string, platform: NodeJS.Platform = 
   return /^[a-zA-Z]:[\\/]/.test(trimmed);
 }
 
+function extraAgyDirs(
+  platform: NodeJS.Platform,
+  homeDir: string,
+  env: Record<string, string | undefined>,
+): string[] {
+  const { join } = pathsFor(platform);
+  const dirs = [join(homeDir, '.gemini', 'bin')];
+  if (platform === 'win32') {
+    dirs.unshift(join(env.LOCALAPPDATA ?? join(homeDir, 'AppData', 'Local'), 'agy', 'bin'));
+  }
+  return dirs;
+}
+
 export function discoverAiTools(options: DiscoverBinaryOptions = {}): AiToolStatus[] {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -190,6 +203,9 @@ export function discoverAiTools(options: DiscoverBinaryOptions = {}): AiToolStat
 
   const claudePath = findOne('claude');
   const codexPath = findOne('codex');
+  // The VS Code extension brings its own copy under ~/.gemini/bin.
+  extraAgyDirs(platform, homeDir, env).forEach((dir) => allDirs.push(dir));
+  const agyPath = findOne('agy');
 
   return [
     {
@@ -208,6 +224,16 @@ export function discoverAiTools(options: DiscoverBinaryOptions = {}): AiToolStat
       installed: codexPath !== null,
       path: codexPath,
       installCommand: 'npm install -g @openai/codex',
+    },
+    {
+      id: 'agy',
+      name: 'Antigravity CLI',
+      installed: agyPath !== null,
+      path: agyPath,
+      installCommand:
+        platform === 'win32'
+          ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+          : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
     },
   ];
 }

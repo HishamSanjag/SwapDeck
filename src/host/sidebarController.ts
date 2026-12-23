@@ -1,6 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { agySignInEnv, readAgySignIn } from '../core/agyLogin.ts';
+import type { AgyWindowsAccounts } from '../core/agyLogin.ts';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
-import { computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
+import { accountOrderKey, applyAccountOrder, computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
 import type { CcswapClient } from '../core/ccswapClient.ts';
 import type { CliProcessHandle } from '../core/cliRunner.ts';
 import { buildLoginArgs, buildRcArgs, buildReloginArgs, buildRunSessionArgs } from '../core/commands.ts';
@@ -17,19 +21,24 @@ import {
 } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import {
+  applyCodexSignIn,
   atomicWritePrivateFile,
   clearLiveClaudeCredentialsIfMoved,
   clearLiveCodexAuthIfMoved,
   decryptSessionBundle,
+  dropStaleClaudeAccounts,
   encryptSessionBundle,
   ensureClaudeOnboardingComplete,
+  ensureCodexFileStoreConfig,
   exportAgyAccounts,
   exportCodexAccounts,
   importAgyAccounts,
   importCodexAccounts,
   isEncryptedBundleObject,
+  isLiveCodexTokenExpired,
   normalizeImportedBundle,
   platformTag,
+  readCodexSignIn,
   summarizeSessionBundle,
 } from '../core/sessionTransfer.ts';
 import type {
@@ -41,21 +50,76 @@ import { listWslDistros } from '../core/wslTransfer.ts';
 import type { WslImportResult } from '../core/wslTransfer.ts';
 import type {
   AutoSwitchLiveState,
+  AccountRow,
+  AiToolId,
   AvailableSessionLaunchers,
   DesktopAppProvider,
   DetectedBinary,
+  IdeReloadPending,
+  ListSnapshot,
+  QuotaWindow,
+  ReloadBoundProvider,
   SessionLaunchTarget,
   SidebarNotice,
   SidebarState,
   SidebarTab,
   SortOrder,
   StatusBarSummary,
+  SwitchResult,
   WebviewToHostMessage,
 } from '../core/types.ts';
 import type { HostAdapter, QuickPickOption } from './hostAdapter.ts';
 
 const MAX_NOTICES = 10;
+// `codex usage` and `agy usage` contact the server for every saved account.
+const USAGE_FETCH_GAP_MS = 30_000;
+const USAGE_FETCH_BACKGROUND_GAP_MS = 5 * 60_000;
+// ccswap retries an expired token by itself; only a lasting one needs a sign-in.
+const TOKEN_EXPIRED_GRACE_MS = 10 * 60_000;
+const RELOAD_BOUND: ReadonlyArray<{ id: ReloadBoundProvider; name: string }> = [
+  { id: 'codex', name: 'Codex' },
+  { id: 'agy', name: 'Antigravity' },
+];
 const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
+
+/** Runs a CLI in a VS Code terminal. npm installs `.cmd`/`.ps1` shims a terminal cannot start. */
+export function terminalCommand(
+  cliPath: string,
+  args: string[],
+  platform: NodeJS.Platform,
+): { command: string; args: string[] } {
+  if (platform !== 'win32' || /\.exe$/i.test(cliPath)) {
+    return { command: cliPath, args };
+  }
+  const quote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+  return {
+    command: 'powershell.exe',
+    args: [
+      '-NoLogo',
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      `& ${[cliPath, ...args].map(quote).join(' ')}; exit $LASTEXITCODE`,
+    ],
+  };
+}
+
+/** A reading taken before a window reset says nothing about the new window. */
+export function settleElapsedWindow(window: QuotaWindow, now: number): QuotaWindow {
+  const reset = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+  if (!(reset <= now)) return window;
+  return { ...window, pct: 0, countdown: null, clock: null, aheadOfPace: false, elapsed: true };
+}
+
+/** No usable reading, or one from before a reset: the only reasons to ask the server again. */
+function needsUsageReading(accounts: AccountRow[], now = Date.now()): boolean {
+  return accounts.some(
+    (a) =>
+      !a.disabled &&
+      (a.usageStatus === 'unavailable' || a.windows.some((w) => settleElapsedWindow(w, now).elapsed === true)),
+  );
+}
 
 function enabledProviders(value: unknown): string[] {
   const ids = PROVIDER_IDS.filter((id) => Array.isArray(value) && value.includes(id));
@@ -87,6 +151,8 @@ export interface SidebarControllerOptions {
   launchCodexDesktop?: typeof launchCodexDesktopDirect;
   launchAgyApp?: typeof launchAgyAppDirect;
   listApps?: typeof listInstalledApps;
+  /** Antigravity accounts on Windows; tests pass an in-memory one. */
+  agyAccounts?: AgyWindowsAccounts | null;
 }
 
 export class SidebarController {
@@ -107,6 +173,16 @@ export class SidebarController {
   private readonly launchCodexDesktopFn: typeof launchCodexDesktopDirect;
   private readonly launchAgyAppFn: typeof launchAgyAppDirect;
   private readonly listAppsFn: typeof listInstalledApps;
+  private readonly agyAccounts: AgyWindowsAccounts | null;
+  private agyActive: { number: number | null; checkedAt: number } = { number: null, checkedAt: 0 };
+  private codexDeadLogins = new Set<number>();
+  private tokenExpiredSince = new Map<string, number>();
+  private lastUsageFetch: Record<ReloadBoundProvider, number> = { codex: 0, agy: 0 };
+  /** Account each open extension loaded at start; it keeps that one until a reload. */
+  private readonly ideLoaded = new Map<ReloadBoundProvider, { key: string; label: string | null }>();
+  private readonly ideRenewed = new Set<ReloadBoundProvider>();
+  private holdReloadOffer = false;
+  private readonly signInDirs = new Set<string>();
   private state: SidebarState;
   private binary: DetectedBinary | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -133,6 +209,8 @@ export class SidebarController {
     this.launchCodexDesktopFn = options?.launchCodexDesktop ?? launchCodexDesktopDirect;
     this.launchAgyAppFn = options?.launchAgyApp ?? launchAgyAppDirect;
     this.listAppsFn = options?.listApps ?? listInstalledApps;
+    this.agyAccounts =
+      options?.agyAccounts !== undefined ? options.agyAccounts : client.createAgyAccounts(this.storeEnv);
     const cfg = host.getConfig();
     const providers = enabledProviders(cfg.enabledProviders);
     this.state = {
@@ -171,6 +249,8 @@ export class SidebarController {
         claudeDesktop: false,
         codexDesktop: false,
         agyApp: false,
+        agyExt: false,
+        agyCli: false,
       },
       config: null,
       lastAutoResult: null,
@@ -180,6 +260,7 @@ export class SidebarController {
       updatePlan: null,
       lastUpdateResult: null,
       lastRefreshedAt: null,
+      ideReload: [],
     };
   }
 
@@ -243,6 +324,7 @@ export class SidebarController {
   dispose(): void {
     this.stopPolling();
     this.stopAutoSwitchProcess(false);
+    for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
   }
 
   private stopAutoSwitchProcess(updateMessage: boolean): void {
@@ -429,13 +511,11 @@ export class SidebarController {
         providers.map((p) => ({
           label: p.label,
           description: `${p.count} saved`,
-          detail: p.id === 'codex'
-            ? 'Save the Codex account currently signed in on this computer'
-            : p.id === 'agy'
-              ? 'Save the Antigravity account currently signed in on this computer'
-              : p.id === 'opencode-ultra'
-                ? 'Add or save an OpenCode Ultra account'
-                : 'Sign in with browser, save your current login, or paste a token',
+          detail: p.id === 'codex' || p.id === 'agy'
+            ? 'Sign in with browser, or save the account signed in on this computer'
+            : p.id === 'opencode-ultra'
+              ? 'Add or save an OpenCode Ultra account'
+              : 'Sign in with browser, save your current login, or paste a token',
           value: p.id,
         })),
         'Choose which AI tool you want to add an account for',
@@ -448,7 +528,7 @@ export class SidebarController {
     }
 
     const items: QuickPickOption[] = [];
-    if (caps?.login && (provider === 'claude' || provider === 'opencode-ultra')) {
+    if (provider === 'codex' || provider === 'agy' || caps?.login) {
       items.push({
         label: '$(globe) Browser Login (Recommended)',
         description: 'Sign in using your browser',
@@ -733,12 +813,10 @@ export class SidebarController {
       if (this.state.enabledProviders.includes('codex') && report.capabilities.codex && codexProvider && codexProvider.accounts.length > 0) {
         const needsCodexFetch =
           forceProbe ||
-          codexProvider.accounts.some(
-            (a) => !a.disabled && a.usageStatus === 'unavailable' && a.windows.length === 0,
-          );
+          (needsUsageReading(codexProvider.accounts) && this.usageFetchDue('codex', background));
         if (needsCodexFetch) {
           try {
-            await this.client.fetchCodexUsage(binary);
+            await this.fetchCodexUsage(binary, snapshot.providers);
             snapshot = await this.client.list(binary, {
               sortOrder: this.state.sortOrder,
               includeTokenStatus: cfg.includeTokenStatus,
@@ -749,6 +827,8 @@ export class SidebarController {
           }
         }
       }
+
+      snapshot = await this.applyLocalLoginState(binary, snapshot, background);
 
       // Re-read cached compatibility report in case provider capabilities were merged.
       const updatedReport = await this.client.probe(binary, false);
@@ -768,6 +848,7 @@ export class SidebarController {
       if (!usageOnly) this.state = { ...this.state, sessionLaunchers: this.computeSessionLaunchers() };
       this.allProviders = snapshot.providers;
       this.applyProviders(this.state.enabledProviders);
+      this.updateIdeReload();
       // Setup and Accounts need the Claude preference before the user opens Config.
       if (!usageOnly && !this.state.config && updatedReport.capabilities.config && this.state.enabledProviders.includes('claude')) {
         this.pushState();
@@ -794,6 +875,299 @@ export class SidebarController {
 
     this.updateStatusBar();
     this.pushState();
+  }
+
+  private usageFetchDue(provider: ReloadBoundProvider, background: boolean): boolean {
+    const gap = background ? USAGE_FETCH_BACKGROUND_GAP_MS : USAGE_FETCH_GAP_MS;
+    return Date.now() - this.lastUsageFetch[provider] >= gap;
+  }
+
+  private async fetchCodexUsage(binary: DetectedBinary, providers = this.allProviders): Promise<void> {
+    this.lastUsageFetch.codex = Date.now();
+    const problems = await this.client.fetchCodexUsage(binary);
+    if (!problems) return;
+    // A refused access token may only have run out, and Codex renews its own. When it
+    // has not run out, the server ended the login.
+    const liveEnded = !isLiveCodexTokenExpired(this.storeEnv);
+    const active = providers.find((p) => p.id === 'codex')?.accounts.find((a) => a.active)?.number;
+    this.codexDeadLogins = new Set(
+      problems.filter((p) => p.refreshTokenDead || (liveEnded && p.number === active)).map((p) => p.number),
+    );
+  }
+
+  /** Adds what the CLI's listing leaves out: dead Codex logins and the active Antigravity account. */
+  private async applyLocalLoginState(
+    binary: DetectedBinary,
+    snapshot: ListSnapshot,
+    background: boolean,
+  ): Promise<ListSnapshot> {
+    const now = Date.now();
+    const expired = new Map<string, number>();
+    let providers = snapshot.providers.map((provider) => ({
+      ...provider,
+      accounts: provider.accounts.map((row) => {
+        const account = { ...row, windows: row.windows.map((w) => settleElapsedWindow(w, now)) };
+        if (provider.id === 'codex' && account.usageStatus === 'unavailable' && this.codexDeadLogins.has(account.number)) {
+          return { ...account, usageStatus: 'relogin_required' };
+        }
+        if (account.usageStatus === 'token_expired') {
+          const key = `${provider.id}:${account.number}:${account.email}`;
+          const since = this.tokenExpiredSince.get(key) ?? now;
+          expired.set(key, since);
+          return now - since >= TOKEN_EXPIRED_GRACE_MS ? { ...account, usageStatus: 'relogin_required' } : account;
+        }
+        return account;
+      }),
+    }));
+    this.tokenExpiredSince = expired;
+
+    const agy = providers.find((p) => p.id === 'agy');
+    if (this.agyAccounts && agy && this.state.enabledProviders.includes('agy')) {
+      let error = agy.error && /Native Antigravity switching requires/i.test(agy.error) ? null : agy.error;
+      if (agy.accounts.length > 0 && (!background || now - this.agyActive.checkedAt >= 60_000)) {
+        try {
+          this.agyActive = { number: await this.agyAccounts.activeNumber(), checkedAt: now };
+        } catch (err) {
+          this.agyActive = { number: null, checkedAt: now };
+          error = redactSecrets(err instanceof Error ? err.message : String(err));
+        }
+      }
+      const active = this.agyActive.number;
+      providers = providers.map((p) =>
+        p.id === 'agy'
+          ? {
+              ...p,
+              error,
+              activeAccountNumber: active,
+              accounts: p.accounts.map((a) => ({ ...a, active: a.number === active })),
+            }
+          : p,
+      );
+      if (needsUsageReading(agy.accounts, now) && this.usageFetchDue('agy', background)) {
+        this.lastUsageFetch.agy = now;
+        // Starts one agy process per account, so the list does not wait for it.
+        void this.client
+          .fetchAgyUsage(binary)
+          .then(() => this.refresh(false, true))
+          .catch(() => {});
+      }
+    }
+    return { ...snapshot, providers: this.withAccountOrder(providers) };
+  }
+
+  private withAccountOrder(providers: ListSnapshot['providers']): ListSnapshot['providers'] {
+    if (this.state.sortOrder !== 'custom') return providers;
+    const order = this.host.getAccountOrder();
+    return providers.map((p) => ({ ...p, accounts: applyAccountOrder(p.accounts, order[p.id]) }));
+  }
+
+  /** Finds open extensions that still run on an account that is no longer the active one. */
+  private updateIdeReload(): void {
+    const pending: IdeReloadPending[] = [];
+    for (const { id, name } of RELOAD_BOUND) {
+      const provider = this.state.snapshot?.providers.find((p) => p.id === id);
+      if (!provider) continue;
+      const active = provider.accounts.find((a) => a.active);
+      const label = active ? `#${active.number} ${active.alias || active.email}` : null;
+      const key = active ? `${active.number}:${active.email}` : '';
+      if (!this.host.isIdeExtensionActive(id)) {
+        this.ideLoaded.set(id, { key, label });
+        this.ideRenewed.delete(id);
+        continue;
+      }
+      const loaded = this.ideLoaded.get(id) ?? { key, label };
+      this.ideLoaded.set(id, loaded);
+      if (!label || (loaded.key === key && !this.ideRenewed.has(id))) continue;
+      const item = { provider: id, activeLabel: label, loadedLabel: loaded.key === key ? null : loaded.label };
+      pending.push(item);
+      const known = this.state.ideReload.some((p) => p.provider === id && p.activeLabel === label);
+      if (!known && !this.holdReloadOffer) {
+        this.host.offerReload(
+          `${name} is now set to ${label}, but the open ${name} tab still uses ${item.loadedLabel ?? 'the old sign-in'}. Reload the window to apply it.`,
+        );
+      }
+    }
+    this.state = { ...this.state, ideReload: pending };
+  }
+
+  private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
+    if (provider === 'agy' && this.agyAccounts) {
+      const res = await this.agyAccounts.switchTo(accountNumber);
+      return {
+        schemaVersion: 1,
+        switched: res.switched,
+        from: null,
+        to: accountNumber,
+        reason: res.switched ? 'requested' : 'already-active',
+        restartRequired: true,
+      };
+    }
+    return this.client.switchAccount(binary, provider, { accountNumber });
+  }
+
+  /** Stops the auto-switch loop while logins are being moved; it renews tokens on its own. */
+  private async pauseAutoSwitch(): Promise<() => void> {
+    const provider = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
+    if (provider) this.stopAutoSwitchProcess(false);
+    await this.activeRefreshPromise;
+    return () => {
+      if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true);
+    };
+  }
+
+  private discardSignInDir(dir: string): void {
+    this.signInDirs.delete(dir);
+    // Tokens first: another process may still hold some other file in the folder.
+    for (const target of [join(dir, 'auth.json'), join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), dir]) {
+      try {
+        rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch (err) {
+        this.host.log('warn', `Could not remove temporary sign-in files: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  private findAiTool(id: AiToolId): string | null {
+    const tools = this.state.aiTools.length > 0 ? this.state.aiTools : this.client.inspectAiTools();
+    return tools.find((t) => t.id === id)?.path ?? (id === 'codex' ? this.host.getBundledCodexPath() : null);
+  }
+
+  /**
+   * Signs in to Codex or Antigravity in a throwaway profile, so the account in use stays
+   * signed in and a login for the wrong account is refused before anything is saved.
+   */
+  private async signInSeparately(
+    provider: ReloadBoundProvider,
+    expected?: { number: number; label: string },
+  ): Promise<void> {
+    const name = provider === 'codex' ? 'Codex' : 'Antigravity';
+    const cli = this.findAiTool(provider);
+    if (!cli) {
+      this.addNotice('warning', `Install the ${name} CLI first, then sign in.`, { quiet: false });
+      this.pushState();
+      await this.handleMessage({ type: 'installAiTool', tool: provider });
+      return;
+    }
+    const confirmed = await this.host.confirmModal(
+      expected ? `Sign in again to #${expected.number} (${expected.label})?` : `Sign in to another ${name} account?`,
+      expected
+        ? `Opens a terminal and your browser. Choose ${expected.label} there. SwapDeck saves the new sign-in when you finish.`
+        : 'Opens a terminal and your browser. The account you use now stays signed in. SwapDeck saves the new account when you finish.',
+      'Open Sign-in',
+    );
+    if (!confirmed) return;
+
+    const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
+    this.signInDirs.add(dir);
+    if (provider === 'codex') ensureCodexFileStoreConfig(dir, this.platform);
+    const launch = terminalCommand(cli, ['login'], this.platform);
+    this.host.runInTerminal(
+      `SwapDeck Sign-in (${name})`,
+      launch.command,
+      launch.args,
+      () => void this.finishSeparateSignIn(provider, dir, expected),
+      provider === 'codex' ? { CODEX_HOME: dir } : agySignInEnv(dir),
+    );
+    if (!expected) this.state = { ...this.state, selectedProvider: provider };
+    this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
+    this.pushState();
+  }
+
+  private async finishSeparateSignIn(
+    provider: ReloadBoundProvider,
+    dir: string,
+    expected?: { number: number; label: string },
+  ): Promise<void> {
+    const name = provider === 'codex' ? 'Codex' : 'Antigravity';
+    try {
+      let saved: { number: number; email: string; activated: boolean } | null = null;
+      if (provider === 'codex') {
+        const auth = readCodexSignIn(dir);
+        if (auth) saved = applyCodexSignIn(auth, { ...this.storeEnv, expectedNumber: expected?.number });
+        if (saved) this.codexDeadLogins.delete(saved.number);
+      } else {
+        const login = readAgySignIn(dir);
+        if (login && this.agyAccounts) saved = await this.agyAccounts.applySignIn(login, expected?.number);
+      }
+      if (!saved) {
+        this.addNotice('info', `The ${name} sign-in was not finished. Nothing was changed.`, { quiet: false });
+        this.pushState();
+        return;
+      }
+      if (saved.activated) this.ideRenewed.add(provider);
+      this.lastUsageFetch[provider] = 0;
+      this.addNotice('success', `${expected ? 'Renewed' : 'Saved'} ${name} account #${saved.number} (${saved.email}).`, { quiet: false });
+      await this.refresh();
+    } catch (err) {
+      const message = redactSecrets(err instanceof Error ? err.message : String(err));
+      this.host.log('error', `${name} sign-in failed: ${message}`);
+      this.addNotice('error', `${name} sign-in: ${message}`);
+      this.pushState();
+    } finally {
+      this.discardSignInDir(dir);
+    }
+  }
+
+  /**
+   * Renews the login a tool is using right now, then saves it. ccswap refuses to do this
+   * for the active account, so the tool's own sign-in runs against the real profile.
+   */
+  private async signInLive(
+    provider: 'claude' | 'agy',
+    expected: { number: number; label: string },
+    email: string,
+  ): Promise<void> {
+    const name = provider === 'claude' ? 'Claude Code' : 'Antigravity';
+    const cli = this.findAiTool(provider);
+    if (!cli) {
+      this.addNotice('warning', `Install the ${name} CLI first, then sign in.`, { quiet: false });
+      this.pushState();
+      await this.handleMessage({ type: 'installAiTool', tool: provider });
+      return;
+    }
+    const confirmed = await this.host.confirmModal(
+      `Sign in again to #${expected.number} (${expected.label})?`,
+      `This is the account ${name} is using now. Opens a terminal and your browser: choose ${email} there. SwapDeck saves the new sign-in when you finish.`,
+      'Open Sign-in',
+    );
+    if (!confirmed) return;
+    const launch = terminalCommand(
+      cli,
+      provider === 'claude' ? ['auth', 'login', '--email', email] : ['login'],
+      this.platform,
+    );
+    this.host.runInTerminal(`SwapDeck Sign-in #${expected.number}`, launch.command, launch.args, (exitCode) => {
+      void this.finishLiveSignIn(provider, expected, email, exitCode);
+    });
+    this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
+    this.pushState();
+  }
+
+  private async finishLiveSignIn(
+    provider: 'claude' | 'agy',
+    expected: { number: number; label: string },
+    email: string,
+    exitCode: number | undefined,
+  ): Promise<void> {
+    if (exitCode !== 0) {
+      this.addNotice('info', `The sign-in for #${expected.number} was not finished.`, { quiet: false });
+      this.pushState();
+      await this.refresh();
+      return;
+    }
+    await this.runBusyAction(`Saving the new sign-in for #${expected.number}`, async (binary) => {
+      await this.client.addCurrentAccount(binary, provider);
+      await this.refresh();
+      const active = this.allProviders.find((p) => p.id === provider)?.accounts.find((a) => a.active);
+      if (active && active.email.toLowerCase() !== email.toLowerCase()) {
+        this.addNotice(
+          'warning',
+          `You signed in as ${active.email}, not ${email}. ${active.email} is now active as #${active.number}, and #${expected.number} still needs a sign-in.`,
+        );
+      } else {
+        this.addNotice('success', `Renewed the sign-in for #${expected.number} (${expected.label}).`, { quiet: false });
+      }
+    });
   }
 
   async switchAccountQuickPick(): Promise<void> {
@@ -978,6 +1352,8 @@ export class SidebarController {
         this.detectCodexDesktopFn({ configuredPath: cfg.codexDesktopPath }),
       ),
       agyApp: Boolean(this.detectAgyDesktopFn({ configuredPath: cfg.agyDesktopPath })),
+      agyExt: ide.agyExt,
+      agyCli: this.state.aiTools.some((t) => t.id === 'agy' && t.installed),
     };
   }
 
@@ -1135,26 +1511,47 @@ export class SidebarController {
         });
       }
     } else if (providerId === 'agy') {
+      if (launchers.agyExt) {
+        out.push({
+          target: 'vscode-chat',
+          label: 'VS Code Antigravity Tab',
+          description: 'Switch active account if needed and open the Antigravity panel',
+        });
+      }
+      if (launchers.agyCli) {
+        out.push({
+          target: 'terminal-run',
+          label: 'Terminal CLI',
+          description: 'Switch active account if needed and run agy',
+        });
+      }
       out.push({
         target: 'desktop-app',
-        label: 'Antigravity Window',
+        label: 'Antigravity IDE',
         description: launchers.agyApp
-          ? 'Open Antigravity in current workspace'
+          ? 'Switch active account if needed and open this workspace'
           : 'Not auto-detected — click to set path',
       });
     }
     return out;
   }
 
-  private async switchBeforeIdeLaunch(
-    provider: string,
-    accountNumber: number,
-    label: string,
-  ): Promise<boolean> {
-    const provSnap = this.state.snapshot?.providers.find((p) => p.id === provider);
-    const acc = provSnap?.accounts.find((a) => a.number === accountNumber);
-    if (!acc || acc.active || !provSnap?.capabilities.switch) {
+  /** Makes the account active. False means it is not, so nothing may open in its name. */
+  private async switchBeforeLaunch(provider: string, accountNumber: number, label: string): Promise<boolean> {
+    const find = () => this.state.snapshot?.providers.find((p) => p.id === provider);
+    const account = find()?.accounts.find((a) => a.number === accountNumber);
+    if (!account) {
+      this.addNotice('error', `${provider} account #${accountNumber} (${label}) is no longer saved here.`);
+      this.pushState();
+      return false;
+    }
+    if (account.active) {
       return true;
+    }
+    if (!find()?.capabilities.switch) {
+      this.addNotice('error', `The installed CLI cannot switch ${provider} accounts.`);
+      this.pushState();
+      return false;
     }
     if (this.host.getConfig().confirmBeforeSwitch) {
       const ok = await this.host.confirmModal(
@@ -1166,15 +1563,22 @@ export class SidebarController {
         return false;
       }
     }
-    const binary = this.ensureBinary();
-    if (!binary) {
-      return false;
-    }
-    await this.runBusyAction(`Switching ${provider} to #${accountNumber}`, async () => {
-      await this.client.switchAccount(binary, provider, { accountNumber });
+    let ready = false;
+    await this.runBusyAction(`Switching ${provider} to #${accountNumber}`, async (binary) => {
+      await this.switchTo(binary, provider, accountNumber);
       await this.refresh();
+      // Trust what is signed in now, not what the switch command claimed.
+      const active = find()?.accounts.find((a) => a.active);
+      if (active?.number !== accountNumber) {
+        throw new Error(
+          active
+            ? `#${active.number} (${active.alias || active.email}) is still the active account.`
+            : 'could not confirm which account is active.',
+        );
+      }
+      ready = true;
     });
-    return true;
+    return ready;
   }
 
   private upsertDesktopWindow(entry: {
@@ -1198,22 +1602,36 @@ export class SidebarController {
     target: SessionLaunchTarget,
   ): Promise<void> {
     if (target === 'vscode-chat') {
-      const ideProvider: 'claude' | 'codex' = provider === 'codex' ? 'codex' : 'claude';
-      const switched = await this.switchBeforeIdeLaunch(ideProvider, accountNumber, label);
-      if (!switched) {
+      const ideProvider = provider === 'codex' || provider === 'agy' ? provider : 'claude';
+      const name = { codex: 'Codex', agy: 'Antigravity', claude: 'Claude Code' }[ideProvider];
+      this.holdReloadOffer = true;
+      try {
+        if (!(await this.switchBeforeLaunch(ideProvider, accountNumber, label))) {
+          return;
+        }
+      } finally {
+        this.holdReloadOffer = false;
+      }
+      const stale = this.state.ideReload.find((p) => p.provider === ideProvider);
+      if (stale) {
+        const reload = await this.host.confirmModal(
+          `Reload VS Code to use ${name} as #${accountNumber} (${label})?`,
+          `The account is switched, but the ${name} extension still runs as ${stale.loadedLabel ?? 'the old sign-in'} until the window reloads. Unsaved files are kept. Running terminals and chats in this window stop.`,
+          'Reload Window',
+        );
+        if (reload) {
+          await this.host.reloadWindow();
+        } else {
+          this.addNotice('warning', `${name} still uses ${stale.loadedLabel ?? 'the old sign-in'} until you reload the window.`);
+          this.pushState();
+        }
         return;
       }
       const opened = await this.host.openIdeSession(ideProvider);
       if (opened) {
-        this.addNotice(
-          'success',
-          `Opened ${ideProvider === 'codex' ? 'Codex' : 'Claude Code'} tab in VS Code for #${accountNumber} (${label}).`,
-        );
+        this.addNotice('success', `Opened ${name} tab in VS Code for #${accountNumber} (${label}).`);
       } else {
-        this.addNotice(
-          'warning',
-          `VS Code ${ideProvider === 'codex' ? 'Codex' : 'Claude Code'} extension command was not available.`,
-        );
+        this.addNotice('warning', `VS Code ${name} extension command was not available.`);
       }
       this.pushState();
       return;
@@ -1222,12 +1640,24 @@ export class SidebarController {
     if (target === 'terminal-run') {
       const binary = this.ensureBinary();
       if (!binary) return;
-      const args = buildRunSessionArgs(provider, accountNumber);
+      let launch = { command: binary.path, args: [] as string[] };
+      if (provider === 'agy') {
+        // Antigravity has one shared login, so the account has to be the active one.
+        const cli = this.findAiTool('agy');
+        if (!cli) {
+          await this.handleMessage({ type: 'installAiTool', tool: 'agy' });
+          return;
+        }
+        if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
+        launch = terminalCommand(cli, [], this.platform);
+      } else {
+        launch.args = buildRunSessionArgs(provider, accountNumber);
+      }
       let termId = '';
       termId = this.host.runInTerminal(
         `SwapDeck Session (${provider} #${accountNumber})`,
-        binary.path,
-        args,
+        launch.command,
+        launch.args,
         () => {
           this.state = {
             ...this.state,
@@ -1252,7 +1682,7 @@ export class SidebarController {
       };
       this.addNotice(
         'success',
-        `Opened isolated ${provider} CLI terminal for #${accountNumber} (${label}).`,
+        `Opened ${provider === 'agy' ? 'Antigravity' : `isolated ${provider}`} CLI terminal for #${accountNumber} (${label}).`,
       );
       this.pushState();
       return;
@@ -1375,7 +1805,7 @@ export class SidebarController {
         detected = { kind: 'custom', path: picked };
       }
 
-      const switched = await this.switchBeforeIdeLaunch('codex', accountNumber, label);
+      const switched = await this.switchBeforeLaunch('codex', accountNumber, label);
       if (!switched) {
         return;
       }
@@ -1419,9 +1849,10 @@ export class SidebarController {
         }
         detected = { kind: 'custom', path: picked };
       }
+      if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
       try {
         this.launchAgyAppFn(detected.path, this.host.getWorkspaceFolder());
-        this.addNotice('success', 'Opened Antigravity window.');
+        this.addNotice('success', `Opened Antigravity as #${accountNumber} (${label}). If it was already open, restart it to use this account.`);
       } catch (err) {
         const errMsg = redactSecrets(err instanceof Error ? err.message : String(err));
         this.addNotice('error', `Failed to launch Antigravity: ${errMsg}`);
@@ -1657,8 +2088,33 @@ export class SidebarController {
 
       case 'setSortOrder':
         this.state = { ...this.state, sortOrder: msg.sortOrder as SortOrder };
+        try {
+          await this.host.setSortOrder(msg.sortOrder);
+        } catch (err) {
+          this.host.showError(`Could not save the sort order: ${String(err)}`);
+        }
         await this.refresh();
         return;
+
+      case 'setAccountOrder': {
+        const accounts = this.allProviders.find((p) => p.id === msg.provider)?.accounts;
+        if (!accounts || !Array.isArray(msg.accountNumbers)) return;
+        const moved = msg.accountNumbers
+          .map((number) => accounts.find((a) => a.number === number))
+          .filter((a) => a !== undefined);
+        const order = { ...this.host.getAccountOrder(), [msg.provider]: moved.map(accountOrderKey) };
+        try {
+          await this.host.setAccountOrder(order);
+          await this.host.setSortOrder('custom');
+        } catch (err) {
+          this.host.showError(`Could not save the account order: ${String(err)}`);
+        }
+        this.state = { ...this.state, sortOrder: 'custom' };
+        this.allProviders = this.withAccountOrder(this.allProviders);
+        this.applyProviders(this.state.enabledProviders);
+        this.pushState();
+        return;
+      }
 
       case 'setGroupOrder': {
         const normalized = normalizeGroupOrder(msg.groupOrder);
@@ -1727,9 +2183,7 @@ export class SidebarController {
           if (!ok) return;
         }
         await this.runBusyAction(`Switching to #${msg.accountNumber}`, async (binary) => {
-          const res = await this.client.switchAccount(binary, msg.provider, {
-            accountNumber: msg.accountNumber,
-          });
+          const res = await this.switchTo(binary, msg.provider, msg.accountNumber);
           const providerMeta = this.state.snapshot?.providers.find((p) => p.id === msg.provider);
           const needsRestart = res.restartRequired ?? providerMeta?.capabilities.restartAfterSwitch ?? false;
           if (res.switched) {
@@ -1865,11 +2319,18 @@ export class SidebarController {
         );
         if (!confirmed) return;
         await this.runBusyAction(`Adding current ${msg.provider} account`, async (binary) => {
-          const out = await this.client.addCurrentAccount(binary, msg.provider);
+          let out: string;
+          if (msg.provider === 'agy' && this.agyAccounts) {
+            const saved = await this.agyAccounts.addCurrent();
+            this.lastUsageFetch.agy = 0;
+            out = `Saved Antigravity account #${saved.number} (${saved.email}).`;
+          } else {
+            out = await this.client.addCurrentAccount(binary, msg.provider);
+          }
           this.state = { ...this.state, selectedProvider: msg.provider };
           if (msg.provider === 'codex') {
             try {
-              await this.client.fetchCodexUsage(binary);
+              await this.fetchCodexUsage(binary);
             } catch {
               // Non-fatal: account is saved even if live quota fetch fails.
             }
@@ -1951,7 +2412,7 @@ export class SidebarController {
               if (msg.provider === 'codex') {
                 step('Fetching updated Codex usage...');
                 try {
-                  await this.client.fetchCodexUsage(binary);
+                  await this.fetchCodexUsage(binary);
                 } catch {
                   // Best-effort refresh after warmup already succeeded.
                 }
@@ -1971,8 +2432,22 @@ export class SidebarController {
       }
 
       case 'reloginAccount': {
+        const provider = msg.provider ?? 'claude';
+        const expected = { number: msg.accountNumber, label: msg.label };
+        const account = this.allProviders
+          .find((p) => p.id === provider)
+          ?.accounts.find((a) => a.number === msg.accountNumber);
+        if (provider === 'codex' || (provider === 'agy' && this.agyAccounts)) {
+          await this.signInSeparately(provider, expected);
+          return;
+        }
         const binary = this.ensureBinary();
         if (!binary) return;
+        // claude-swap renews the active account itself; ccswap refuses to.
+        if (provider === 'agy' || (account?.active && !binary.isLegacyBinary)) {
+          await this.signInLive(provider === 'agy' ? 'agy' : 'claude', expected, account?.email ?? msg.label);
+          return;
+        }
         const caps = this.state.compatibility?.capabilities ?? { relogin: false };
         const args = buildReloginArgs(msg.accountNumber, caps);
         const confirmed = await this.host.confirmModal(
@@ -1981,7 +2456,10 @@ export class SidebarController {
           'Open Terminal',
         );
         if (!confirmed) return;
-        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, binary.path, args, () => {
+        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, binary.path, args, (exitCode) => {
+          if (exitCode) {
+            this.addNotice('error', `The sign-in for #${msg.accountNumber} (${msg.label}) did not finish. The account was not changed.`);
+          }
           void this.refresh();
         });
         this.addNotice('info', 'Complete sign-in from the terminal. Usage refreshes when it closes.');
@@ -1989,20 +2467,30 @@ export class SidebarController {
         return;
       }
 
+      case 'reloadWindow':
+        await this.host.reloadWindow();
+        return;
+
       case 'loginAccount': {
         if (!this.state.enabledProviders.includes(msg.provider)) return;
+        if (msg.provider === 'codex' || (msg.provider === 'agy' && this.agyAccounts)) {
+          await this.signInSeparately(msg.provider);
+          return;
+        }
         const binary = this.ensureBinary();
         if (!binary) return;
         const args = buildLoginArgs(msg.provider);
         const confirmed = await this.host.confirmModal(
           `Sign in to a new ${msg.provider} account?`,
-          `Opens a terminal inside VS Code so you can finish signing in with your browser. Refresh when finished.\n\nCommand: ${binary.kind} ${args.join(' ')}`,
+          `Opens a terminal inside VS Code so you can finish signing in with your browser. SwapDeck updates automatically when finished.\n\nCommand: ${binary.kind} ${args.join(' ')}`,
           'Open Terminal',
         );
         if (!confirmed) return;
-        this.host.runInTerminal(`SwapDeck Login (${msg.provider})`, binary.path, args);
+        this.host.runInTerminal(`SwapDeck Login (${msg.provider})`, binary.path, args, () => {
+          void this.refresh();
+        });
         this.state = { ...this.state, selectedProvider: msg.provider };
-        this.addNotice('info', 'Launched login in terminal. Refresh when finished.');
+        this.addNotice('info', 'Complete sign-in from the terminal. The account appears when it closes.');
         this.pushState();
         return;
       }
@@ -2239,8 +2727,10 @@ export class SidebarController {
 
       case 'selectCliBackend': {
         if (msg.backend === 'auto') {
+          this.stopAutoSwitchProcess(false);
           await this.host.setExecutablePath('');
           this.client.invalidateCache();
+          this.state = { ...this.state, config: null, history: null, tokenStats: null };
           this.addNotice('success', 'Switched CLI selection back to Auto-Detect (prefers ccswap).');
           await this.refresh(true);
           return;
@@ -2687,6 +3177,9 @@ export class SidebarController {
     const claudeProv = sourceProviders.find((p) => p.id === 'claude');
     const codexProv = sourceProviders.find((p) => p.id === 'codex');
 
+    // Accounts still in use here after a failed switch; deleting them would lose the login.
+    const stillActive = new Set<string>();
+
     const claudeRemaining = (claudeProv?.accounts ?? []).filter((a) => !claudeNums.has(a.number));
     const codexRemaining = (codexProv?.accounts ?? []).filter((a) => !codexNums.has(a.number));
 
@@ -2701,6 +3194,7 @@ export class SidebarController {
       try {
         await this.client.switchAccount(binary, 'claude', { accountNumber: next.number });
       } catch (err) {
+        for (const a of claudeProv.accounts) if (a.active && claudeNums.has(a.number)) stillActive.add(`claude:${a.number}`);
         warnings.push(
           `Could not rotate active Claude account away before removal: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
         );
@@ -2716,6 +3210,7 @@ export class SidebarController {
       try {
         await this.client.switchAccount(binary, 'codex', { accountNumber: next.number });
       } catch (err) {
+        for (const a of codexProv.accounts) if (a.active && codexNums.has(a.number)) stillActive.add(`codex:${a.number}`);
         warnings.push(
           `Could not rotate active Codex account away before removal: ${redactSecrets(err instanceof Error ? err.message : String(err))}`,
         );
@@ -2735,6 +3230,10 @@ export class SidebarController {
 
     for (let i = 0; i < tasks.length; i += 1) {
       const t = tasks[i];
+      if (stillActive.has(`${t.provider}:${t.accountNumber}`)) {
+        warnings.push(`Kept ${t.provider} #${t.accountNumber} (${t.label}) here because it is still active.`);
+        continue;
+      }
       onStep?.(`Removing account ${i + 1} of ${tasks.length} (${t.label})...`);
       try {
         await this.client.removeAccount(binary, t.provider, t.accountNumber);
@@ -2783,6 +3282,7 @@ export class SidebarController {
     accountNumber?: number;
     label?: string;
   }): Promise<void> {
+    let resumeAutoSwitch = (): void => {};
     this.interactiveFlowDepth += 1;
     try {
       const resolvedScope = await this.resolveTransferScope(scope);
@@ -2874,6 +3374,7 @@ export class SidebarController {
       }
 
       const binary = this.ensureBinary();
+      resumeAutoSwitch = await this.pauseAutoSwitch();
       let exportedBundle: SessionBundle | null = null;
       let exportWarnings: string[] = [];
 
@@ -2982,10 +3483,12 @@ export class SidebarController {
       this.pushState();
     } finally {
       this.interactiveFlowDepth -= 1;
+      resumeAutoSwitch();
     }
   }
 
   async importSessionsFlow(): Promise<void> {
+    let resumeAutoSwitch = (): void => {};
     this.interactiveFlowDepth += 1;
     try {
       const filePath = await this.host.pickOpenFile({
@@ -3080,6 +3583,7 @@ export class SidebarController {
       }
 
       const binary = this.ensureBinary();
+      resumeAutoSwitch = await this.pauseAutoSwitch();
       const parts: string[] = [];
       const warnings: string[] = [];
 
@@ -3096,7 +3600,13 @@ export class SidebarController {
                 throw new Error('Installed CLI does not support `import`. Upgrade ccswap first.');
               }
               step('Loading Claude Code accounts...');
-              await this.client.importClaudeAccounts(binary, bundle.providers.claude, { force });
+              const { envelope, kept } = dropStaleClaudeAccounts(bundle.providers.claude, this.storeEnv);
+              if (envelope.accounts.length > 0) {
+                await this.client.importClaudeAccounts(binary, envelope, { force });
+              }
+              for (const email of kept) {
+                warnings.push(`Kept the newer Claude sign-in already here for ${email}.`);
+              }
               const claudeAccounts = bundle.providers.claude.accounts;
               const target =
                 claudeAccounts.find((a) => a.number === bundle.providers.claude?.activeAccountNumber) ??
@@ -3126,11 +3636,26 @@ export class SidebarController {
                             (a.organizationName ?? '').trim().toLowerCase() === targetOrgName,
                         )
                       : undefined) ??
-                    claudeProv?.accounts.find((a) => a.email.toLowerCase() === targetEmail) ??
-                    claudeProv?.accounts[0];
+                    claudeProv?.accounts.find((a) => a.email.toLowerCase() === targetEmail);
                   const noActive = !claudeProv?.accounts.some((a) => a.active);
                   if (match && (activate || noActive)) {
-                    await this.client.forceSwitchAccount(binary, 'claude', match.number);
+                    if (match.active) {
+                      // Reload the live login from the slot, unless the live one was newer.
+                      if (activate && !kept.includes(target.email)) {
+                        await this.client.forceSwitchAccount(binary, 'claude', match.number);
+                      }
+                    } else {
+                      if (noActive) {
+                        // An unsaved login may be in use here. Save it before replacing it.
+                        try {
+                          await this.client.addCurrentAccount(binary, 'claude');
+                        } catch {
+                          // Nobody is signed in.
+                        }
+                      }
+                      // A forced switch would drop the outgoing account's newest token.
+                      await this.client.switchAccount(binary, 'claude', { accountNumber: match.number });
+                    }
                     activatedSlot = match.number;
                   }
                 } catch {
@@ -3188,6 +3713,7 @@ export class SidebarController {
       this.pushState();
     } finally {
       this.interactiveFlowDepth -= 1;
+      resumeAutoSwitch();
     }
   }
 
@@ -3200,6 +3726,7 @@ export class SidebarController {
       this.host.showWarning('Direct WSL transfer is only available on Windows.');
       return;
     }
+    let resumeAutoSwitch = (): void => {};
 
     this.interactiveFlowDepth += 1;
     try {
@@ -3246,6 +3773,7 @@ export class SidebarController {
       }
 
       const binary = this.ensureBinary();
+      resumeAutoSwitch = await this.pauseAutoSwitch();
       let built: { bundle: SessionBundle; warnings: string[] };
       try {
         built = await this.runWithProgress(
@@ -3339,6 +3867,7 @@ export class SidebarController {
       this.pushState();
     } finally {
       this.interactiveFlowDepth -= 1;
+      resumeAutoSwitch();
     }
   }
 }

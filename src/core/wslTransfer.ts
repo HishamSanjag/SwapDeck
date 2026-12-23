@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { LOGIN_SAFE_TIMEOUT_MS } from './cliRunner.ts';
 import type { CliRunner } from './cliRunner.ts';
 import { redactSecrets } from './redactor.ts';
 import type { SessionBundle } from './sessionTransfer.ts';
@@ -217,7 +218,15 @@ def import_claude(envelope, force, activate, warnings):
                 try:
                     slot = find_claude_slot_from_list(json.loads(ls.stdout), target_email, target_org)
                     if slot is not None:
-                        sw = subprocess.run([cli, "switch", str(slot), "--force", "--json"], text=True, capture_output=True)
+                        # A plain switch saves the outgoing login first; --force does not.
+                        # Force is only right for reloading the account already active.
+                        sw = subprocess.run([cli, "switch", str(slot), "--json"], text=True, capture_output=True)
+                        try:
+                            switched = sw.returncode == 0 and json.loads(sw.stdout).get("switched") is True
+                        except ValueError:
+                            switched = False
+                        if not switched:
+                            sw = subprocess.run([cli, "switch", str(slot), "--force", "--json"], text=True, capture_output=True)
                         if sw.returncode == 0:
                             activated = slot
                         else:
@@ -368,6 +377,46 @@ def ensure_codex_file_store(codex_home: Path, warnings):
     sep = "" if text.startswith("\n") else "\n"
     atomic_write(cfg, 'cli_auth_credentials_store = "file"\n' + sep + text)
 
+def codex_identity(auth):
+    tokens = auth.get("tokens") if isinstance(auth.get("tokens"), dict) else {}
+    claims = decode_jwt(tokens.get("id_token"))
+    nested = claims.get("https://api.openai.com/auth")
+    nested = nested if isinstance(nested, dict) else {}
+    return (
+        str(claims.get("email") or ""),
+        str(tokens.get("account_id") or nested.get("chatgpt_account_id") or ""),
+        str(nested.get("chatgpt_plan_type") or ""),
+    )
+
+def same_codex_login(email_a, id_a, email_b, id_b):
+    # Seats in one workspace share an account id and one email can span workspaces,
+    # so a login is the same only when both agree.
+    if not email_a or not email_b:
+        return bool(id_a) and id_a == id_b
+    if email_a.lower() != email_b.lower():
+        return False
+    known_a = "" if id_a.lower() == email_a.lower() else id_a
+    known_b = "" if id_b.lower() == email_b.lower() else id_b
+    return not known_a or not known_b or known_a == known_b
+
+def find_codex_slot(acc_map, email, account_id):
+    hits = [
+        (k, str(v.get("accountId") or "")) for k, v in acc_map.items()
+        if isinstance(v, dict) and same_codex_login(email, account_id, str(v.get("email") or ""), str(v.get("accountId") or ""))
+    ]
+    return next((k for k, stored in hits if stored == account_id), hits[0][0] if hits else None)
+
+def refreshed_at(auth):
+    try:
+        stamp = datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", str(auth.get("last_refresh"))).replace("Z", "+00:00"))
+        return stamp.timestamp() if stamp.tzinfo else None
+    except (ValueError, AttributeError):
+        return None
+
+def is_newer(a, b):
+    at, bt = refreshed_at(a), refreshed_at(b)
+    return at is not None and bt is not None and at > bt
+
 def import_codex(payload, force, activate, warnings):
     accounts = payload.get("accounts") or []
     if not isinstance(accounts, list) or not accounts:
@@ -382,6 +431,15 @@ def import_codex(payload, force, activate, warnings):
 
     seq = read_json(seq_path) or {"activeAccountNumber": None, "lastUpdated": now_iso(), "accounts": {}}
     acc_map = seq.get("accounts") if isinstance(seq.get("accounts"), dict) else {}
+    live_auth = read_json(live_auth_path)
+    if live_auth is not None:
+        live_email, live_id, live_plan = codex_identity(live_auth)
+        live_slot = find_codex_slot(acc_map, live_email, live_id)
+        if live_slot is not None:
+            # The live file holds the newest rotated token; save it before replacing it.
+            saved = read_json(creds_dir / f"account-{live_slot}.json")
+            if saved is None or not is_newer(saved, live_auth):
+                atomic_write(creds_dir / f"account-{live_slot}.json", json.dumps(live_auth, indent=2) + "\n")
     imported = overwritten = skipped = 0
     resolved_active = None
     active_auth = None
@@ -398,23 +456,15 @@ def import_codex(payload, force, activate, warnings):
         account_id = str(entry.get("accountId") or tokens.get("account_id") or auth_claims.get("chatgpt_account_id") or "")
         is_target = entry.get("number") == target_active_num
 
-        existing = None
-        for k, v in acc_map.items():
-            if not isinstance(v, dict):
-                continue
-            if account_id and v.get("accountId") == account_id:
-                existing = k
-                break
-            if email and str(v.get("email") or "").lower() == email.lower():
-                existing = k
-                break
-
+        existing = find_codex_slot(acc_map, email, account_id)
         if existing is not None:
-            if not force:
+            saved = read_json(creds_dir / f"account-{existing}.json")
+            keep_local = saved is not None and is_newer(saved, auth)
+            if not force or keep_local:
                 skipped += 1
                 if is_target:
                     resolved_active = int(existing)
-                    active_auth = auth
+                    active_auth = saved or auth
                 continue
             slot = existing
             overwritten += 1
@@ -446,16 +496,24 @@ def import_codex(payload, force, activate, warnings):
             resolved_active = int(slot)
             active_auth = auth
 
+    did_activate = active_auth is not None and (activate or not live_auth_path.exists())
+    if did_activate and live_auth_path.exists():
+        if live_auth is None or not live_email:
+            did_activate = False
+            warnings.append("Codex in WSL is signed in with a login SwapDeck cannot identify, so it was left active.")
+        elif find_codex_slot(acc_map, live_email, live_id) is None:
+            slot = str(max((int(k) for k in acc_map if str(k).isdigit()), default=0) + 1)
+            atomic_write(creds_dir / f"account-{slot}.json", json.dumps(live_auth, indent=2) + "\n")
+            acc_map[slot] = {"email": live_email, "accountId": live_id or live_email, "planType": live_plan, "added": now_iso()}
+            warnings.append(f"Saved {live_email}, which was signed in to Codex in WSL, as #{slot}.")
+
     seq["accounts"] = acc_map
     seq["lastUpdated"] = now_iso()
-    if resolved_active is not None and (activate or seq.get("activeAccountNumber") in (None, 0) or not live_auth_path.exists()):
+    if did_activate:
         seq["activeAccountNumber"] = resolved_active
     atomic_write(seq_path, json.dumps(seq, indent=2) + "\n")
-
-    did_activate = False
-    if active_auth is not None and (activate or not live_auth_path.exists()):
+    if did_activate:
         atomic_write(live_auth_path, json.dumps(active_auth, indent=2) + "\n")
-        did_activate = True
     ensure_codex_file_store(codex_home, warnings)
 
     return {
@@ -570,7 +628,7 @@ export async function importBundleIntoWsl(
         force: options.force,
         activate: options.activate,
       })}\n`,
-      timeoutMs: 45_000,
+      timeoutMs: LOGIN_SAFE_TIMEOUT_MS,
     },
   );
 

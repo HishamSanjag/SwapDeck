@@ -102,9 +102,9 @@
   }
 
   function formatReset(win) {
+    if (win.elapsed) return '';
     if (win.countdown) return win.countdown;
-    if (win.clock) return win.clock;
-    if (!win.resetsAt) return '';
+    if (!win.resetsAt) return win.clock || '';
     const d = new Date(win.resetsAt);
     if (Number.isNaN(d.getTime())) return '';
     const diffMs = d.getTime() - Date.now();
@@ -118,6 +118,23 @@
     const days = Math.floor(hrs / 24);
     const remHrs = hrs % 24;
     return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
+  }
+
+  /** Time left on a bar, or a blank clock for a window that has not started. */
+  function resetLabel(win) {
+    return formatReset(win) || (win.pct === 0 ? '--:--' : '');
+  }
+
+  /** Plain-English hover text: how much is used, and when the window resets. */
+  function windowTooltip(win, provider) {
+    const clock = formatResetClock(win);
+    const parts = [`${win.label}: ${quotaReading(win.pct, provider).label}`];
+    if (win.elapsed) return `${parts[0]} · reset at ${clock}, new timer not set yet`;
+    const reset = formatReset(win);
+    if (reset) parts.push(`resets in ${reset}${clock ? ` (${clock})` : ''}`);
+    else if (win.pct === 0) parts.push('timer starts with your next message');
+    if (win.aheadOfPace) parts.push('ahead of pace');
+    return parts.join(' · ');
   }
 
   function formatResetClock(win) {
@@ -186,35 +203,57 @@
   }
 
   function needsLogin(account) {
-    return account.usageStatus === 'token_expired' || account.usageStatus === 'relogin_required';
+    // `token_expired` alone is temporary: the CLI renews it. The host upgrades a lasting one.
+    return account.usageStatus === 'relogin_required';
   }
 
   function canRenew(provider, account, caps) {
-    return provider.id === 'claude' && !account.active && (caps.relogin || caps.login);
+    if (account.authMode === 'api_key' || account.usageStatus === 'api_key') return false;
+    if (provider.id === 'codex') return Boolean(caps.codex);
+    if (provider.id === 'agy') return Boolean(caps.agy);
+    return provider.id === 'claude' && Boolean(caps.relogin || caps.login);
   }
 
-  function renewAccount(account) {
-    post({ type: 'reloginAccount', accountNumber: account.number, label: account.alias || account.email });
+  function renewAccount(provider, account) {
+    post({ type: 'reloginAccount', provider: provider.id, accountNumber: account.number, label: account.alias || account.email });
   }
 
   function loginWarning(provider, account, caps) {
     if (!needsLogin(account)) return null;
     const canSignIn = canRenew(provider, account, caps);
-    const guidance = provider.id === 'claude' && account.active
-      ? `Run /login in Claude Code, then run ${state.compatibility?.binary?.kind === 'claude-swap' ? 'claude-swap' : 'ccswap'} add.`
-      : `Sign in again using the ${provider.label} CLI.`;
+    const guidance = `Sign in again using the ${provider.label} CLI.`;
     return el('div', { class: 'login-warning' }, [
       el('strong', { text: '⚠ Sign-in required' }),
       canSignIn
         ? el('button', {
             class: 'btn primary compact',
             text: 'Re-authenticate',
-            title: 'Open the CLI sign-in flow in a VS Code terminal',
+            title: 'Sign in again in your browser. SwapDeck saves it for you.',
             'aria-label': `Re-authenticate account #${account.number} (${account.alias || account.email})`,
             disabled: Boolean(state.busyAction),
-            onClick: () => renewAccount(account),
+            onClick: () => renewAccount(provider, account),
           })
         : el('span', { class: 'login-help', text: guidance }),
+    ]);
+  }
+
+  /** An open extension keeps the login it started with until the window reloads. */
+  function reloadBanner(provider) {
+    const item = (state.ideReload || []).find((p) => p.provider === provider.id);
+    if (!item) return null;
+    const name = item.provider === 'codex' ? 'Codex' : 'Antigravity';
+    return el('div', { class: 'login-warning', role: 'status' }, [
+      el('strong', { text: `⚠ The open ${name} tab is not on ${item.activeLabel} yet` }),
+      el('button', {
+        class: 'btn primary compact',
+        text: 'Reload Window',
+        title: 'Reload VS Code so the extension picks up the active account',
+        onClick: () => post({ type: 'reloadWindow' }),
+      }),
+      el('span', {
+        class: 'login-help',
+        text: `It still uses ${item.loadedLabel || 'the old sign-in'} until VS Code reloads.`,
+      }),
     ]);
   }
 
@@ -252,6 +291,90 @@
 
   const DEFAULT_GROUP_ORDER = ['active', 'sign-in', 'ready', 'standby', 'attention'];
   let suppressNextGroupClick = false;
+  // A refresh during a drag would replace the element being dragged, so it waits.
+  let dragging = false;
+  let renderAfterDrag = false;
+
+  function setDragging(on) {
+    dragging = on;
+    if (!on && renderAfterDrag) {
+      renderAfterDrag = false;
+      render();
+    }
+  }
+
+  function moveAccount(provider, movedNumber, targetNumber, position) {
+    const accounts = provider.accounts.filter((a) => a.number !== movedNumber);
+    const moved = provider.accounts.find((a) => a.number === movedNumber);
+    const index = accounts.findIndex((a) => a.number === targetNumber);
+    if (!moved || index < 0) return;
+    accounts.splice(position === 'before' ? index : index + 1, 0, moved);
+    if (accounts.every((a, i) => a === provider.accounts[i])) return;
+    provider.accounts = accounts;
+    state.sortOrder = 'custom';
+    render();
+    post({ type: 'setAccountOrder', provider: provider.id, accountNumbers: accounts.map((a) => a.number) });
+  }
+
+  /** Grip on a card: drag it, or focus it and press the up and down arrow keys. */
+  function accountGrip(provider, account, group, displayName) {
+    if (group.length < 2) return null;
+    const index = group.findIndex((a) => a.number === account.number);
+    const grip = el('button', {
+      type: 'button',
+      class: 'account-grip',
+      id: `grip-${provider.id}-${account.number}`,
+      text: '⠿',
+      title: 'Drag to reorder, or press ↑ ↓',
+      'aria-label': `Move ${displayName}. Use the up and down arrow keys.`,
+    });
+    grip.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const target = group[index + step];
+      if (!target) return;
+      moveAccount(provider, account.number, target.number, step < 0 ? 'before' : 'after');
+      document.getElementById(grip.id)?.focus();
+    });
+    grip.addEventListener('pointerdown', (e) => {
+      const card = grip.closest('.card');
+      const list = card?.parentElement;
+      if (e.button !== 0 || !list) return;
+      e.preventDefault();
+      const cards = Array.from(list.querySelectorAll('.card[data-account]'));
+      let drop = null;
+      const clear = () => cards.forEach((c) => c.classList.remove('drop-before', 'drop-after'));
+      const onMove = (ev) => {
+        if (!dragging && Math.abs(ev.clientY - e.clientY) < 5) return;
+        setDragging(true);
+        card.classList.add('is-dragging');
+        clear();
+        const next = cards.find((c) => {
+          const box = c.getBoundingClientRect();
+          return ev.clientY < box.top + box.height / 2;
+        });
+        drop = next ? { card: next, position: 'before' } : { card: cards[cards.length - 1], position: 'after' };
+        if (drop.card === card) drop = null;
+        else drop.card.classList.add(`drop-${drop.position}`);
+      };
+      const finish = (ev) => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        clear();
+        card.classList.remove('is-dragging');
+        const target = ev.type === 'pointerup' ? drop : null;
+        setDragging(false);
+        const current = (state.snapshot?.providers || []).find((p) => p.id === provider.id);
+        if (target && current) moveAccount(current, account.number, Number(target.card.dataset.account), target.position);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    });
+    return grip;
+  }
 
   function normalizeGroupOrder(raw) {
     const out = [];
@@ -295,7 +418,7 @@
       if (e.target && e.target.closest && e.target.closest('.group-move-btn')) return;
 
       const startY = e.clientY;
-      let dragging = false;
+      let started = false;
       /** @type {string | null} */
       let dropTargetId = null;
       /** @type {'before' | 'after'} */
@@ -310,9 +433,10 @@
       };
 
       const onMove = (ev) => {
-        if (!dragging && Math.abs(ev.clientY - startY) < 5) return;
-        if (!dragging) {
-          dragging = true;
+        if (!started && Math.abs(ev.clientY - startY) < 5) return;
+        if (!started) {
+          started = true;
+          setDragging(true);
           suppressNextGroupClick = true;
           blockEl.classList.add('is-dragging');
           container?.classList.add('is-reordering-groups');
@@ -356,7 +480,8 @@
         clearIndicators();
         blockEl.classList.remove('is-dragging');
         container?.classList.remove('is-reordering-groups');
-        if (dragging) {
+        if (started) {
+          setDragging(false);
           const target = dropTargetId;
           const pos = dropPos;
           window.setTimeout(() => {
@@ -1029,7 +1154,7 @@
     const toolChoices = [
       { id: 'claude', name: 'Claude Code', sub: 'Anthropic CLI, VS Code & Desktop', installed: Boolean(claudeTool?.installed) },
       { id: 'codex', name: 'OpenAI Codex', sub: 'Codex CLI, VS Code & ChatGPT app', installed: Boolean(codexTool?.installed) },
-      { id: 'agy', name: 'Antigravity', sub: 'macOS / SSH switching via ccswap', installed: false },
+      { id: 'agy', name: 'Antigravity', sub: 'CLI, IDE & VS Code extension', installed: Boolean(aiTools.find((t) => t.id === 'agy')?.installed) },
       { id: 'opencode-ultra', name: 'OpenCode Ultra', sub: 'Google AI Ultra isolated pool', installed: false },
     ];
 
@@ -1765,7 +1890,7 @@
       current;
     const options = [];
 
-    if (caps.login && (target.id === 'claude' || target.id === 'opencode-ultra')) {
+    if (target.id === 'codex' || target.id === 'agy' || caps.login) {
       options.push(
         el(
           'button',
@@ -1780,7 +1905,7 @@
             el('span', { class: 'option-title', text: 'Browser Login (Recommended)' }),
             el('span', {
               class: 'option-desc',
-              text: 'Opens a terminal so you can sign in with your browser without logging out your current account.',
+              text: 'Sign in with your browser. The account you use now stays signed in.',
             }),
           ],
         ),
@@ -1888,12 +2013,6 @@
         }),
       ]),
       pickerRow,
-      target.id === 'agy' && state.compatibility?.platform === 'win32'
-        ? el('div', {
-            class: 'banner info',
-            text: 'Antigravity on Windows: ccswap currently supports native Antigravity switching on macOS Keychain or Linux/SSH file backends only.',
-          })
-        : null,
       ...(options.length > 0
         ? options
         : [el('div', { class: 'account-sub wrap', text: 'No add methods reported by this CLI.' })]),
@@ -2010,12 +2129,12 @@
     const pct = typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
     const isExhausted = pct !== null && pct >= 100;
     const reading = quotaReading(pct, provider);
-    const reset = formatReset(win);
+    const reset = resetLabel(win);
     const rightParts = [reading.label];
     if (reset) rightParts.push(reset);
     if (win.aheadOfPace) rightParts.push('!');
 
-    return el('div', { class: 'win-cell', title: `${win.label}: ${reading.label}${reset ? ` · resets ${reset}` : ''}${win.aheadOfPace ? ' · ahead of pace' : ''}` }, [
+    return el('div', { class: 'win-cell', title: windowTooltip(win, provider) }, [
       el('div', { class: 'win-meta' }, [
         el('span', { class: 'win-label', text: win.label }),
         el('span', { class: `win-right${isExhausted ? ' exhausted' : ''}`, text: rightParts.join(' · ') }),
@@ -2112,12 +2231,19 @@
         });
       }
     } else if (provider.id === 'agy') {
+      const lead = account.active ? 'Open' : 'Switch to this account and open';
+      if (launchers.agyExt) {
+        opts.push({ target: 'vscode-chat', label: 'VS Code Tab', desc: `${lead} the Antigravity panel in VS Code` });
+      }
+      if (launchers.agyCli) {
+        opts.push({ target: 'terminal-run', label: 'Terminal CLI', desc: `${lead} agy in a terminal` });
+      }
       opts.push({
         target: 'desktop-app',
         label: 'Antigravity IDE',
         desc: launchers.agyApp
-          ? 'Open Antigravity window in current workspace'
-          : 'Asks you to locate Antigravity executable if not auto-detected',
+          ? `${lead} this workspace in Antigravity`
+          : 'Asks you to locate the Antigravity app if not auto-detected',
       });
     }
 
@@ -2136,14 +2262,19 @@
     return !weeklyExhausted;
   }
 
-  function isFiveHourWindowIdle(account) {
+  function isFiveHourWindowIdle(provider, account) {
     const windows = account.windows || [];
     const w5 = windows.find((w) => w.id === '5h' || w.durationS === 18000 || /^5h/i.test(w.label || ''));
     if (!w5) {
-      return windows.length > 0;
+      // A weekly-only Codex plan has no 5-hour window to start.
+      return provider.id !== 'codex' && windows.length > 0;
     }
     const resetMs = w5.resetsAt ? Date.parse(w5.resetsAt) : NaN;
-    const hasFutureReset = Number.isFinite(resetMs) && resetMs > Date.now();
+    if (Number.isFinite(resetMs) && resetMs <= Date.now()) return true;
+    // Codex reports an unused window as resetting a full five hours after the reading.
+    const readAt = Date.parse(account.usageFetchedAt || account.lastGoodFetchedAt || '');
+    if (provider.id === 'codex' && w5.pct === 0 && Math.abs(resetMs - readAt - 18000000) <= 120000) return true;
+    const hasFutureReset = Number.isFinite(resetMs);
     const hasCountdown = Boolean(
       w5.countdown &&
         String(w5.countdown).trim().length > 0 &&
@@ -2152,7 +2283,7 @@
     return (w5.pct === 0 || w5.pct === null || w5.pct === undefined) && !hasFutureReset && !hasCountdown;
   }
 
-  function renderAccountCard(provider, account, caps) {
+  function renderAccountCard(provider, account, caps, group) {
     const cardKey = `${provider.id}:${account.number}`;
     const isExpanded = expandedCardKey === cardKey;
     const isSessionOpen = openSessionCardKey === cardKey;
@@ -2208,6 +2339,8 @@
       microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
     } else if (account.usageStatus === 'refresh_conflict') {
       microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
+    } else if (account.usageStatus === 'token_expired') {
+      microBadges.push(el('span', { class: 'badge info', text: 'renewing', title: 'The CLI is renewing this sign-in' }));
     } else if (!needsLogin(account) && account.windowsSource === 'lastGood') {
       microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
     }
@@ -2408,8 +2541,8 @@
       accountActions.push(
         actionChip(
           'Re-authenticate',
-          'Renew expired browser OAuth login in terminal without switching',
-          () => renewAccount(account),
+          'Sign in again in your browser and update this saved account',
+          () => renewAccount(provider, account),
           { disabled: busy },
         ),
       );
@@ -2516,16 +2649,18 @@
       'div',
       {
         class: `card${account.active ? ' active-card' : ''}${account.disabled ? ' disabled-card' : ''}`,
+        'data-account': account.number,
       },
       [
         el('div', { class: 'card-top' }, [
           el('div', { class: 'card-identity', title: `${account.email}${account.organizationName ? ` · ${account.organizationName}` : ''}` }, [
+            accountGrip(provider, account, group, displayName),
             el('span', { class: `status-dot ${dotClass}` }),
             el('span', { class: 'slot-num', text: `#${account.number}` }),
             el('span', { class: 'account-name', text: displayName }),
           ]),
           el('div', { class: 'card-top-actions' }, [
-            canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(account)
+            canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(provider, account)
               ? el('button', {
                   class: 'btn compact ghost warmup-btn',
                   text: 'Warm up',
@@ -2968,6 +3103,7 @@
           caps.sortFlag
             ? el('option', { value: 'reset', text: 'Soonest reset', selected: state.sortOrder === 'reset' })
             : null,
+          el('option', { value: 'custom', text: 'My order', selected: state.sortOrder === 'custom' }),
         ],
       ),
     ]);
@@ -2979,12 +3115,7 @@
       renderAutoSwitchBar(current, caps),
       providerBar,
       tips,
-      current.id === 'agy' && state.compatibility?.platform === 'win32'
-        ? el('div', {
-            class: 'banner info',
-            text: 'Antigravity on Windows: ccswap currently supports native Antigravity switching on macOS Keychain or Linux/SSH file backends only.',
-          })
-        : null,
+      reloadBanner(current),
       current.error
         ? el('div', { class: 'banner warning' }, [
             el('span', { text: `${current.label}: ${current.error}` }),
@@ -3099,7 +3230,7 @@
                   ? el(
                       'div',
                       { class: 'account-list' },
-                      group.items.map((acc) => renderAccountCard(current, acc, caps)),
+                      group.items.map((acc) => renderAccountCard(current, acc, caps, filtering ? [] : group.items)),
                     )
                   : null,
               ]);
@@ -4083,6 +4214,8 @@
           ? 'paused'
           : acc.usageStatus === 'pilot_expired'
             ? 'expired'
+            : acc.usageStatus === 'token_expired'
+            ? 'renewing'
             : acc.standby
               ? 'standby'
               : !needsLogin(acc) && acc.windowsSource === 'lastGood'
@@ -4099,18 +4232,11 @@
                     typeof win.pct === 'number' ? Math.max(0, Math.min(100, win.pct)) : null;
                   const isExhausted = pct !== null && pct >= 100;
                   const reading = quotaReading(pct, current.id);
-                  const reset = formatReset(win);
-                  const clock = formatResetClock(win);
-                  const tooltipParts = [
-                    `${win.label}: ${reading.label}`,
-                  ];
-                  if (reset) tooltipParts.push(`resets in ${reset}`);
-                  if (clock) tooltipParts.push(`(${clock})`);
-                  if (win.aheadOfPace) tooltipParts.push('ahead of pace');
+                  const reset = resetLabel(win);
 
                   return el(
                     'div',
-                    { class: 'mini-win-cell', title: tooltipParts.join(' · ') },
+                    { class: 'mini-win-cell', title: windowTooltip(win, current.id) },
                     [
                       el('div', { class: 'mini-win-meta' }, [
                         el('span', { class: 'mini-win-label', text: win.label }),
@@ -4211,7 +4337,7 @@
       }),
     );
 
-    return [topBar, providerChips, statusLine, list];
+    return [topBar, providerChips, statusLine, reloadBanner(current), list];
   }
 
   function render() {
@@ -4279,7 +4405,8 @@
           dismissedNoticeId = firstNotice.id;
         }
       }
-      render();
+      if (dragging) renderAfterDrag = true;
+      else render();
     }
   });
 

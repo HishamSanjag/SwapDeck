@@ -1,8 +1,11 @@
 import type {
   AccountGroupId,
+  AccountOrder,
   DesktopAppProvider,
   ExtensionConfig,
   HostToWebviewMessage,
+  ReloadBoundProvider,
+  SortOrder,
   StatusBarSummary,
 } from '../core/types.ts';
 
@@ -29,6 +32,10 @@ export interface HostAdapter {
   dismissClaudeTip(key: 'showClaudeSwitchTip' | 'showClaudeResetTip'): Promise<void>;
   setQuotaDisplay(mode: ExtensionConfig['quotaDisplay']): Promise<void>;
   setGroupOrder(groupOrder: AccountGroupId[]): Promise<void>;
+  setSortOrder(sortOrder: SortOrder): Promise<void>;
+  /** Kept out of settings.json, which may be synced, because it holds account emails. */
+  getAccountOrder(): AccountOrder;
+  setAccountOrder(order: AccountOrder): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
   setExecutablePath(executablePath: string): Promise<void>;
   setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void>;
@@ -42,8 +49,15 @@ export interface HostAdapter {
     title: string;
     filters?: Record<string, string[]>;
   }): Promise<string | undefined>;
-  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean };
-  openIdeSession(provider: 'claude' | 'codex'): Promise<boolean>;
+  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean; agyExt: boolean };
+  openIdeSession(provider: 'claude' | 'codex' | 'agy'): Promise<boolean>;
+  /** Whether the extension is running, so it already holds a login in memory. */
+  isIdeExtensionActive(provider: ReloadBoundProvider): boolean;
+  /** Codex CLI shipped inside the Codex extension, for people without the CLI. */
+  getBundledCodexPath(): string | null;
+  /** Non-blocking message with a button that reloads the window. */
+  offerReload(message: string): void;
+  reloadWindow(): Promise<void>;
   postMessage(message: HostToWebviewMessage): void;
   showInfo(message: string): void;
   showWarning(message: string): void;
@@ -55,7 +69,14 @@ export interface HostAdapter {
   ): Promise<T>;
   promptInput(options: PromptInputOptions): Promise<string | undefined>;
   pickQuickItem(items: QuickPickOption[], placeHolder: string, title?: string): Promise<string | undefined>;
-  runInTerminal(title: string, command: string, args: string[], onClosed?: () => void): string;
+  runInTerminal(
+    title: string,
+    command: string,
+    args: string[],
+    /** `exitCode` is undefined when the person closed the terminal. */
+    onClosed?: (exitCode?: number) => void,
+    env?: Record<string, string>,
+  ): string;
   focusTerminal(id: string): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   updateStatusBar(summary: StatusBarSummary): void;

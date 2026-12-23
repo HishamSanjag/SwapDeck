@@ -60,7 +60,7 @@ function findAliasInSubdir(
 }
 
 export type ClaudeDesktopKind = 'custom' | 'squirrel' | 'msix' | 'macos-app';
-export type DesktopAppKind = ClaudeDesktopKind | 'cli-app';
+export type DesktopAppKind = ClaudeDesktopKind | 'desktop-app';
 
 export interface DetectedClaudeDesktop {
   kind: ClaudeDesktopKind;
@@ -236,46 +236,43 @@ export function detectAgyDesktop(
   const home = options.homeDir ?? os.homedir();
 
   const configured = options.configuredPath?.trim();
-  if (configured && exists(configured)) {
+  // Paths saved by earlier versions may point at the console program.
+  if (configured && !/[\\/]agy(\.exe)?$/i.test(configured) && exists(configured)) {
     return { kind: 'custom', path: configured };
   }
 
+  // `agy` is a console program: starting it here would open nothing the user can see.
   if (platform === 'win32') {
-    const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-    const localBin = path.join(localAppData, 'agy', 'bin', 'agy.exe');
-    if (exists(localBin)) {
-      return { kind: 'cli-app', path: localBin };
-    }
-    const rawPath = env.PATH || env.Path || '';
-    for (const dir of rawPath.split(';')) {
-      const trimmed = dir.trim();
-      if (!trimmed) continue;
-      const candidate = path.join(trimmed, 'agy.exe');
-      if (exists(candidate)) {
-        return { kind: 'cli-app', path: candidate };
-      }
-    }
-    return null;
+    const localPrograms = path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs');
+    const roots = [localPrograms, env.ProgramFiles || 'C:\\Program Files'];
+    return detectFirstExisting(
+      [
+        ...roots.map((root) => path.join(root, 'Antigravity IDE', 'Antigravity IDE.exe')),
+        ...roots.map((root) => path.join(root, 'Antigravity', 'Antigravity.exe')),
+      ].map((exe) => ({ kind: 'desktop-app' as const, path: exe })),
+      exists,
+    );
   }
 
   if (platform === 'darwin') {
-    const macApp = '/Applications/Antigravity.app/Contents/MacOS/Antigravity';
-    if (exists(macApp)) {
-      return { kind: 'macos-app', path: macApp };
-    }
+    return detectFirstExisting(
+      ['Antigravity IDE', 'Antigravity'].flatMap((name) =>
+        [name, 'Electron'].map((exe) => ({
+          kind: 'macos-app' as const,
+          path: `/Applications/${name}.app/Contents/MacOS/${exe}`,
+        })),
+      ),
+      exists,
+    );
   }
 
-  const rawPath = env.PATH || '';
-  for (const dir of rawPath.split(':')) {
-    const trimmed = dir.trim();
-    if (!trimmed) continue;
-    const candidate = path.join(trimmed, 'agy');
-    if (exists(candidate)) {
-      return { kind: 'cli-app', path: candidate };
-    }
-  }
-
-  return null;
+  const dirs = (env.PATH || '').split(':').map((dir) => dir.trim()).filter(Boolean);
+  return detectFirstExisting(
+    ['antigravity-ide', 'antigravity'].flatMap((name) =>
+      dirs.map((dir) => ({ kind: 'desktop-app' as const, path: path.join(dir, name) })),
+    ),
+    exists,
+  );
 }
 
 export function getDesktopProfileDir(
@@ -321,6 +318,7 @@ export function launchDesktopAppDirect(
       windowsHide: false,
       env: buildCleanDesktopEnv(baseEnv),
     });
+    child.on('error', () => {});
     child.unref();
     return { pid: child.pid ?? null };
   }
@@ -330,6 +328,8 @@ export function launchDesktopAppDirect(
     windowsHide: false,
     env: buildCleanDesktopEnv(baseEnv),
   });
+  // A missing file is reported later as an event, which would otherwise crash the host.
+  child.on('error', () => {});
   child.unref();
   return { pid: child.pid ?? null };
 }

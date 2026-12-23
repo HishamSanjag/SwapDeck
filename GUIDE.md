@@ -26,15 +26,21 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
 
 1. Choose the provider (**Claude Code**, **Codex**, **Antigravity**, or **OpenCode Ultra**).
 2. Choose how to enroll:
-   - **Browser Login (Recommended):** Opens the official login command in a VS Code terminal without overwriting your active account.
+   - **Browser Login (Recommended):** Opens the official login command in a VS Code terminal without overwriting your active account. Works for every provider.
    - **Save Current Login:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
    - **Setup-Token or API Key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
 
-> **Antigravity on Windows:** Upstream `ccswap` currently supports native Antigravity switching on **macOS Keychain** or **Linux/SSH file backends** only.
+> **Antigravity on Windows:** SwapDeck switches the shared Antigravity login in Windows Credential Manager. The CLI, the IDE and the VS Code extension all use it, so restart any that are open after a switch. Only personal Google accounts are supported.
+
+### Signing In Again
+
+When an account shows **Sign-in required**, click **Re-authenticate** and finish in your browser. This also works for the account you are using now. If you pick a different account in the browser, SwapDeck tells you.
 
 ### Organizing Accounts (`⋯` Menu)
 
 Drag and drop any group header on the **Accounts** tab (or click its hover `↑` / `↓` buttons) to reorder **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** across both views.
+
+Drag the grip `⠿` on an account card to move it inside its group, or focus the grip and press ↑ ↓. The sort menu changes to **My order**. This only changes the list: account numbers and Auto-Switch choices stay the same.
 
 Every account card has a **`⋯`** button grouped into three clear sections:
 
@@ -76,10 +82,15 @@ Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer 
 | Target | What It Does |
 | --- | --- |
 | **VS Code Tab** | Switches active account if needed and opens a new **Claude Code** (`anthropic.claude-code`) or **Codex** (`openai.chatgpt`) tab inside VS Code. |
+| **VS Code Tab (Antigravity)** | Switches active account if needed and opens the **Google Antigravity** (`google.google-antigravity`) panel. |
 | **Terminal CLI** | Runs an isolated `ccswap [provider] run <N>` session in a VS Code terminal, tracked under **Running Instances** with 1-click **Focus**. |
 | **Remote Control** | Starts Claude Code Remote Control (`rc`) in a tracked terminal. |
 | **Claude Desktop / Codex Desktop** | Launches the Desktop app with an isolated `--user-data-dir` profile for that account. Automatically detects per-user installs, Windows Store/MSIX `WindowsApps` aliases, and macOS `.app` bundles. |
-| **Antigravity IDE** | Opens an Antigravity window in the current workspace. |
+| **Antigravity IDE** | Switches active account if needed and opens the current workspace in Antigravity. |
+
+### Why Codex Asks to Reload the Window
+
+The Codex extension reads its login once, when VS Code starts. After a switch it keeps using the previous account until the window reloads. SwapDeck shows which account the tab is still using, with a **Reload Window** button. Reloading keeps unsaved files but stops running terminals and chats in that window.
 
 ### Why Desktop Apps Ask You to Sign In Once
 
@@ -121,7 +132,7 @@ SwapDeck keeps the panel calm by default:
    - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.
 4. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension swapdeck-1.0.4.vsix --force
+   code --install-extension swapdeck-1.1.0.vsix --force
    ```
 5. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
 6. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.

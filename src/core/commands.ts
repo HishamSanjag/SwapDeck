@@ -242,6 +242,10 @@ export function buildCodexUsageArgs(): string[] {
   return assertAllowedArgs(['codex', 'usage', '--json']);
 }
 
+export function buildAgyUsageArgs(): string[] {
+  return assertAllowedArgs(['agy', 'usage', '--json']);
+}
+
 export function buildRedeemResetArgs(target: number | string): string[] {
   return assertAllowedArgs(['codex', 'redeem-reset', String(target), '--yes', '--json']);
 }

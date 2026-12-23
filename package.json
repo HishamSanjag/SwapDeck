@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -283,10 +283,17 @@
           "enum": [
             "default",
             "usable-first",
-            "reset"
+            "reset",
+            "custom"
+          ],
+          "enumDescriptions": [
+            "Slot number.",
+            "Accounts you can use now come first.",
+            "The account that resets soonest comes first.",
+            "The order you made by dragging accounts."
           ],
           "default": "usable-first",
-          "description": "Default ordering for accounts in the sidebar when supported by the installed CLI version."
+          "description": "How accounts are sorted in the sidebar."
         },
         "ccswap.groupOrder": {
           "type": "array",

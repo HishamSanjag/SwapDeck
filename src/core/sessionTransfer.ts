@@ -1,9 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -446,11 +447,13 @@ function decodeJwtPayload(token: unknown): Record<string, unknown> {
   }
 }
 
-function extractCodexIdentity(auth: Record<string, unknown>): {
+interface CodexIdentity {
   email: string;
   accountId: string;
   planType: string;
-} {
+}
+
+function extractCodexIdentity(auth: Record<string, unknown>): CodexIdentity {
   const tokens =
     auth.tokens !== null && typeof auth.tokens === 'object' && !Array.isArray(auth.tokens)
       ? (auth.tokens as Record<string, unknown>)
@@ -475,26 +478,69 @@ function extractCodexIdentity(auth: Record<string, unknown>): {
     (typeof tokens.account_id === 'string' && tokens.account_id) ||
     (typeof authClaim.chatgpt_account_id === 'string' && authClaim.chatgpt_account_id) ||
     '';
+  if (!email && typeof auth.OPENAI_API_KEY === 'string' && auth.OPENAI_API_KEY) {
+    // Same label ccswap gives an API-key login, so both tools find the same slot.
+    const digest = createHash('sha256').update(auth.OPENAI_API_KEY, 'utf8').digest('hex').slice(0, 10);
+    const label = `api-key-${digest}@codex.local`;
+    return { email: label, accountId: accountId || label, planType: '' };
+  }
   const planType =
     (typeof authClaim.chatgpt_plan_type === 'string' && authClaim.chatgpt_plan_type) || '';
 
   return { email, accountId, planType };
 }
 
+/**
+ * Whether two Codex logins are the same one. Neither field is enough alone: seats
+ * in one ChatGPT workspace share an account id, and one email can hold seats in
+ * several workspaces. Matching on either would overwrite another login's tokens.
+ */
+function sameCodexLogin(
+  a: { email: string; accountId: string },
+  b: { email: string; accountId: string },
+): boolean {
+  if (!a.email || !b.email) {
+    return Boolean(a.accountId) && a.accountId === b.accountId;
+  }
+  if (a.email.toLowerCase() !== b.email.toLowerCase()) {
+    return false;
+  }
+  // ccswap stores the email as the account id when a login has none.
+  const known = (id: { email: string; accountId: string }): string =>
+    id.accountId.toLowerCase() === id.email.toLowerCase() ? '' : id.accountId;
+  const idA = known(a);
+  const idB = known(b);
+  return !idA || !idB || idA === idB;
+}
+
+function codexRecordIdentity(record: Record<string, unknown>): { email: string; accountId: string } {
+  return {
+    email: typeof record.email === 'string' ? record.email : '',
+    accountId: typeof record.accountId === 'string' ? record.accountId : '',
+  };
+}
+
+function findCodexSlot(
+  accounts: Record<string, Record<string, unknown>>,
+  id: { email: string; accountId: string },
+): string | null {
+  const matches = Object.entries(accounts).filter(([, rec]) => sameCodexLogin(id, codexRecordIdentity(rec)));
+  const exact = matches.find(([, rec]) => codexRecordIdentity(rec).accountId === id.accountId);
+  return (exact ?? matches[0])?.[0] ?? null;
+}
+
 function codexAuthMatchesRecord(
   live: Record<string, unknown>,
   record: Record<string, unknown>,
 ): boolean {
-  const id = extractCodexIdentity(live);
-  const recAccountId = typeof record.accountId === 'string' ? record.accountId : '';
-  const recEmail = typeof record.email === 'string' ? record.email : '';
-  if (id.accountId && recAccountId) {
-    return id.accountId === recAccountId;
-  }
-  if (id.email && recEmail) {
-    return id.email.toLowerCase() === recEmail.toLowerCase();
-  }
-  return false;
+  return sameCodexLogin(extractCodexIdentity(live), codexRecordIdentity(record));
+}
+
+/** True only when both logins say when they were refreshed and `a` is later. */
+function isNewerCodexAuth(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const at = typeof a.last_refresh === 'string' ? Date.parse(a.last_refresh) : NaN;
+  const bt = typeof b.last_refresh === 'string' ? Date.parse(b.last_refresh) : NaN;
+  return Number.isFinite(at) && Number.isFinite(bt) && at > bt;
 }
 
 function isValidCodexAuth(auth: unknown): auth is Record<string, unknown> {
@@ -651,9 +697,37 @@ export function ensureCodexFileStoreConfig(
   return { updated: true, warning: null };
 }
 
+/** Next free slot. Skips numbers whose old ccswap session folder still exists. */
+function nextCodexSlot(
+  codexDir: string,
+  accounts: Record<string, Record<string, unknown>>,
+  desired?: number,
+): string {
+  let retained: string[] = [];
+  try {
+    retained = readdirSync(join(codexDir, 'sessions')).map((name) => name.split('-', 1)[0]);
+  } catch {
+    // No session folders yet.
+  }
+  const isFree = (slot: string): boolean => !(slot in accounts) && !retained.includes(slot);
+  if (desired !== undefined && isFree(String(desired))) {
+    return String(desired);
+  }
+  let next = Object.keys(accounts).reduce((max, k) => (/^\d+$/.test(k) ? Math.max(max, Number(k)) : max), 0) + 1;
+  while (!isFree(String(next))) {
+    next += 1;
+  }
+  return String(next);
+}
+
 export function importCodexAccounts(
   payload: CodexExportPayload,
-  options?: SessionStoreEnv & { force?: boolean; activate?: boolean },
+  options?: SessionStoreEnv & {
+    force?: boolean;
+    activate?: boolean;
+    /** The login was just issued, so it wins over whatever is stored. */
+    freshSignIn?: boolean;
+  },
 ): ProviderImportCounts {
   const platform = getPlatform(options);
   const force = options?.force ?? false;
@@ -675,10 +749,16 @@ export function importCodexAccounts(
 
   const backupRoot = resolveBackupRoot(options, true);
   const codexDir = join(backupRoot, 'codex');
-  const credsDir = join(codexDir, 'credentials');
   const seqPath = join(codexDir, 'sequence.json');
   const codexHome = resolveCodexHome(options);
   const liveAuthPath = join(codexHome, 'auth.json');
+  const credPath = (slot: string): string => join(codexDir, 'credentials', `account-${slot}.json`);
+  const readSaved = (slot: string): Record<string, unknown> | null => {
+    const saved = readJsonObject(credPath(slot));
+    return isValidCodexAuth(saved) ? saved : null;
+  };
+  const writeAuth = (filePath: string, auth: Record<string, unknown>): void =>
+    atomicWritePrivateFile(filePath, `${JSON.stringify(auth, null, 2)}\n`, platform);
 
   const existingSeq = readJsonObject(seqPath) ?? {
     activeAccountNumber: null,
@@ -689,6 +769,22 @@ export function importCodexAccounts(
     existingSeq.accounts && typeof existingSeq.accounts === 'object' && !Array.isArray(existingSeq.accounts)
       ? { ...(existingSeq.accounts as Record<string, Record<string, unknown>>) }
       : {};
+
+  const liveRaw = readJsonObject(liveAuthPath);
+  const liveAuth = isValidCodexAuth(liveRaw) ? liveRaw : null;
+  const liveExists = existsSync(liveAuthPath);
+
+  // Codex rotates refresh tokens, so the live file is often the only copy that still
+  // works. Bring its slot up to date before anything here can replace the live file.
+  if (liveAuth) {
+    const liveSlot = findCodexSlot(accountsMap, extractCodexIdentity(liveAuth));
+    if (liveSlot !== null) {
+      const newest = pickPreferredCodexAuth(readSaved(liveSlot), liveAuth);
+      if (newest === liveAuth) {
+        writeAuth(credPath(liveSlot), liveAuth);
+      }
+    }
+  }
 
   let imported = 0;
   let overwritten = 0;
@@ -702,65 +798,48 @@ export function importCodexAccounts(
     const entryEmail = entry.email || id.email || `codex-${entry.number}`;
     const entryAccountId = entry.accountId || id.accountId || '';
     const isTargetActive = payload.activeAccountNumber === entry.number;
+    const existingSlot = findCodexSlot(accountsMap, { email: entryEmail, accountId: entryAccountId });
 
-    // Find existing slot by accountId first, else case-insensitive email.
-    let existingSlot: string | null = null;
-    for (const [slot, rec] of Object.entries(accountsMap)) {
-      const recAccountId = typeof rec.accountId === 'string' ? rec.accountId : '';
-      const recEmail = typeof rec.email === 'string' ? rec.email : '';
-      if (entryAccountId && recAccountId && entryAccountId === recAccountId) {
-        existingSlot = slot;
-        break;
-      }
-      if (entryEmail && recEmail && entryEmail.toLowerCase() === recEmail.toLowerCase()) {
-        existingSlot = slot;
-        break;
-      }
-    }
-
-    let targetSlot: string;
     if (existingSlot !== null) {
-      if (!force) {
+      const saved = readSaved(existingSlot);
+      const localIsNewer = !options?.freshSignIn && saved !== null && isNewerCodexAuth(saved, entry.auth);
+      if (!force || localIsNewer) {
         skipped += 1;
+        if (force) {
+          warnings.push(`Kept the newer Codex sign-in already here for ${entryEmail}.`);
+        }
         if (isTargetActive) {
           resolvedActiveSlot = Number(existingSlot);
-          activeAuthToWrite = entry.auth;
+          activeAuthToWrite = saved ?? entry.auth;
         }
         continue;
       }
-      targetSlot = existingSlot;
+    }
+
+    const targetSlot = existingSlot ?? nextCodexSlot(codexDir, accountsMap, entry.number);
+    if (existingSlot !== null) {
       overwritten += 1;
     } else {
-      const desired = String(entry.number);
-      if (!(desired in accountsMap)) {
-        targetSlot = desired;
-      } else {
-        const maxNum = Object.keys(accountsMap)
-          .filter((k) => /^\d+$/.test(k))
-          .reduce((max, k) => Math.max(max, Number(k)), 0);
-        targetSlot = String(maxNum + 1);
-      }
       imported += 1;
     }
 
-    atomicWritePrivateFile(
-      join(credsDir, `account-${targetSlot}.json`),
-      `${JSON.stringify(entry.auth, null, 2)}\n`,
-      platform,
-    );
+    writeAuth(credPath(targetSlot), entry.auth);
 
     const record: Record<string, unknown> = {
       ...(accountsMap[targetSlot] ?? {}),
       email: entryEmail,
       added: entry.added ?? new Date().toISOString(),
     };
+    if (typeof entry.auth.auth_mode === 'string') record.authMode = entry.auth.auth_mode;
     if (entryAccountId) record.accountId = entryAccountId;
     if (entry.planType || id.planType) record.planType = entry.planType || id.planType;
     if (entry.alias) record.alias = entry.alias;
-    if (entry.standby) record.standby = true;
-    else delete record.standby;
-    if (entry.disabled) record.disabled = true;
-    else delete record.disabled;
+    if (!options?.freshSignIn) {
+      if (entry.standby) record.standby = true;
+      else delete record.standby;
+      if (entry.disabled) record.disabled = true;
+      else delete record.disabled;
+    }
     accountsMap[targetSlot] = record;
 
     if (isTargetActive || activeAuthToWrite === null) {
@@ -769,10 +848,25 @@ export function importCodexAccounts(
     }
   }
 
-  let nextActive: number | null =
-    typeof existingSeq.activeAccountNumber === 'number' ? existingSeq.activeAccountNumber : null;
-  if ((activate || nextActive === null || !existsSync(liveAuthPath)) && resolvedActiveSlot !== null) {
-    nextActive = resolvedActiveSlot;
+  let shouldActivate = activeAuthToWrite !== null && (activate || !liveExists);
+  if (shouldActivate && liveExists) {
+    // Someone is signed in here who was never saved. Save them, or leave them alone.
+    const liveId = liveAuth ? extractCodexIdentity(liveAuth) : null;
+    if (!liveAuth || !liveId?.email) {
+      shouldActivate = false;
+      warnings.push('Codex is signed in with a login SwapDeck cannot identify, so it was left active.');
+    } else if (findCodexSlot(accountsMap, liveId) === null) {
+      const slot = nextCodexSlot(codexDir, accountsMap);
+      writeAuth(credPath(slot), liveAuth);
+      accountsMap[slot] = {
+        email: liveId.email,
+        accountId: liveId.accountId || liveId.email,
+        ...(typeof liveAuth.auth_mode === 'string' ? { authMode: liveAuth.auth_mode } : {}),
+        ...(liveId.planType ? { planType: liveId.planType } : {}),
+        added: new Date().toISOString(),
+      };
+      warnings.push(`Saved ${liveId.email}, which was signed in to Codex here, as #${slot}.`);
+    }
   }
 
   atomicWritePrivateFile(
@@ -780,7 +874,7 @@ export function importCodexAccounts(
     `${JSON.stringify(
       {
         ...existingSeq,
-        activeAccountNumber: nextActive,
+        activeAccountNumber: shouldActivate ? resolvedActiveSlot : (existingSeq.activeAccountNumber ?? null),
         lastUpdated: new Date().toISOString(),
         accounts: accountsMap,
       },
@@ -790,10 +884,8 @@ export function importCodexAccounts(
     platform,
   );
 
-  let didActivate = false;
-  if (activeAuthToWrite !== null && (activate || !existsSync(liveAuthPath))) {
-    atomicWritePrivateFile(liveAuthPath, `${JSON.stringify(activeAuthToWrite, null, 2)}\n`, platform);
-    didActivate = true;
+  if (shouldActivate && activeAuthToWrite !== null) {
+    writeAuth(liveAuthPath, activeAuthToWrite);
   }
 
   const cfgRes = ensureCodexFileStoreConfig(codexHome, platform);
@@ -805,9 +897,64 @@ export function importCodexAccounts(
     imported,
     overwritten,
     skipped,
-    activatedSlot: didActivate ? resolvedActiveSlot : null,
+    activatedSlot: shouldActivate ? resolvedActiveSlot : null,
     warnings,
   };
+}
+
+/** Reads the login a `codex login` run left in a throwaway CODEX_HOME. */
+export function readCodexSignIn(codexHome: string): Record<string, unknown> | null {
+  const auth = readJsonObject(join(codexHome, 'auth.json'));
+  return isValidCodexAuth(auth) ? auth : null;
+}
+
+/**
+ * Stores a login that was just issued by `codex login`. The live login changes only
+ * when the renewed account is the one Codex is using, or when nobody is signed in.
+ */
+export function applyCodexSignIn(
+  auth: Record<string, unknown>,
+  options?: SessionStoreEnv & { expectedNumber?: number },
+): { number: number; email: string; activated: boolean } {
+  const id = extractCodexIdentity(auth);
+  if (!id.email) {
+    throw new Error('The new Codex login does not say which account it belongs to. Nothing was changed.');
+  }
+  const seq = readJsonObject(join(resolveBackupRoot(options, true), 'codex', 'sequence.json'));
+  const accounts = (seq?.accounts ?? {}) as Record<string, Record<string, unknown>>;
+  if (options?.expectedNumber !== undefined) {
+    const record = accounts[String(options.expectedNumber)];
+    if (!record) {
+      throw new Error(`Codex account #${options.expectedNumber} no longer exists. Nothing was changed.`);
+    }
+    if (!sameCodexLogin(id, codexRecordIdentity(record))) {
+      const expected = codexRecordIdentity(record).email;
+      throw new Error(
+        id.email.toLowerCase() === expected.toLowerCase()
+          ? `You signed in as ${id.email} in a different ChatGPT workspace than ${expected}. Nothing was changed.`
+          : `You signed in as ${id.email}, not ${expected}. Nothing was changed.`,
+      );
+    }
+  }
+  const live = readJsonObject(join(resolveCodexHome(options), 'auth.json'));
+  const isLive = isValidCodexAuth(live) && sameCodexLogin(id, extractCodexIdentity(live));
+  const slot = findCodexSlot(accounts, id) ?? nextCodexSlot(join(resolveBackupRoot(options, true), 'codex'), accounts);
+  const result = importCodexAccounts(
+    {
+      activeAccountNumber: Number(slot),
+      accounts: [{ number: Number(slot), email: id.email, accountId: id.accountId, planType: id.planType, auth }],
+    },
+    { ...options, force: true, activate: isLive, freshSignIn: true },
+  );
+  return { number: Number(slot), email: id.email, activated: result.activatedSlot !== null };
+}
+
+/** Whether the live Codex access token has simply run out; Codex renews those itself. */
+export function isLiveCodexTokenExpired(options?: SessionStoreEnv, now = Date.now()): boolean {
+  const live = readJsonObject(join(resolveCodexHome(options), 'auth.json'));
+  const tokens = live?.tokens as Record<string, unknown> | undefined;
+  const exp = decodeJwtPayload(tokens?.access_token).exp;
+  return typeof exp !== 'number' || exp * 1000 <= now;
 }
 
 export function exportAgyAccounts(
@@ -982,6 +1129,50 @@ export function resolveClaudeCredentialsPath(opts?: SessionStoreEnv): string {
   return join(secureHome, '.credentials.json');
 }
 
+function claudeTokenExpiry(credentials: unknown): number | null {
+  let doc = credentials;
+  if (typeof doc === 'string') {
+    try {
+      doc = JSON.parse(doc);
+    } catch {
+      return null;
+    }
+  }
+  const oauth = (doc as { claudeAiOauth?: { expiresAt?: unknown } } | null)?.claudeAiOauth;
+  return typeof oauth?.expiresAt === 'number' ? oauth.expiresAt : null;
+}
+
+/**
+ * Leaves out accounts whose login in the file is older than the one Claude Code uses
+ * here. Loading it would replace a working refresh token with one already spent.
+ */
+export function dropStaleClaudeAccounts(
+  envelope: ClaudeExportEnvelope,
+  opts?: SessionStoreEnv,
+): { envelope: ClaudeExportEnvelope; kept: string[] } {
+  const account = readJsonObject(resolveClaudeGlobalConfigPath(opts))?.oauthAccount as
+    | Record<string, unknown>
+    | undefined;
+  const liveEmail = typeof account?.emailAddress === 'string' ? account.emailAddress.toLowerCase() : '';
+  const liveOrg = typeof account?.organizationUuid === 'string' ? account.organizationUuid : '';
+  const liveExpiry = claudeTokenExpiry(readJsonObject(resolveClaudeCredentialsPath(opts)));
+  if (!liveEmail || liveExpiry === null) {
+    return { envelope, kept: [] };
+  }
+  const kept: string[] = [];
+  const accounts = envelope.accounts.filter((entry) => {
+    const expiry = claudeTokenExpiry(entry.credentials);
+    const isLive =
+      entry.email.toLowerCase() === liveEmail && (!entry.organizationUuid || entry.organizationUuid === liveOrg);
+    if (!isLive || expiry === null || expiry >= liveExpiry) {
+      return true;
+    }
+    kept.push(entry.email);
+    return false;
+  });
+  return { envelope: { ...envelope, accounts }, kept };
+}
+
 export function clearLiveClaudeCredentialsIfMoved(
   movedEmails: string[],
   opts?: SessionStoreEnv,
@@ -1044,7 +1235,10 @@ export function clearLiveCodexAuthIfMoved(
   const identity = extractCodexIdentity(auth);
   const matchesId = Boolean(identity.accountId && idSet.has(identity.accountId));
   const matchesEmail = Boolean(identity.email && emailSet.has(identity.email.toLowerCase()));
-  if (!matchesId && !matchesEmail) {
+  // Workspace seats share an account id, so a known email has to agree as well.
+  const emailAgrees = matchesEmail || emailSet.size === 0 || !identity.email;
+  const idAgrees = matchesId || idSet.size === 0 || !identity.accountId;
+  if ((!matchesId && !matchesEmail) || !emailAgrees || !idAgrees) {
     return false;
   }
   unlinkSync(authPath);

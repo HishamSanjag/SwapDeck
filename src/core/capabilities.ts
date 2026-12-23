@@ -161,11 +161,11 @@ export function buildCompatibilityGaps(
     });
     if (capabilities.agy) {
       gaps.push({
-        id: 'windows-agy-unsupported',
-        severity: 'limitation',
-        title: 'Antigravity switching is macOS / SSH only in ccswap',
+        id: 'windows-agy-native',
+        severity: 'info',
+        title: 'SwapDeck switches Antigravity itself on Windows',
         detail:
-          'Upstream ccswap currently requires macOS Keychain or an SSH file backend for native Antigravity (agy) account switching; Windows is not supported yet.',
+          'ccswap cannot reach the Antigravity login on Windows, so SwapDeck reads and writes it in Windows Credential Manager. Running `ccswap agy switch` in a terminal still fails there.',
       });
     }
   } else {

@@ -1,3 +1,4 @@
+import { AgyWindowsAccounts, WindowsCredentialVault } from './agyLogin.ts';
 import {
   detectPackageManager,
   discoverAiTools,
@@ -6,10 +7,12 @@ import {
   type DiscoverBinaryOptions,
 } from './binaryDiscovery.ts';
 import { mergeProviderCapabilities, probeCapabilities } from './capabilities.ts';
+import { LOGIN_SAFE_TIMEOUT_MS } from './cliRunner.ts';
 import type { CliProcessHandle, CliRunner } from './cliRunner.ts';
 import {
   buildAddArgs,
   buildAddTokenArgs,
+  buildAgyUsageArgs,
   buildAliasArgs,
   buildAutoLoopArgs,
   buildAutoOnceArgs,
@@ -46,6 +49,7 @@ import {
 import {
   UnsupportedSchemaError,
   parseAutoOnceOutput,
+  parseCodexLoginProblems,
   parseConfigListOutput,
   parseDesktopWindowsOutput,
   parseErrorEnvelope,
@@ -57,7 +61,7 @@ import {
   parseUnclaimedOutput,
 } from './parser.ts';
 import { redactSecrets } from './redactor.ts';
-import type { SessionBundle } from './sessionTransfer.ts';
+import type { SessionBundle, SessionStoreEnv } from './sessionTransfer.ts';
 import { importBundleIntoWsl, type WslImportResult } from './wslTransfer.ts';
 import type {
   AiToolStatus,
@@ -65,6 +69,7 @@ import type {
   AutoOnceResult,
   CliBackendId,
   CliBackendStatus,
+  CodexLoginProblem,
   CompatibilityReport,
   ConfigSnapshot,
   DesktopWindowEntry,
@@ -134,7 +139,7 @@ export class CcswapClient {
   }
 
   private async runChecked(binary: DetectedBinary, args: string[], stdinText?: string): Promise<string> {
-    const res = await this.runner.run(binary.path, args, { stdinText });
+    const res = await this.runner.run(binary.path, args, { stdinText, timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error(`Command timed out: ${binary.kind} ${args.join(' ')}`);
     }
@@ -147,7 +152,7 @@ export class CcswapClient {
 
   async list(binary: DetectedBinary, options: BuildListArgsOptions = {}): Promise<ListSnapshot> {
     const args = buildListArgs(options);
-    const res = await this.runner.run(binary.path, args);
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error('ccswap list --json timed out.');
     }
@@ -196,10 +201,27 @@ export class CcswapClient {
 
   /**
    * Best-effort cache warmer for Codex usage; `list --json` only reads cached
-   * Codex quota until `codex usage` has fetched it.
+   * Codex quota until `codex usage` has fetched it. Returns the accounts whose login
+   * was refused; `list --json` only says "unavailable" for those.
    */
-  async fetchCodexUsage(binary: DetectedBinary): Promise<void> {
-    await this.runner.run(binary.path, buildCodexUsageArgs(), { timeoutMs: 25_000 });
+  async fetchCodexUsage(binary: DetectedBinary): Promise<CodexLoginProblem[] | null> {
+    const res = await this.runner.run(binary.path, buildCodexUsageArgs(), {
+      timeoutMs: LOGIN_SAFE_TIMEOUT_MS,
+    });
+    return parseCodexLoginProblems(res.stdout);
+  }
+
+  /** Null everywhere but Windows, where ccswap cannot reach the login itself. */
+  createAgyAccounts(env: SessionStoreEnv): AgyWindowsAccounts | null {
+    return this.platform === 'win32' ? new AgyWindowsAccounts(new WindowsCredentialVault(this.runner), env) : null;
+  }
+
+  /** Same cache warmer for Antigravity. On Windows ccswap only runs it in file mode. */
+  async fetchAgyUsage(binary: DetectedBinary): Promise<void> {
+    await this.runner.run(binary.path, buildAgyUsageArgs(), {
+      timeoutMs: LOGIN_SAFE_TIMEOUT_MS,
+      env: this.platform === 'win32' ? { SSH_CONNECTION: 'swapdeck' } : undefined,
+    });
   }
 
   /**
@@ -212,7 +234,7 @@ export class CcswapClient {
     accountNumber: number,
   ): Promise<void> {
     const args = buildWarmupArgs(provider, accountNumber);
-    const res = await this.runner.run(binary.path, args, { timeoutMs: 45_000 });
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error('Warm up timed out. Check that the AI CLI is installed and can reach the network.');
     }
@@ -229,7 +251,7 @@ export class CcswapClient {
     target: { accountNumber: number } | { strategy: string },
   ): Promise<SwitchResult> {
     const args = buildSwitchArgs(provider, target);
-    const res = await this.runner.run(binary.path, args);
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error('Switch command timed out.');
     }
@@ -246,7 +268,7 @@ export class CcswapClient {
     accountNumber: number,
   ): Promise<SwitchResult> {
     const args = buildForceSwitchArgs(provider, accountNumber);
-    const res = await this.runner.run(binary.path, args);
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error('Switch command timed out.');
     }
@@ -266,7 +288,7 @@ export class CcswapClient {
     options: { account?: number | string; full?: boolean } = {},
   ): Promise<Record<string, unknown>> {
     const args = buildExportArgs(options);
-    const res = await this.runner.run(binary.path, args, { timeoutMs: 30_000 });
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       throw new Error('Claude session export timed out.');
     }
@@ -302,7 +324,7 @@ export class CcswapClient {
     const args = buildImportArgs(options);
     const res = await this.runner.run(binary.path, args, {
       stdinText: `${JSON.stringify(claudeEnvelope)}\n`,
-      timeoutMs: 30_000,
+      timeoutMs: LOGIN_SAFE_TIMEOUT_MS,
     });
     if (res.timedOut) {
       throw new Error('Claude session import timed out.');
@@ -459,7 +481,7 @@ export class CcswapClient {
 
   async runAutoOnce(binary: DetectedBinary, provider: string, dryRun: boolean): Promise<AutoOnceResult> {
     const args = buildAutoOnceArgs(provider, dryRun);
-    const res = await this.runner.run(binary.path, args, { timeoutMs: 45_000 });
+    const res = await this.runner.run(binary.path, args, { timeoutMs: LOGIN_SAFE_TIMEOUT_MS });
     if (res.timedOut) {
       return {
         provider,

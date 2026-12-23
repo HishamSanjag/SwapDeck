@@ -2325,3 +2325,60 @@ body[data-mode='wizard'] #app {
 .reset-balance.available strong { color: var(--ok); }
 .reset-balance a { color: var(--vscode-textLink-foreground, var(--info)); }
 .reset-expiry { display: block; font-size: 10px; margin-top: 1px; }
+
+/* Account reordering */
+.card[data-account] {
+  position: relative;
+}
+
+.card.is-dragging {
+  opacity: 0.55;
+}
+
+.card.drop-before::before,
+.card.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--info);
+  pointer-events: none;
+}
+
+.card.drop-before::before {
+  top: -4px;
+}
+
+.card.drop-after::after {
+  bottom: -4px;
+}
+
+.account-grip {
+  flex: none;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.45;
+  cursor: grab;
+  touch-action: none;
+}
+
+.account-grip:hover,
+.account-grip:focus-visible {
+  opacity: 1;
+  color: var(--info);
+}
+
+.account-grip:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.card.is-dragging .account-grip {
+  cursor: grabbing;
+}

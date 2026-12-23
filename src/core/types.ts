@@ -1,5 +1,7 @@
 export type QuotaDisplayMode = 'used' | 'remaining' | 'provider';
-export type SortOrder = 'default' | 'usable-first' | 'reset';
+export type SortOrder = 'default' | 'usable-first' | 'reset' | 'custom';
+/** Hand-made account order per provider, as keys from `accountOrderKey`. */
+export type AccountOrder = Record<string, string[]>;
 export type AccountGroupId = 'active' | 'sign-in' | 'ready' | 'standby' | 'attention';
 export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
 export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app';
@@ -11,12 +13,14 @@ export interface AvailableSessionLaunchers {
   claudeDesktop: boolean;
   codexDesktop: boolean;
   agyApp: boolean;
+  agyExt: boolean;
+  agyCli: boolean;
 }
 
 export type BinaryKind = 'ccswap' | 'claude-swap' | 'cswap' | 'custom';
 export type CliBackendId = 'ccswap' | 'claude-swap';
 export type PackageManagerKind = 'uv' | 'pipx' | null;
-export type AiToolId = 'claude' | 'codex';
+export type AiToolId = 'claude' | 'codex' | 'agy';
 
 export interface AiToolStatus {
   id: AiToolId;
@@ -76,6 +80,8 @@ export interface QuotaWindowScope {
 }
 
 export interface QuotaWindow {
+  /** The reset time has passed since this reading, so its percentage no longer applies. */
+  elapsed?: boolean;
   id: string;
   label: string;
   pct: number | null;
@@ -436,6 +442,23 @@ export interface StatusBarSummary {
   state: 'ok' | 'warning' | 'error' | 'idle';
 }
 
+export interface CodexLoginProblem {
+  number: number;
+  /** False when only the access token was refused, which may just mean it ran out. */
+  refreshTokenDead: boolean;
+}
+
+/** AI extensions that load their login once and keep it until the window reloads. */
+export type ReloadBoundProvider = 'codex' | 'agy';
+
+export interface IdeReloadPending {
+  provider: ReloadBoundProvider;
+  /** Account now active on this PC. */
+  activeLabel: string;
+  /** Account the open extension is still using, when known. */
+  loadedLabel: string | null;
+}
+
 export interface SidebarNotice {
   id: string;
   severity: 'info' | 'warning' | 'error' | 'success';
@@ -506,6 +529,7 @@ export interface SidebarState {
   updatePlan: UpdatePlan | null;
   lastUpdateResult: UpdateExecutionResult | null;
   lastRefreshedAt: string | null;
+  ideReload: IdeReloadPending[];
 }
 
 export type WebviewToHostMessage =
@@ -514,6 +538,7 @@ export type WebviewToHostMessage =
   | { type: 'selectTab'; tab: SidebarTab }
   | { type: 'selectProvider'; providerId: string }
   | { type: 'setSortOrder'; sortOrder: SortOrder }
+  | { type: 'setAccountOrder'; provider: string; accountNumbers: number[] }
   | { type: 'setGroupOrder'; groupOrder: AccountGroupId[] }
   | { type: 'dismissClaudeSwitchTip' | 'dismissClaudeResetTip' }
   | { type: 'setQuotaDisplay'; quotaDisplay: QuotaDisplayMode }
@@ -530,7 +555,8 @@ export type WebviewToHostMessage =
   | { type: 'addCurrentAccount'; provider: string }
   | { type: 'addTokenAccount' }
   | { type: 'removeAccount'; provider: string; accountNumber: number; label: string }
-  | { type: 'reloginAccount'; accountNumber: number; label: string }
+  | { type: 'reloginAccount'; provider?: string; accountNumber: number; label: string }
+  | { type: 'reloadWindow' }
   | { type: 'loginAccount'; provider: string }
   | { type: 'runSession'; provider: string; accountNumber: number; label: string }
   | { type: 'warmupAccount'; provider: string; accountNumber: number; label: string }

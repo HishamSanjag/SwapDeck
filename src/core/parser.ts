@@ -4,6 +4,7 @@ import type {
   AutoEvent,
   AutoOnceResult,
   CliErrorEnvelope,
+  CodexLoginProblem,
   CodexSessionInfo,
   ConfigEntry,
   ConfigSnapshot,
@@ -445,6 +446,35 @@ function normalizeProviderSection(
     accounts,
     error: rawError ? redactSecrets(rawError) : null,
   };
+}
+
+/**
+ * Reads `codex usage --json` for logins the server refused. ccswap reports these as
+ * text only, so the wording is matched here and nowhere else. Null means no reading.
+ */
+export function parseCodexLoginProblems(stdout: string): CodexLoginProblem[] | null {
+  let root: Record<string, unknown> | null = null;
+  try {
+    root = asRecord(JSON.parse(stdout));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(root?.accounts)) {
+    return null;
+  }
+  const out: CodexLoginProblem[] = [];
+  for (const item of root.accounts) {
+    const rec = asRecord(item);
+    const number = asNumber(rec?.number);
+    const error = asString(rec?.error);
+    if (number == null || !error) continue;
+    if (/refresh token is expired|no ChatGPT refresh token/i.test(error)) {
+      out.push({ number, refreshTokenDead: true });
+    } else if (/token is expired or unauthorized/i.test(error)) {
+      out.push({ number, refreshTokenDead: false });
+    }
+  }
+  return out;
 }
 
 export function parseListOutput(

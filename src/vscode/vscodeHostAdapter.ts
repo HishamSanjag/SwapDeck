@@ -1,31 +1,42 @@
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { redactSecrets } from '../core/redactor.ts';
 import type {
   AccountGroupId,
+  AccountOrder,
   DesktopAppProvider,
   ExtensionConfig,
   HostToWebviewMessage,
   QuotaDisplayMode,
+  ReloadBoundProvider,
   SortOrder,
   StatusBarSummary,
 } from '../core/types.ts';
 import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../host/hostAdapter.ts';
 import type { StatusBarController } from './statusBar.ts';
 
+const ACCOUNT_ORDER_KEY = 'swapdeck.accountOrder';
+const RELOAD_BOUND_EXTENSIONS: Record<ReloadBoundProvider, string> = {
+  codex: 'openai.chatgpt',
+  agy: 'google.google-antigravity',
+};
+
 export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private readonly output: vscode.OutputChannel;
   private readonly statusBar: StatusBarController;
   private readonly extensionVersion: string;
   private readonly postListeners = new Set<(message: HostToWebviewMessage) => void>();
-  private readonly trackedTerminals = new Map<string, { terminal: vscode.Terminal; onClosed?: () => void }>();
+  private readonly trackedTerminals = new Map<string, { terminal: vscode.Terminal; onClosed?: (exitCode?: number) => void }>();
   private readonly terminalCloseSub: vscode.Disposable;
+  private readonly memory: vscode.Memento | undefined;
   private terminalSeq = 0;
   private onOpenSetup: (() => void) | null = null;
   private onCloseSetup: (() => void) | null = null;
 
-  constructor(statusBar: StatusBarController, extensionVersion: string) {
+  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento) {
+    this.memory = memory;
     this.output = vscode.window.createOutputChannel('SwapDeck');
     this.statusBar = statusBar;
     this.extensionVersion = extensionVersion;
@@ -33,7 +44,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       for (const [id, entry] of this.trackedTerminals.entries()) {
         if (entry.terminal === closed) {
           this.trackedTerminals.delete(id);
-          entry.onClosed?.();
+          entry.onClosed?.(closed.exitStatus?.code);
         }
       }
     });
@@ -69,7 +80,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       autoRefreshSeconds: cfg.get<number>('autoRefreshSeconds', 15),
       quotaDisplay: quotaDisplay === 'remaining' || quotaDisplay === 'provider' ? quotaDisplay : 'used',
       sortOrder:
-        sortOrder === 'default' || sortOrder === 'reset' ? sortOrder : ('usable-first' as SortOrder),
+        sortOrder === 'default' || sortOrder === 'reset' || sortOrder === 'custom' ? sortOrder : ('usable-first' as SortOrder),
       groupOrder: cfg.get<AccountGroupId[]>('groupOrder'),
       confirmBeforeSwitch: cfg.get<boolean>('confirmBeforeSwitch', false),
       showStatusBar: cfg.get<boolean>('showStatusBar', true),
@@ -95,6 +106,22 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     await vscode.workspace
       .getConfiguration('ccswap')
       .update('groupOrder', groupOrder, vscode.ConfigurationTarget.Global);
+  }
+
+  async setSortOrder(sortOrder: SortOrder): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration('ccswap');
+    const target = cfg.inspect('sortOrder')?.workspaceValue !== undefined
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+    await cfg.update('sortOrder', sortOrder, target);
+  }
+
+  getAccountOrder(): AccountOrder {
+    return this.memory?.get<AccountOrder>(ACCOUNT_ORDER_KEY) ?? {};
+  }
+
+  async setAccountOrder(order: AccountOrder): Promise<void> {
+    await this.memory?.update(ACCOUNT_ORDER_KEY, order);
   }
 
   async setEnabledProviders(providers: string[]): Promise<void> {
@@ -167,18 +194,48 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     return uris?.[0]?.fsPath;
   }
 
-  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean } {
+  getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean; agyExt: boolean } {
     return {
       claudeCodeExt: Boolean(vscode.extensions?.getExtension?.('anthropic.claude-code')),
-      codexExt: Boolean(vscode.extensions?.getExtension?.('openai.chatgpt')),
+      codexExt: Boolean(vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.codex)),
+      agyExt: Boolean(vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.agy)),
     };
   }
 
-  async openIdeSession(provider: 'claude' | 'codex'): Promise<boolean> {
+  isIdeExtensionActive(provider: ReloadBoundProvider): boolean {
+    return vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS[provider])?.isActive === true;
+  }
+
+  getBundledCodexPath(): string | null {
+    const root = vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.codex)?.extensionPath;
+    if (!root) return null;
+    const exe = process.platform === 'win32' ? 'codex.exe' : 'codex';
+    try {
+      const candidates = fs.readdirSync(path.join(root, 'bin')).map((dir) => path.join(root, 'bin', dir, exe));
+      return candidates.find((file) => fs.existsSync(file)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  offerReload(message: string): void {
+    const action = 'Reload Window';
+    void Promise.resolve(vscode.window.showWarningMessage(redactSecrets(message), action)).then((choice) => {
+      if (choice === action) void this.reloadWindow();
+    });
+  }
+
+  async reloadWindow(): Promise<void> {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
+
+  async openIdeSession(provider: 'claude' | 'codex' | 'agy'): Promise<boolean> {
     const commands =
       provider === 'codex'
         ? ['chatgpt.newCodexPanel', 'chatgpt.openSidebar', 'chatgpt.newChat']
-        : ['claude-vscode.editor.open', 'claude-vscode.newConversation', 'claude-vscode.sidebar.open'];
+        : provider === 'agy'
+          ? ['antigravity.panel.focus', 'workbench.view.extension.antigravity-sidebar']
+          : ['claude-vscode.editor.open', 'claude-vscode.newConversation', 'claude-vscode.sidebar.open'];
     for (const cmd of commands) {
       try {
         await vscode.commands.executeCommand(cmd);
@@ -255,13 +312,20 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     return picked?.value;
   }
 
-  runInTerminal(title: string, command: string, args: string[], onClosed?: () => void): string {
+  runInTerminal(
+    title: string,
+    command: string,
+    args: string[],
+    onClosed?: (exitCode?: number) => void,
+    env?: Record<string, string>,
+  ): string {
     this.terminalSeq += 1;
     const id = `term-${this.terminalSeq}`;
     const terminal = vscode.window.createTerminal({
       name: title,
       shellPath: command,
       shellArgs: args,
+      env,
     });
     this.trackedTerminals.set(id, { terminal, onClosed });
     terminal.show(true);
