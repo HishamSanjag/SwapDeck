@@ -124,7 +124,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension swapdeck-1.0.4.vsix --force
+   code --install-extension release/swapdeck-1.1.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -213,7 +213,7 @@ Core modules (`src/core/*`) and the controller (`src/host/*`) have zero `vscode`
 
 ```bash
 npm run build                          # offline build -> dist/ (delegates to esbuild if installed)
-npm run package:vsix                   # offline VSIX packager -> swapdeck-<version>.vsix
+npm run package:vsix                   # offline VSIX packager -> release/swapdeck-<version>.vsix
 npm test                               # includes tests of the built extension and VSIX
 node scripts/capture-screenshots.mjs   # regenerate README screenshots with mock data
 ```

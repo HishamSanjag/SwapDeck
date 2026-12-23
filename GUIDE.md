@@ -132,7 +132,7 @@ SwapDeck keeps the panel calm by default:
    - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.
 4. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension swapdeck-1.1.0.vsix --force
+   code --install-extension release/swapdeck-1.1.0.vsix --force
    ```
 5. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
 6. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.

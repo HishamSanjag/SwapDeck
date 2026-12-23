@@ -10,6 +10,7 @@ tsconfig.json
 esbuild.config.mjs
 **/*.map
 **/*.ts
+release/**
 *.vsix
 .github/**
 package-lock.json

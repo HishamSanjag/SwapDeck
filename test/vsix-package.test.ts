@@ -11,7 +11,7 @@ const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8')) as {
   publisher: string;
   engines: { vscode: string };
 };
-const vsixPath = join(rootDir, `${pkg.name}-${pkg.version}.vsix`);
+const vsixPath = join(rootDir, 'release', `${pkg.name}-${pkg.version}.vsix`);
 
 test('packaged VSIX is valid ZIP with OPC metadata, required runtime files, and no dev files', () => {
   assert.equal(existsSync(vsixPath), true, `Expected VSIX at ${vsixPath}`);

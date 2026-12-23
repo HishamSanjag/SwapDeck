@@ -347,7 +347,7 @@
     }
   },
   "scripts": {
-    "package:marketplace": "vsce package --no-dependencies",
+    "package:marketplace": "node -e \"fs.mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies --out release",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",

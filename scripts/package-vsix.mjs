@@ -160,7 +160,7 @@ function main() {
     writeFileSync(manifestListPath, JSON.stringify(allEntries), 'utf8');
 
     const vsixName = `${pkg.name}-${pkg.version}.vsix`;
-    const vsixPath = join(rootDir, vsixName);
+    const vsixPath = join(rootDir, 'release', vsixName);
     rmSync(vsixPath, { force: true });
     mkdirSync(dirname(vsixPath), { recursive: true });
 
