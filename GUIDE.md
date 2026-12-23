@@ -36,6 +36,10 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
 
 When an account shows **Sign-in required**, click **Re-authenticate** and finish in your browser. This also works for the account you are using now. If you pick a different account in the browser, SwapDeck tells you.
 
+### All Tools at a Glance
+
+With accounts for two or more tools, click **All** next to the tool names. Each tool shows the account in use and the limit that will stop it first. A button appears only when there is something to do, such as signing in again or switching to an account with room. Click a tool to see all its accounts.
+
 ### Organizing Accounts (`⋯` Menu)
 
 Drag and drop any group header on the **Accounts** tab (or click its hover `↑` / `↓` buttons) to reorder **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** across both views.

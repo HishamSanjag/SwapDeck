@@ -25,6 +25,11 @@ export interface QuickPickOption {
   value: string;
 }
 
+export interface LastView {
+  provider: string;
+  home: boolean;
+}
+
 export interface HostAdapter {
   getExtensionVersion(): string;
   getWorkspaceFolder(): string | null;
@@ -36,9 +41,9 @@ export interface HostAdapter {
   /** Kept out of settings.json, which may be synced, because it holds account emails. */
   getAccountOrder(): AccountOrder;
   setAccountOrder(order: AccountOrder): Promise<void>;
-  /** AI tool that was open last, so a window reload returns to it. */
-  getLastProvider(): string | undefined;
-  setLastProvider(provider: string): Promise<void>;
+  /** What was open last, so a window reload returns to it. */
+  getLastView(): LastView | undefined;
+  setLastView(view: LastView): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
   setExecutablePath(executablePath: string): Promise<void>;
   setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void>;

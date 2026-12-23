@@ -232,7 +232,8 @@ export class SidebarController {
       enabledProviders: providers,
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
-      selectedProvider: providers.find((id) => id === host.getLastProvider()) ?? providers[0],
+      selectedProvider: providers.find((id) => id === host.getLastView()?.provider) ?? providers[0],
+      homeOpen: host.getLastView()?.home ?? true,
       showClaudeResetTip: cfg.showClaudeResetTip !== false,
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
@@ -304,8 +305,8 @@ export class SidebarController {
   }
 
   private showProvider(id: string): void {
-    this.state = { ...this.state, selectedProvider: id };
-    void this.host.setLastProvider(id);
+    this.state = { ...this.state, selectedProvider: id, homeOpen: false };
+    void this.host.setLastView({ provider: id, home: false });
   }
 
   private applyProviders(ids: string[]): void {
@@ -2172,6 +2173,12 @@ export class SidebarController {
         this.showProvider(msg.providerId);
         this.recomputeAutoQueue();
         this.updateStatusBar();
+        this.pushState();
+        return;
+
+      case 'showHome':
+        this.state = { ...this.state, homeOpen: true };
+        void this.host.setLastView({ provider: this.state.selectedProvider, home: true });
         this.pushState();
         return;
 

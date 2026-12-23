@@ -2990,6 +2990,123 @@
     ]);
   }
 
+  /** The overview only helps when there is more than one tool to compare. */
+  function homeProviders() {
+    return (state.snapshot?.providers || []).filter((p) => p.accounts.length > 0);
+  }
+
+  function isHome() {
+    return Boolean(state.homeOpen) && homeProviders().length > 1;
+  }
+
+  function homePill() {
+    if (homeProviders().length < 2) return null;
+    return el('button', {
+      class: `provider-pill${isHome() ? ' active' : ''}`,
+      text: 'All',
+      title: 'Every tool at a glance',
+      onClick: () => post({ type: 'showHome' }),
+    });
+  }
+
+  /** The limit that will stop this account first. Per-model Claude limits do not stop it. */
+  function tightestWindow(account) {
+    const windows = (account.windows || []).filter((w) => typeof w.pct === 'number');
+    const shared = windows.filter((w) => !w.scope?.model);
+    return (shared.length ? shared : windows).reduce((top, w) => (!top || w.pct > top.pct ? w : top), null);
+  }
+
+  /** At most one thing to do per tool, the most urgent first. */
+  function homeAction(provider, caps) {
+    const active = provider.accounts.find((a) => a.active);
+    if (!active) return { text: 'No account in use', button: 'Choose', run: () => post({ type: 'selectProvider', providerId: provider.id }) };
+    if (needsLogin(active)) {
+      return canRenew(provider, active, caps)
+        ? { text: 'Sign-in required', button: 'Re-authenticate', run: () => renewAccount(provider, active) }
+        : { text: 'Sign-in required', button: 'Open', run: () => post({ type: 'selectProvider', providerId: provider.id }) };
+    }
+    const stale = (state.ideReload || []).find((p) => p.provider === provider.id);
+    if (stale) return { text: 'The VS Code tab is on another account', button: 'Reload Window', run: () => post({ type: 'reloadWindow' }) };
+    const autoOn = state.autoSwitch?.running && state.autoSwitch.provider === provider.id;
+    if ((tightestWindow(active)?.pct ?? 0) >= 90 && !autoOn && provider.capabilities?.switch && caps.switch) {
+      const next = provider.accounts
+        .filter((a) => !a.active && !isAttentionAccount(a) && (tightestWindow(a)?.pct ?? 100) < 80)
+        .sort((a, b) => Number(a.standby) - Number(b.standby) || tightestWindow(a).pct - tightestWindow(b).pct)[0];
+      if (next) {
+        const name = next.alias || next.email;
+        return {
+          text: 'Almost out',
+          button: `Switch to #${next.number}`,
+          title: `Switch to ${name}`,
+          run: () => post({ type: 'switchAccount', provider: provider.id, accountNumber: next.number, label: name }),
+        };
+      }
+    }
+    return null;
+  }
+
+  function renderHome(caps) {
+    const rows = homeProviders().map((provider) => ({ provider, action: homeAction(provider, caps) }));
+    const todo = rows.filter((r) => r.action);
+    const low = rows
+      .filter(({ provider }) => (tightestWindow(provider.accounts.find((a) => a.active) || {})?.pct ?? 0) >= 90)
+      .map(({ provider }) => provider.label);
+    return el('div', { class: 'home' }, [
+      el('div', { class: `home-status${todo.length || low.length ? ' attention' : ''}`, role: 'status' }, [
+        todo.length === 0
+          ? low.length ? `Nothing to do · running low: ${low.join(', ')}` : '✓ Everything is ready'
+          : todo.length === 1
+            ? `⚠ ${todo[0].provider.label} needs you`
+            : `⚠ ${todo.length} tools need you`,
+      ]),
+      ...rows.map(({ provider, action }) => {
+        const active = provider.accounts.find((a) => a.active);
+        const win = active ? tightestWindow(active) : null;
+        const reading = win ? quotaReading(win.pct, provider.id) : null;
+        const reset = win ? resetLabel(win) : '';
+        return el('div', { class: `home-row${action ? ' attention' : ''}` }, [
+          el('button', {
+            class: 'home-open',
+            title: win ? windowTooltip(win, provider.id) : `Open ${provider.label}`,
+            onClick: () => post({ type: 'selectProvider', providerId: provider.id }),
+          }, [
+            el('span', { class: 'home-line' }, [
+              el('strong', { text: provider.label }),
+              el('span', { class: 'home-account', text: active ? active.alias || active.email : '' }),
+            ]),
+            win
+              ? el('span', { class: 'home-line home-limit' }, [
+                  el('span', { text: win.label }),
+                  el('span', { text: `${reading.label}${reset ? ` · ${reset}` : ''}` }),
+                ])
+              : null,
+            win
+              ? el('progress', {
+                  class: `quota-bar ${win.pct >= 100 ? 'exhausted' : barLevel(win.pct)}`,
+                  max: 100,
+                  value: reading.value,
+                  'aria-label': `${provider.label} ${win.label} quota`,
+                  'aria-valuetext': reading.label,
+                })
+              : null,
+          ]),
+          action
+            ? el('div', { class: 'home-action' }, [
+                el('span', { text: action.text }),
+                el('button', {
+                  class: 'btn primary compact',
+                  text: action.button,
+                  title: action.title || action.button,
+                  disabled: Boolean(state.busyAction),
+                  onClick: action.run,
+                }),
+              ])
+            : null,
+        ]);
+      }),
+    ]);
+  }
+
   function renderAccountsTab() {
     if (state.binaryMissing) return renderBinaryMissing();
     const snapshot = state.snapshot;
@@ -3019,15 +3136,16 @@
       ]);
     }
 
-    const tips = current.id === 'claude' ? claudePreferences(true) : null;
+    const home = isHome();
+    const tips = !home && current.id === 'claude' ? claudePreferences(true) : null;
     const providerBar =
       providers.length > 1 || tips
         ? el(
             'div',
             { class: 'providers' },
-            providers.map((p) =>
+            [homePill(), ...providers.map((p) =>
               el('button', {
-                class: `provider-pill${p.id === current.id ? ' active' : ''}${p.error ? ' has-error' : ''}`,
+                class: `provider-pill${!home && p.id === current.id ? ' active' : ''}${p.error ? ' has-error' : ''}`,
                 text: `${p.label} ${p.accounts.length}`,
                 title: p.capabilities?.restartAfterSwitch
                   ? `${p.label} (restart CLI/IDE session after switch)`
@@ -3037,7 +3155,7 @@
                   post({ type: 'selectProvider', providerId: p.id });
                 },
               }),
-            ),
+            )],
           )
         : null;
 
@@ -3052,6 +3170,10 @@
         },
       }, ['Tips', el('span', { text: String(tips.childElementCount - 1) })]);
       providerBar.append(toggle);
+    }
+
+    if (home) {
+      return el('div', { class: 'account-list' }, [renderAddAccountDrawer(current, caps, snapshot), providerBar, renderHome(caps)]);
     }
 
     const liveCount =
@@ -4165,13 +4287,13 @@
         ? el(
             'div',
             { class: 'providers' },
-            providers.map((p) =>
+            [homePill(), ...providers.map((p) =>
               el('button', {
-                class: `provider-pill${current && p.id === current.id ? ' active' : ''}`,
+                class: `provider-pill${!isHome() && current && p.id === current.id ? ' active' : ''}`,
                 text: `${p.label} ${p.accounts.length}`,
                 onClick: () => post({ type: 'selectProvider', providerId: p.id }),
               }),
-            ),
+            )],
           )
         : null;
 
@@ -4188,6 +4310,19 @@
             }),
           ])
         : null;
+
+    if (isHome()) {
+      const bar = el('div', { class: 'mini-bar' }, [
+        quotaSelector(),
+        el('button', {
+          class: 'btn compact ghost',
+          text: 'Full ↗',
+          title: 'Open full SwapDeck panel',
+          onClick: () => post({ type: 'openFullPanel' }),
+        }),
+      ]);
+      return [bar, providerChips, statusLine, renderHome(caps)];
+    }
 
     if (!current || current.accounts.length === 0) {
       return [

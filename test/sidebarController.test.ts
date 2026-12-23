@@ -118,12 +118,12 @@ class MockHost implements HostAdapter {
   async setSortOrder(sortOrder: ExtensionConfig['sortOrder']): Promise<void> {
     this.config.sortOrder = sortOrder;
   }
-  lastProvider: string | undefined;
-  getLastProvider(): string | undefined {
-    return this.lastProvider;
+  lastView: { provider: string; home: boolean } | undefined;
+  getLastView(): { provider: string; home: boolean } | undefined {
+    return this.lastView;
   }
-  async setLastProvider(provider: string): Promise<void> {
-    this.lastProvider = provider;
+  async setLastView(view: { provider: string; home: boolean }): Promise<void> {
+    this.lastView = view;
   }
   accountOrder: Record<string, string[]> = {};
   getAccountOrder(): Record<string, string[]> {
@@ -1684,14 +1684,18 @@ test('a window reload returns to the AI tool that was open', async () => {
   const reopen = () => {
     const controller = new SidebarController(client, s.host, { platform: 'linux', agyAccounts: null });
     controller.onConfigChanged();
-    const { selectedProvider } = controller.getState();
+    const { selectedProvider, homeOpen } = controller.getState();
     void controller.dispose();
-    return selectedProvider;
+    return homeOpen ? 'home' : selectedProvider;
   };
   try {
+    assert.equal(reopen(), 'home', 'the overview opens first');
     await s.controller.refresh();
     await s.controller.handleMessage({ type: 'selectProvider', providerId: 'agy' });
     assert.equal(reopen(), 'agy', 'also before the first account list arrives');
+    await s.controller.handleMessage({ type: 'showHome' });
+    assert.equal(reopen(), 'home');
+    await s.controller.handleMessage({ type: 'selectProvider', providerId: 'agy' });
     s.host.config.enabledProviders = ['claude', 'codex'];
     assert.equal(reopen(), 'claude', 'a tool that was turned off is not reopened');
   } finally {

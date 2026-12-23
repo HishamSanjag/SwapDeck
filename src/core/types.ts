@@ -499,6 +499,8 @@ export interface SidebarState {
   extensionVersion: string;
   activeTab: SidebarTab;
   selectedProvider: string;
+  /** The overview of all tools is open instead of one tool's accounts. */
+  homeOpen: boolean;
   quotaDisplay: QuotaDisplayMode;
   sortOrder: SortOrder;
   groupOrder: AccountGroupId[];
@@ -538,6 +540,7 @@ export type WebviewToHostMessage =
   | { type: 'refresh' }
   | { type: 'selectTab'; tab: SidebarTab }
   | { type: 'selectProvider'; providerId: string }
+  | { type: 'showHome' }
   | { type: 'setSortOrder'; sortOrder: SortOrder }
   | { type: 'setAccountOrder'; provider: string; accountNumbers: number[] }
   | { type: 'setGroupOrder'; groupOrder: AccountGroupId[] }
