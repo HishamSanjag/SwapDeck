@@ -477,6 +477,38 @@ export function parseCodexLoginProblems(stdout: string): CodexLoginProblem[] | n
   return out;
 }
 
+/**
+ * ccswap leaves out Antigravity limits that have not been touched, so a model group can
+ * lose its 5h bar. Puts them back as unused, for every group and period seen in the list.
+ */
+export function fillUntouchedAgyWindows(accounts: AccountRow[]): AccountRow[] {
+  const periodOf = (w: QuotaWindow): string => w.label.split(' · ').at(-1) ?? '';
+  const groups = new Set<string>();
+  const periods = new Map<string, number | null>();
+  for (const window of accounts.flatMap((a) => a.windows)) {
+    if (!window.scope?.group) continue;
+    groups.add(window.scope.group);
+    periods.set(periodOf(window), window.durationS ?? null);
+  }
+  return accounts.map((account) => {
+    // No windows at all means no reading, which is not the same as unused.
+    if (account.windows.length === 0) return account;
+    const windows = [...groups].flatMap((group) =>
+      [...periods].map(
+        ([period, durationS]): QuotaWindow =>
+          account.windows.find((w) => w.scope?.group === group && periodOf(w) === period) ?? {
+            id: `${group}/untouched/${period}`,
+            label: `${group} · ${period}`,
+            pct: 0,
+            durationS,
+            scope: { group },
+          },
+      ),
+    );
+    return { ...account, windows: [...windows, ...account.windows.filter((w) => !w.scope?.group)] };
+  });
+}
+
 export function parseListOutput(
   stdout: string,
   exitCode = 0,

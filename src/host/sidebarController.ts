@@ -22,6 +22,7 @@ import {
   launchCodexDesktopDirect,
   listInstalledApps,
 } from '../core/desktopLauncher.ts';
+import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
 import {
@@ -953,6 +954,7 @@ export class SidebarController {
       }),
     }));
     this.tokenExpiredSince = expired;
+    providers = providers.map((p) => (p.id === 'agy' ? { ...p, accounts: fillUntouchedAgyWindows(p.accounts) } : p));
 
     const agy = providers.find((p) => p.id === 'agy');
     if (this.agyLive && agy && this.state.enabledProviders.includes('agy')) {

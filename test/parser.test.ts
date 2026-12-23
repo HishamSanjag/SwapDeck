@@ -8,6 +8,7 @@ import {
   parseConfigListOutput,
   parseDesktopWindowsOutput,
   parseHistoryOutput,
+  fillUntouchedAgyWindows,
   parseListOutput,
 } from '../src/core/parser.ts';
 
@@ -133,4 +134,42 @@ test('reset balances distinguish absent, zero and available credits per account'
   }));
   const result = parseListOutput(JSON.stringify({ claude: { schemaVersion: 1, accounts } })).providers[0].accounts;
   assert.deepEqual(result.map(a => a.resetCredits), [null, { available: 0, earliestExpiresAt: null }, rows[2], null, null]);
+});
+
+test('fillUntouchedAgyWindows shows limits ccswap leaves out as unused', () => {
+  const window = (group: string, id: string, period: string, pct: number, durationS: number) => ({
+    name: `${group} · ${period}`, group, bucket_id: id, bucket_name: id, window: period, pct, durationS,
+    id: `${group}/${id}/${period}`, label: `${group} · ${period}`, scope: { group, bucket: id },
+  });
+  const list = parseListOutput(
+    JSON.stringify({
+      schemaVersion: 1,
+      provider: 'agy',
+      accounts: [
+        {
+          number: 1,
+          email: 'a@gmail.com',
+          usageStatus: 'ok',
+          windowsSource: 'usage',
+          windows: [
+            window('Gemini Models', 'gemini-weekly', 'weekly', 91, 604800),
+            window('Gemini Models', 'gemini-5h', '5h', 2, 18000),
+            window('Claude and GPT models', '3p-weekly', 'weekly', 50, 604800),
+          ],
+        },
+        { number: 2, email: 'b@gmail.com', usageStatus: 'unavailable', windows: [] },
+      ],
+    }),
+  );
+  const [first, second] = fillUntouchedAgyWindows(list.providers[0].accounts);
+  assert.deepEqual(
+    first.windows.map((w) => [w.label, w.pct, w.durationS]),
+    [
+      ['Gemini Models · weekly', 91, 604800],
+      ['Gemini Models · 5h', 2, 18000],
+      ['Claude and GPT models · weekly', 50, 604800],
+      ['Claude and GPT models · 5h', 0, 18000],
+    ],
+  );
+  assert.deepEqual(second.windows, [], 'no reading must not look like an unused account');
 });

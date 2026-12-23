@@ -30,6 +30,7 @@ This release fixes several ways a saved login could be lost. Update before you u
 ### Improved
 
 - Codex quota refreshes by itself instead of staying on old numbers. Accounts that cannot be read no longer cause a check on every poll.
+- Antigravity shows limits you have not used yet, such as the 5-hour limit for Claude and GPT models, instead of leaving them out.
 - When a limit resets, its bar empties right away and the timer shows `--:--` until the next session starts, instead of keeping the old percentage and a reset time that has passed. Hover any bar for the time left.
 - A sign-in that the CLI is still renewing shows **renewing** instead of **Sign-in required**.
 - The sort menu keeps your choice after a restart.
