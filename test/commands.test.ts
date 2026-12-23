@@ -22,6 +22,7 @@ import {
   buildThresholdArgs,
   buildTokensArgs,
   buildUnmapArgs,
+  buildWarmupArgs,
 } from '../src/core/commands.ts';
 import { parseAllowlistedUpgradeCommand, planBackendInstall } from '../src/core/updater.ts';
 
@@ -101,4 +102,31 @@ test('planBackendInstall enforces strict allowlist for uv, pipx, and missing man
 
   const missingPlan = planBackendInstall('ccswap', null);
   assert.equal(missingPlan.canInstall, false);
+});
+
+test('buildWarmupArgs builds minimal isolated commands for claude and codex only', () => {
+  assert.deepEqual(buildWarmupArgs('claude', 2), [
+    'run',
+    '2',
+    '--quiet',
+    '--',
+    '-p',
+    'hi',
+    '--model',
+    'haiku',
+    '--no-session-persistence',
+  ]);
+  assert.deepEqual(buildWarmupArgs('codex', 1), [
+    'codex',
+    'run',
+    '1',
+    '--',
+    'exec',
+    '--ephemeral',
+    '--skip-git-repo-check',
+    '--sandbox',
+    'read-only',
+    'hi',
+  ]);
+  assert.throws(() => buildWarmupArgs('agy', 1), /Claude Code and Codex/);
 });

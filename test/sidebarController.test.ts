@@ -1184,3 +1184,60 @@ test('setGroupOrder normalizes, persists, and survives controller restart', asyn
   assert.deepEqual(reopened.getState().groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
   reopened.dispose();
 });
+
+test('warmupAccount runs warmup with progress, fetches Codex usage, refreshes, and logs success', async () => {
+  const host = new MockHost();
+  const runner = new MockRunner();
+  const calls: string[][] = [];
+  const origRun = runner.run.bind(runner);
+  runner.run = async (bin, args, opts) => {
+    calls.push(args);
+    if (args[0] === 'codex' && args[1] === 'run') {
+      return { exitCode: 0, stdout: 'hi', stderr: '', timedOut: false };
+    }
+    if (args[0] === 'codex' && args[1] === 'usage') {
+      return { exitCode: 0, stdout: '{}', stderr: '', timedOut: false };
+    }
+    return origRun(bin, args, opts);
+  };
+
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host, { platform: 'linux' });
+  await controller.refresh();
+  calls.length = 0;
+
+  await controller.handleMessage({
+    type: 'warmupAccount',
+    provider: 'codex',
+    accountNumber: 1,
+    label: 'codex@example.com',
+  });
+
+  const warmupCall = calls.find((c) => c[0] === 'codex' && c[1] === 'run');
+  assert.deepEqual(warmupCall, [
+    'codex',
+    'run',
+    '1',
+    '--',
+    'exec',
+    '--ephemeral',
+    '--skip-git-repo-check',
+    '--sandbox',
+    'read-only',
+    'hi',
+  ]);
+  assert.ok(
+    calls.some((c) => c[0] === 'codex' && c[1] === 'usage'),
+    'Expected fetchCodexUsage after Codex warmup',
+  );
+  assert.ok(
+    calls.some((c) => c[0] === 'list'),
+    'Expected account refresh after warmup',
+  );
+  assert.ok(
+    controller.getState().notices.some((n) => n.severity === 'success' && n.message.includes('Warmed up #1')),
+    'Expected success notice after warmup',
+  );
+  controller.dispose();
+});

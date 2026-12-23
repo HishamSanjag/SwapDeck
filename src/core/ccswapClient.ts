@@ -40,6 +40,7 @@ import {
   buildUnclaimedArgs,
   buildUnmapArgs,
   buildVersionArgs,
+  buildWarmupArgs,
   type BuildListArgsOptions,
 } from './commands.ts';
 import {
@@ -199,6 +200,27 @@ export class CcswapClient {
    */
   async fetchCodexUsage(binary: DetectedBinary): Promise<void> {
     await this.runner.run(binary.path, buildCodexUsageArgs(), { timeoutMs: 25_000 });
+  }
+
+  /**
+   * Sends a minimal isolated prompt as a specific account without switching
+   * the active default login so its 5-hour quota clock starts immediately.
+   */
+  async warmupAccount(
+    binary: DetectedBinary,
+    provider: string,
+    accountNumber: number,
+  ): Promise<void> {
+    const args = buildWarmupArgs(provider, accountNumber);
+    const res = await this.runner.run(binary.path, args, { timeoutMs: 45_000 });
+    if (res.timedOut) {
+      throw new Error('Warm up timed out. Check that the AI CLI is installed and can reach the network.');
+    }
+    if (res.exitCode !== 0) {
+      const env = parseErrorEnvelope(res.stdout, res.stderr);
+      const raw = env?.message ?? (res.stderr.trim() || res.stdout.trim() || `Warm up failed with exit code ${res.exitCode}.`);
+      throw new Error(redactSecrets(raw));
+    }
   }
 
   async switchAccount(

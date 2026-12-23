@@ -2124,6 +2124,34 @@
     return opts;
   }
 
+  function canWarmupAccount(provider, account, caps) {
+    if ((provider.id !== 'claude' && provider.id !== 'codex') || !caps.run) return false;
+    if (account.disabled || needsLogin(account)) return false;
+    const weeklyExhausted = (account.windows || []).some(
+      (w) =>
+        (w.id === '7d' || w.id === 'weekly' || w.durationS === 604800) &&
+        typeof w.pct === 'number' &&
+        w.pct >= 100,
+    );
+    return !weeklyExhausted;
+  }
+
+  function isFiveHourWindowIdle(account) {
+    const windows = account.windows || [];
+    const w5 = windows.find((w) => w.id === '5h' || w.durationS === 18000 || /^5h/i.test(w.label || ''));
+    if (!w5) {
+      return windows.length > 0;
+    }
+    const resetMs = w5.resetsAt ? Date.parse(w5.resetsAt) : NaN;
+    const hasFutureReset = Number.isFinite(resetMs) && resetMs > Date.now();
+    const hasCountdown = Boolean(
+      w5.countdown &&
+        String(w5.countdown).trim().length > 0 &&
+        !/^(now|0m|0s)$/i.test(String(w5.countdown).trim()),
+    );
+    return (w5.pct === 0 || w5.pct === null || w5.pct === undefined) && !hasFutureReset && !hasCountdown;
+  }
+
   function renderAccountCard(provider, account, caps) {
     const cardKey = `${provider.id}:${account.number}`;
     const isExpanded = expandedCardKey === cardKey;
@@ -2250,6 +2278,22 @@
               target: opt.target,
             });
           },
+          { disabled: busy },
+        ),
+      );
+    }
+    if (canWarmupAccount(provider, account, caps)) {
+      sessionActions.push(
+        actionChip(
+          'Warm up 5h Window',
+          'Send a tiny isolated request as this account to start its 5-hour reset clock early (uses a small amount of quota)',
+          () =>
+            post({
+              type: 'warmupAccount',
+              provider: provider.id,
+              accountNumber: account.number,
+              label: displayName,
+            }),
           { disabled: busy },
         ),
       );
@@ -2481,6 +2525,21 @@
             el('span', { class: 'account-name', text: displayName }),
           ]),
           el('div', { class: 'card-top-actions' }, [
+            canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(account)
+              ? el('button', {
+                  class: 'btn compact ghost warmup-btn',
+                  text: 'Warm up',
+                  title: "Start this account's idle 5-hour reset clock with a tiny request (uses a small amount of quota)",
+                  disabled: busy,
+                  onClick: () =>
+                    post({
+                      type: 'warmupAccount',
+                      provider: provider.id,
+                      accountNumber: account.number,
+                      label: displayName,
+                    }),
+                })
+              : null,
             sessionOptions.length > 0
               ? el('button', {
                   class: `btn compact${isSessionOpen ? ' primary' : ' ghost'}`,

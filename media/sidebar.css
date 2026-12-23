@@ -244,6 +244,16 @@ button.btn.ghost:hover:not(:disabled) {
   color: var(--vscode-foreground);
 }
 
+button.btn.warmup-btn {
+  border-color: rgba(215, 166, 69, 0.45);
+  color: var(--warn);
+}
+
+button.btn.warmup-btn:hover:not(:disabled) {
+  border-color: var(--warn);
+  background: rgba(215, 166, 69, 0.12);
+}
+
 /* Single compact notification toast */
 .toast {
   display: flex;

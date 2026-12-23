@@ -1934,6 +1934,42 @@ export class SidebarController {
         return;
       }
 
+      case 'warmupAccount': {
+        if (msg.provider !== 'claude' && msg.provider !== 'codex') {
+          this.addNotice('error', 'Warm up is supported for Claude Code and Codex accounts only.');
+          this.pushState();
+          return;
+        }
+        const binary = this.ensureBinary();
+        if (!binary) return;
+        try {
+          await this.runWithProgress(
+            'SwapDeck — Warming Up Account',
+            `Starting 5-hour window for #${msg.accountNumber} (${msg.label})...`,
+            async (step) => {
+              await this.client.warmupAccount(binary, msg.provider, msg.accountNumber);
+              if (msg.provider === 'codex') {
+                step('Fetching updated Codex usage...');
+                try {
+                  await this.client.fetchCodexUsage(binary);
+                } catch {
+                  // Best-effort refresh after warmup already succeeded.
+                }
+              }
+              step('Refreshing account quotas...');
+              await this.refresh(true);
+              this.addNotice('success', `Warmed up #${msg.accountNumber} (${msg.label}) — 5-hour window started.`);
+            },
+          );
+        } catch (err) {
+          const message = redactSecrets(err instanceof Error ? err.message : String(err));
+          this.host.log('error', `Warm up #${msg.accountNumber} failed: ${message}`);
+          this.addNotice('error', `Warm up #${msg.accountNumber}: ${message}`);
+          this.pushState();
+        }
+        return;
+      }
+
       case 'reloginAccount': {
         const binary = this.ensureBinary();
         if (!binary) return;

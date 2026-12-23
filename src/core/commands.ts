@@ -306,6 +306,37 @@ export function buildRunSessionArgs(provider: string, target: number | string): 
   return assertAllowedArgs([...providerPrefix(provider), 'run', String(target)]);
 }
 
+export function buildWarmupArgs(provider: string, accountNumber: number): string[] {
+  if (provider === 'claude') {
+    return assertAllowedArgs([
+      'run',
+      String(accountNumber),
+      '--quiet',
+      '--',
+      '-p',
+      'hi',
+      '--model',
+      'haiku',
+      '--no-session-persistence',
+    ]);
+  }
+  if (provider === 'codex') {
+    return assertAllowedArgs([
+      'codex',
+      'run',
+      String(accountNumber),
+      '--',
+      'exec',
+      '--ephemeral',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      'hi',
+    ]);
+  }
+  throw new Error('Warm up is supported for Claude Code and Codex accounts only.');
+}
+
 export function buildUnclaimedArgs(purgeId?: string): string[] {
   if (purgeId && purgeId.trim().length > 0) {
     return assertAllowedArgs(['unclaimed', '--purge', purgeId.trim()]);

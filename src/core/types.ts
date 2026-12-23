@@ -533,6 +533,7 @@ export type WebviewToHostMessage =
   | { type: 'reloginAccount'; accountNumber: number; label: string }
   | { type: 'loginAccount'; provider: string }
   | { type: 'runSession'; provider: string; accountNumber: number; label: string }
+  | { type: 'warmupAccount'; provider: string; accountNumber: number; label: string }
   | { type: 'launchRemoteControl'; accountNumber: number; label: string }
   | { type: 'openSession'; provider: string; accountNumber: number; label: string; target: SessionLaunchTarget }
   | { type: 'openSessionPicker'; provider: string; accountNumber: number; label: string }
