@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CliRunner } from './cliRunner.ts';
 import { atomicWritePrivateFile, importAgyAccounts, resolveBackupRoot } from './sessionTransfer.ts';
@@ -207,15 +207,55 @@ export function parseAgyLogin(raw: string): AgyLogin {
   return { email, document };
 }
 
-/** Reads the login `agy login` left in a throwaway home folder. */
-export function readAgySignIn(homeDir: string): AgyLogin | null {
-  const file = join(homeDir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
-  return existsSync(file) ? parseAgyLogin(readFileSync(file, 'utf8')) : null;
-}
+/**
+ * One `agy login` run that leaves the login in use alone. File mode makes agy save to a
+ * private file that it ignores while it uses the keyring. The home folder stays the real
+ * one, because the browser is started from here and would otherwise open an empty profile.
+ */
+export class AgySignIn {
+  private readonly homeDir: string;
+  private readonly temporaryHome: boolean;
+  private readonly before = new Map<string, string | null>();
+  private closed = false;
 
-/** Makes `agy` keep its login in `homeDir`, away from the shared one. */
-export function agySignInEnv(homeDir: string): Record<string, string> {
-  return { HOME: homeDir, USERPROFILE: homeDir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' };
+  constructor(homeDir = homedir(), usesFile = process.platform === 'linux' && linuxAgyUsesFile()) {
+    // Where the file is itself the login in use, only another home keeps the two apart.
+    this.temporaryHome = usesFile;
+    this.homeDir = usesFile ? mkdtempSync(join(tmpdir(), 'swapdeck-signin-')) : homeDir;
+    for (const file of this.files()) {
+      this.before.set(file, existsSync(file) ? readFileSync(file, 'utf8') : null);
+    }
+    // An older leftover would make agy say it is signed in already.
+    for (const file of this.files()) rmSync(file, { force: true });
+  }
+
+  private files(): string[] {
+    const dir = join(this.homeDir, '.gemini', 'antigravity-cli');
+    const names = ['antigravity-oauth-token-unified', 'antigravity-oauth-token', 'antigravity-oauth-token-unified-session'];
+    return names.map((name) => join(dir, name));
+  }
+
+  get env(): Record<string, string> {
+    const home: Record<string, string> = this.temporaryHome ? { HOME: this.homeDir, USERPROFILE: this.homeDir } : {};
+    return { ...home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' };
+  }
+
+  /** The new login, or null when the sign-in was not finished. */
+  result(): AgyLogin | null {
+    const file = this.files().slice(0, 2).find((path) => existsSync(path));
+    return file ? parseAgyLogin(readFileSync(file, 'utf8')) : null;
+  }
+
+  /** Removes the new login from the file and puts back whatever was there. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const [file, content] of this.before) {
+      if (content === null) rmSync(file, { force: true });
+      else atomicWritePrivateFile(file, content);
+    }
+    if (this.temporaryHome) rmSync(this.homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
 }
 
 interface AgyRoster {

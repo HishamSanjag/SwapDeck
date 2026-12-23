@@ -1605,12 +1605,17 @@ test('Antigravity works on Windows: active account, switch, browser login and qu
     await s.controller.handleMessage({ type: 'loginAccount', provider: 'agy' });
     const term = s.host.terminals[0];
     assert.equal(term.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
-    const tokenDir = join(term.env?.USERPROFILE ?? '', '.gemini', 'antigravity-cli');
+    // The browser starts from this terminal and needs the real home to find its profile.
+    assert.equal(term.env?.USERPROFILE ?? term.env?.HOME, undefined);
+    await s.controller.handleMessage({ type: 'loginAccount', provider: 'agy' });
+    assert.equal(s.host.terminals.length, 1, 'one Antigravity sign-in at a time');
+    const tokenDir = join(s.home, '.gemini', 'antigravity-cli');
     mkdirSync(tokenDir, { recursive: true });
     writeFileSync(join(tokenDir, 'antigravity-oauth-token'), login('three@gmail.com'));
     term.onClosed?.(0);
     await settle();
     assert.ok(s.messages().some((m) => m.includes('#3 (three@gmail.com)')));
+    assert.equal(existsSync(join(tokenDir, 'antigravity-oauth-token')), false, 'the token file must not stay behind');
     assert.equal(JSON.parse(vault.get('gemini:antigravity') ?? '{}').id_token_email, 'two@gmail.com');
   } finally {
     s.dispose();

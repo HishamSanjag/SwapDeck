@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { AgyAccounts, LinuxAgyVault, WindowsCredentialVault, linuxAgyUsesFile, parseAgyLogin } from '../src/core/agyLogin.ts';
+import { AgyAccounts, AgySignIn, LinuxAgyVault, WindowsCredentialVault, linuxAgyUsesFile, parseAgyLogin } from '../src/core/agyLogin.ts';
 import type { CredentialVault } from '../src/core/agyLogin.ts';
 import { NodeCliRunner } from '../src/core/cliRunner.ts';
 
@@ -169,4 +169,29 @@ test('linuxAgyUsesFile follows the CLI: file in WSL, SSH and containers, keyring
   assert.equal(linuxAgyUsesFile({ SSH_CONNECTION: 'x' }, bus, 1000), true);
   assert.equal(linuxAgyUsesFile({}, (path) => bus(path) || path === '/.dockerenv', 1000), true);
   assert.equal(linuxAgyUsesFile({}, () => false, 1000), true);
+});
+
+test('an Antigravity sign-in reads only the new login and restores earlier files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-agy-'));
+  try {
+    const file = join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    mkdirSync(join(dir, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(file, login('leftover@gmail.com'));
+    const flow = new AgySignIn(dir, false);
+    assert.equal(flow.result(), null, 'a leftover file is not a new sign-in');
+    writeFileSync(`${file}-unified`, login('new@gmail.com'));
+    assert.equal(flow.result()?.email, 'new@gmail.com');
+    flow.close();
+    assert.equal(existsSync(`${file}-unified`), false);
+    assert.equal(readFileSync(file, 'utf8'), login('leftover@gmail.com'));
+
+    // Where that file is the login in use, a separate home is the only safe place.
+    const isolated = new AgySignIn(dir, true);
+    assert.ok(isolated.env.HOME && isolated.env.HOME !== dir);
+    assert.equal(readFileSync(file, 'utf8'), login('leftover@gmail.com'));
+    isolated.close();
+    assert.equal(existsSync(isolated.env.HOME), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

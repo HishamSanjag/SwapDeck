@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agySignInEnv, readAgySignIn } from '../core/agyLogin.ts';
-import type { AgyAccounts } from '../core/agyLogin.ts';
+import { AgySignIn } from '../core/agyLogin.ts';
+import type { AgyAccounts, AgyLogin } from '../core/agyLogin.ts';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
 import { accountOrderKey, applyAccountOrder, computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
 import type { CcswapClient } from '../core/ccswapClient.ts';
@@ -241,7 +241,9 @@ export class SidebarController {
   private readonly dailyLimit = new Set<string>();
   private agyUsageRun: Promise<void> | null = null;
   private autoSwitchStopping: Promise<void> = Promise.resolve();
+  /** Folders of Codex sign-ins still open, removed when the window closes. */
   private readonly signInDirs = new Set<string>();
+  private agySignIn: { flow: AgySignIn; terminal: string } | null = null;
   private state: SidebarState;
   private binary: DetectedBinary | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -395,6 +397,7 @@ export class SidebarController {
     this.stopPolling();
     this.stopAutoSwitchProcess(false);
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
+    this.closeAgySignIn();
     return this.autoSwitchStopping;
   }
 
@@ -1041,7 +1044,8 @@ export class SidebarController {
             }
           : p,
       );
-      if (needsUsageReading(agy.accounts, this.usageGap(background), now) && this.usageFetchDue('agy', background)) {
+      // The quota check reads the same file a sign-in is about to write.
+      if (!this.agySignIn && needsUsageReading(agy.accounts, this.usageGap(background), now) && this.usageFetchDue('agy', background)) {
         this.lastUsageFetch.agy = now;
         // Starts one agy process per account, so the list does not wait for it.
         this.agyUsageRun = this.client
@@ -1143,13 +1147,22 @@ export class SidebarController {
 
   private discardSignInDir(dir: string): void {
     this.signInDirs.delete(dir);
-    // Tokens first: another process may still hold some other file in the folder.
-    for (const target of [join(dir, 'auth.json'), join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), dir]) {
-      try {
-        rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      } catch (err) {
-        this.host.log('warn', `Could not remove temporary sign-in files: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    // The token first: another process may still hold some other file in the folder.
+    this.cleanUp(() => rmSync(join(dir, 'auth.json'), { force: true }));
+    this.cleanUp(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+  }
+
+  private closeAgySignIn(): void {
+    const open = this.agySignIn;
+    this.agySignIn = null;
+    if (open) this.cleanUp(() => open.flow.close());
+  }
+
+  private cleanUp(remove: () => void): void {
+    try {
+      remove();
+    } catch (err) {
+      this.host.log('warn', `Could not remove temporary sign-in files: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1167,6 +1180,12 @@ export class SidebarController {
     expected?: { number: number; label: string },
   ): Promise<void> {
     const name = provider === 'codex' ? 'Codex' : 'Antigravity';
+    if (provider === 'agy' && this.agySignIn) {
+      this.host.focusTerminal(this.agySignIn.terminal);
+      this.addNotice('warning', 'Finish or close the Antigravity sign-in that is already open.', { quiet: false });
+      this.pushState();
+      return;
+    }
     const cli = this.findAiTool(provider);
     if (!cli) {
       this.addNotice('warning', `Install the ${name} CLI first, then sign in.`, { quiet: false });
@@ -1183,17 +1202,24 @@ export class SidebarController {
     );
     if (!confirmed) return;
 
-    const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
-    this.signInDirs.add(dir);
-    if (provider === 'codex') ensureCodexFileStoreConfig(dir, this.platform);
     const launch = terminalCommand(cli, ['login'], this.platform);
-    this.host.runInTerminal(
-      `SwapDeck Sign-in (${name})`,
-      launch.command,
-      launch.args,
-      () => void this.finishSeparateSignIn(provider, dir, expected),
-      provider === 'codex' ? { CODEX_HOME: dir } : agySignInEnv(dir),
-    );
+    const title = `SwapDeck Sign-in (${name})`;
+    if (provider === 'codex') {
+      const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
+      this.signInDirs.add(dir);
+      ensureCodexFileStoreConfig(dir, this.platform);
+      const finish = (): void => {
+        void this.finishSeparateSignIn(provider, expected, () => readCodexSignIn(dir), () => this.discardSignInDir(dir));
+      };
+      this.host.runInTerminal(title, launch.command, launch.args, finish, { CODEX_HOME: dir });
+    } else {
+      const flow = new AgySignIn(this.storeEnv.homeDir);
+      const finish = (): void => {
+        void this.finishSeparateSignIn(provider, expected, () => flow.result(), () => this.closeAgySignIn());
+      };
+      this.agySignIn = { flow, terminal: '' };
+      this.agySignIn.terminal = this.host.runInTerminal(title, launch.command, launch.args, finish, flow.env);
+    }
     if (!expected) this.showProvider(provider);
     this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
     this.pushState();
@@ -1201,19 +1227,20 @@ export class SidebarController {
 
   private async finishSeparateSignIn(
     provider: ReloadBoundProvider,
-    dir: string,
-    expected?: { number: number; label: string },
+    expected: { number: number; label: string } | undefined,
+    read: () => unknown,
+    cleanUp: () => void,
   ): Promise<void> {
     const name = provider === 'codex' ? 'Codex' : 'Antigravity';
     try {
       let saved: { number: number; email: string; activated: boolean } | null = null;
-      if (provider === 'codex') {
-        const auth = readCodexSignIn(dir);
-        if (auth) saved = applyCodexSignIn(auth, { ...this.storeEnv, expectedNumber: expected?.number });
-        if (saved) this.codexDeadLogins.delete(saved.number);
-      } else {
-        const login = readAgySignIn(dir);
-        if (login && this.agyAccounts) saved = await this.agyAccounts.applySignIn(login, expected?.number);
+      const login = read();
+      cleanUp();
+      if (login && provider === 'codex') {
+        saved = applyCodexSignIn(login as Record<string, unknown>, { ...this.storeEnv, expectedNumber: expected?.number });
+        this.codexDeadLogins.delete(saved.number);
+      } else if (login && this.agyAccounts) {
+        saved = await this.agyAccounts.applySignIn(login as AgyLogin, expected?.number);
       }
       if (!saved) {
         this.addNotice('info', `The ${name} sign-in was not finished. Nothing was changed.`, { quiet: false });
@@ -1230,7 +1257,7 @@ export class SidebarController {
       this.addNotice('error', `${name} sign-in: ${message}`);
       this.pushState();
     } finally {
-      this.discardSignInDir(dir);
+      cleanUp();
     }
   }
 
