@@ -218,7 +218,7 @@ export class AgySignIn {
   private readonly before = new Map<string, string | null>();
   private closed = false;
 
-  constructor(homeDir = homedir(), usesFile = process.platform === 'linux' && linuxAgyUsesFile()) {
+  constructor(homeDir = homedir(), usesFile = false) {
     // Where the file is itself the login in use, only another home keeps the two apart.
     this.temporaryHome = usesFile;
     this.homeDir = usesFile ? mkdtempSync(join(tmpdir(), 'swapdeck-signin-')) : homeDir;

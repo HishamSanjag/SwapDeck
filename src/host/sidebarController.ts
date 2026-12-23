@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgySignIn } from '../core/agyLogin.ts';
+import { AgySignIn, linuxAgyUsesFile } from '../core/agyLogin.ts';
 import type { AgyAccounts, AgyLogin } from '../core/agyLogin.ts';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
 import { accountOrderKey, applyAccountOrder, computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
@@ -1213,7 +1213,7 @@ export class SidebarController {
       };
       this.host.runInTerminal(title, launch.command, launch.args, finish, { CODEX_HOME: dir });
     } else {
-      const flow = new AgySignIn(this.storeEnv.homeDir);
+      const flow = new AgySignIn(this.storeEnv.homeDir, this.platform === 'linux' && linuxAgyUsesFile());
       const finish = (): void => {
         void this.finishSeparateSignIn(provider, expected, () => flow.result(), () => this.closeAgySignIn());
       };
