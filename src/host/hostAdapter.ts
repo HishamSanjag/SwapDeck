@@ -36,6 +36,9 @@ export interface HostAdapter {
   /** Kept out of settings.json, which may be synced, because it holds account emails. */
   getAccountOrder(): AccountOrder;
   setAccountOrder(order: AccountOrder): Promise<void>;
+  /** AI tool that was open last, so a window reload returns to it. */
+  getLastProvider(): string | undefined;
+  setLastProvider(provider: string): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
   setExecutablePath(executablePath: string): Promise<void>;
   setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void>;

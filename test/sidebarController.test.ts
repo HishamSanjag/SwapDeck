@@ -118,6 +118,13 @@ class MockHost implements HostAdapter {
   async setSortOrder(sortOrder: ExtensionConfig['sortOrder']): Promise<void> {
     this.config.sortOrder = sortOrder;
   }
+  lastProvider: string | undefined;
+  getLastProvider(): string | undefined {
+    return this.lastProvider;
+  }
+  async setLastProvider(provider: string): Promise<void> {
+    this.lastProvider = provider;
+  }
   accountOrder: Record<string, string[]> = {};
   getAccountOrder(): Record<string, string[]> {
     return this.accountOrder;
@@ -1666,6 +1673,27 @@ test('a dragged account order is saved, survives refresh and slot moves, and put
     await s.controller.handleMessage({ type: 'setSortOrder', sortOrder: 'default' });
     assert.equal(shown(), 'cbad');
     assert.equal(s.host.config.sortOrder, 'default', 'the sort choice must survive a restart');
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a window reload returns to the AI tool that was open', async () => {
+  const s = statefulSetup({ claude: [{ number: 1, email: 'c@x.dev', active: true }], agy: [{ number: 1, email: 'a@gmail.com' }] });
+  const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
+  const reopen = () => {
+    const controller = new SidebarController(client, s.host, { platform: 'linux', agyAccounts: null });
+    controller.onConfigChanged();
+    const { selectedProvider } = controller.getState();
+    void controller.dispose();
+    return selectedProvider;
+  };
+  try {
+    await s.controller.refresh();
+    await s.controller.handleMessage({ type: 'selectProvider', providerId: 'agy' });
+    assert.equal(reopen(), 'agy', 'also before the first account list arrives');
+    s.host.config.enabledProviders = ['claude', 'codex'];
+    assert.equal(reopen(), 'claude', 'a tool that was turned off is not reopened');
   } finally {
     s.dispose();
   }

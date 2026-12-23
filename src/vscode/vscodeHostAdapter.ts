@@ -18,6 +18,7 @@ import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../host/h
 import type { StatusBarController } from './statusBar.ts';
 
 const ACCOUNT_ORDER_KEY = 'swapdeck.accountOrder';
+const LAST_PROVIDER_KEY = 'swapdeck.lastProvider';
 const RELOAD_BOUND_EXTENSIONS: Record<ReloadBoundProvider, string> = {
   codex: 'openai.chatgpt',
   agy: 'google.google-antigravity',
@@ -122,6 +123,14 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
 
   async setAccountOrder(order: AccountOrder): Promise<void> {
     await this.memory?.update(ACCOUNT_ORDER_KEY, order);
+  }
+
+  getLastProvider(): string | undefined {
+    return this.memory?.get<string>(LAST_PROVIDER_KEY);
+  }
+
+  async setLastProvider(provider: string): Promise<void> {
+    await this.memory?.update(LAST_PROVIDER_KEY, provider);
   }
 
   async setEnabledProviders(providers: string[]): Promise<void> {

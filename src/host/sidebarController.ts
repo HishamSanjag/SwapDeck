@@ -232,7 +232,7 @@ export class SidebarController {
       enabledProviders: providers,
       extensionVersion: host.getExtensionVersion(),
       activeTab: 'accounts',
-      selectedProvider: providers[0],
+      selectedProvider: providers.find((id) => id === host.getLastProvider()) ?? providers[0],
       showClaudeResetTip: cfg.showClaudeResetTip !== false,
       showClaudeSwitchTip: cfg.showClaudeSwitchTip !== false,
       quotaDisplay: cfg.quotaDisplay,
@@ -303,6 +303,11 @@ export class SidebarController {
     }
   }
 
+  private showProvider(id: string): void {
+    this.state = { ...this.state, selectedProvider: id };
+    void this.host.setLastProvider(id);
+  }
+
   private applyProviders(ids: string[]): void {
     const { snapshot, selectedProvider, autoSwitch } = this.state;
     const providers = this.allProviders.filter((p) => ids.includes(p.id));
@@ -314,7 +319,8 @@ export class SidebarController {
       enabledProviders: ids,
       snapshot: snapshot ? { ...snapshot, providers } : null,
       selectedProvider: providers.some((p) => p.id === selectedProvider)
-        ? selectedProvider : providers[0]?.id ?? ids[0],
+        ? selectedProvider
+        : providers[0]?.id ?? (ids.includes(selectedProvider) ? selectedProvider : ids[0]),
     };
     this.recomputeAutoQueue();
   }
@@ -1106,7 +1112,7 @@ export class SidebarController {
       () => void this.finishSeparateSignIn(provider, dir, expected),
       provider === 'codex' ? { CODEX_HOME: dir } : agySignInEnv(dir),
     );
-    if (!expected) this.state = { ...this.state, selectedProvider: provider };
+    if (!expected) this.showProvider(provider);
     this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
     this.pushState();
   }
@@ -2163,7 +2169,7 @@ export class SidebarController {
 
       case 'selectProvider':
         if (!this.state.enabledProviders.includes(msg.providerId)) return;
-        this.state = { ...this.state, selectedProvider: msg.providerId };
+        this.showProvider(msg.providerId);
         this.recomputeAutoQueue();
         this.updateStatusBar();
         this.pushState();
@@ -2410,7 +2416,7 @@ export class SidebarController {
           } else {
             out = await this.client.addCurrentAccount(binary, msg.provider);
           }
-          this.state = { ...this.state, selectedProvider: msg.provider };
+          this.showProvider(msg.provider);
           if (msg.provider === 'codex') {
             try {
               await this.fetchCodexUsage(binary);
@@ -2572,7 +2578,7 @@ export class SidebarController {
         this.host.runInTerminal(`SwapDeck Login (${msg.provider})`, binary.path, args, () => {
           void this.refresh();
         });
-        this.state = { ...this.state, selectedProvider: msg.provider };
+        this.showProvider(msg.provider);
         this.addNotice('info', 'Complete sign-in from the terminal. The account appears when it closes.');
         this.pushState();
         return;
