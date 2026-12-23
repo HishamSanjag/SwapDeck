@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CliRunner } from './cliRunner.ts';
-import { importAgyAccounts, resolveBackupRoot } from './sessionTransfer.ts';
+import { atomicWritePrivateFile, importAgyAccounts, resolveBackupRoot } from './sessionTransfer.ts';
 import type { SessionStoreEnv } from './sessionTransfer.ts';
 
 /**
@@ -20,6 +20,8 @@ const UNIFIED = { target: 'gemini:antigravity-unified', user: 'antigravity-unifi
 const MAX_BLOB_BYTES = 2560;
 
 export interface CredentialVault {
+  /** Marker file, relative to the home folder, that makes agy use its unified entry. */
+  readonly unifiedMarker?: string;
   read(target: string): Promise<string | null>;
   write(target: string, user: string, secret: string): Promise<void>;
 }
@@ -109,6 +111,73 @@ export class WindowsCredentialVault implements CredentialVault {
   }
 }
 
+/**
+ * Linux: agy uses the desktop keyring, or a private file over SSH, in WSL, in containers
+ * and wherever no keyring service runs. ccswap only knows the file, and only over SSH.
+ */
+export class LinuxAgyVault implements CredentialVault {
+  private readonly runner: CliRunner;
+  private readonly homeDir: string;
+  private readonly usesFile: boolean;
+
+  constructor(runner: CliRunner, homeDir = homedir(), usesFile = linuxAgyUsesFile()) {
+    this.runner = runner;
+    this.homeDir = homeDir;
+    this.usesFile = usesFile;
+  }
+
+  get unifiedMarker(): string {
+    return this.usesFile
+      ? '.gemini/antigravity-cli/antigravity-oauth-token-unified-session'
+      : '.gemini/antigravity-unified-session';
+  }
+
+  private fileFor(target: string): string {
+    const name = target === UNIFIED.target ? 'antigravity-oauth-token-unified' : 'antigravity-oauth-token';
+    return join(this.homeDir, '.gemini', 'antigravity-cli', name);
+  }
+
+  private async secretTool(args: string[], stdinText?: string): Promise<string | null> {
+    const res = await this.runner.run('secret-tool', args, { stdinText, timeoutMs: 30_000 });
+    if (res.errorCode === 'ENOENT') {
+      throw new Error('Install secret-tool (package libsecret-tools or libsecret) so SwapDeck can reach the Antigravity login.');
+    }
+    if (res.exitCode === 0) return res.stdout;
+    // `lookup` fails silently when there is no such entry.
+    if (args[0] === 'lookup' && !res.timedOut && !res.stderr.trim()) return null;
+    throw new Error('The system keyring could not be reached. Unlock it and try again.');
+  }
+
+  async read(target: string): Promise<string | null> {
+    if (this.usesFile) {
+      const file = this.fileFor(target);
+      return existsSync(file) ? readFileSync(file, 'utf8') : null;
+    }
+    const user = target === UNIFIED.target ? UNIFIED.user : LEGACY.user;
+    return this.secretTool(['lookup', 'service', 'gemini', 'username', user]);
+  }
+
+  async write(target: string, user: string, secret: string): Promise<void> {
+    if (this.usesFile) {
+      atomicWritePrivateFile(this.fileFor(target), secret, 'linux');
+      return;
+    }
+    await this.secretTool(['store', `--label=Password for '${user}' on 'gemini'`, 'service', 'gemini', 'username', user], secret);
+  }
+}
+
+/** The same conditions under which agy itself skips the keyring. */
+export function linuxAgyUsesFile(
+  env: Record<string, string | undefined> = process.env,
+  exists: (path: string) => boolean = existsSync,
+  uid: number | undefined = process.getuid?.(),
+): boolean {
+  if (/^(1|true)$/i.test(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? '')) return true;
+  if (env.SSH_TTY || env.SSH_CLIENT || env.SSH_CONNECTION) return true;
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP || exists('/.dockerenv') || exists('/run/.containerenv')) return true;
+  return ![env.XDG_RUNTIME_DIR, `/run/user/${uid}`].some((dir) => dir && exists(`${dir}/bus`));
+}
+
 export interface AgyLogin {
   email: string;
   document: Record<string, unknown>;
@@ -193,7 +262,7 @@ export class AgyAccounts {
   }
 
   private activeEntry(): typeof LEGACY {
-    const marker = join(this.env?.homeDir ?? homedir(), '.gemini', 'antigravity-unified-session');
+    const marker = join(this.env?.homeDir ?? homedir(), this.vault?.unifiedMarker ?? '.gemini/antigravity-unified-session');
     return existsSync(marker) ? UNIFIED : LEGACY;
   }
 
@@ -240,7 +309,7 @@ export class AgyAccounts {
   private async addCurrentNow(): Promise<{ number: number; email: string }> {
     const live = await this.readLive();
     if (!live) {
-      throw new Error('Antigravity is not signed in on this PC. Use Browser Login, or sign in to Antigravity first.');
+      throw new Error('Antigravity is not signed in on this computer. Use Browser Login, or sign in to Antigravity first.');
     }
     const saved = this.save(parseAgyLogin(live));
     this.clearUsageError(saved.number);
@@ -281,7 +350,7 @@ export class AgyAccounts {
     const vault = this.vault;
     if (!vault) throw new Error('This system has no Antigravity login store.');
     const secret = JSON.stringify(login.document);
-    if (Buffer.byteLength(secret, 'utf8') > MAX_BLOB_BYTES) {
+    if (vault instanceof WindowsCredentialVault && Buffer.byteLength(secret, 'utf8') > MAX_BLOB_BYTES) {
       throw new Error('This Antigravity login is too large for Windows Credential Manager.');
     }
     const active = this.activeEntry();
@@ -296,7 +365,7 @@ export class AgyAccounts {
     for (const entry of entries) {
       await vault.write(entry.target, entry.user, secret);
       if ((await vault.read(entry.target)) !== secret) {
-        throw new Error('Windows did not keep the new Antigravity login. Close Antigravity and try again.');
+        throw new Error('The new Antigravity login was not kept. Close Antigravity and try again.');
       }
     }
   }

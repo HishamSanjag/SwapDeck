@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { AgyAccounts, WindowsCredentialVault, parseAgyLogin } from '../src/core/agyLogin.ts';
+import { AgyAccounts, LinuxAgyVault, WindowsCredentialVault, linuxAgyUsesFile, parseAgyLogin } from '../src/core/agyLogin.ts';
 import type { CredentialVault } from '../src/core/agyLogin.ts';
 import { NodeCliRunner } from '../src/core/cliRunner.ts';
 
@@ -112,4 +112,61 @@ test('WindowsCredentialVault round-trips through the real Credential Manager', {
   } finally {
     execFileSync('cmdkey', [`/delete:${target}`], { stdio: 'ignore' });
   }
+});
+
+test('Linux switches Antigravity through its private file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-agy-'));
+  try {
+    const token = join(dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    mkdirSync(join(dir, '.gemini', 'antigravity-cli'), { recursive: true });
+    writeFileSync(token, login('a@gmail.com'));
+    const vault = new LinuxAgyVault(new NodeCliRunner(), dir, true);
+    const agy = new AgyAccounts(vault, { platform: 'linux', homeDir: dir, env: {} });
+    await agy.addCurrent();
+    await agy.applySignIn(parseAgyLogin(login('b@gmail.com')));
+    await agy.switchTo(2);
+    assert.equal(JSON.parse(readFileSync(token, 'utf8')).id_token_email, 'b@gmail.com');
+    assert.equal(await agy.activeNumber(), 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Linux keyring access keeps the login out of the command line and explains failures', async () => {
+  const entries = new Map<string, string>();
+  const argv: string[] = [];
+  let failure: { errorCode?: string; stderr: string } | null = null;
+  const vault = new LinuxAgyVault(
+    {
+      async run(_bin, args, options) {
+        argv.push(args.join(' '));
+        const base = { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+        if (failure) return { ...base, exitCode: 1, ...failure };
+        const user = args.at(-1) ?? '';
+        if (args[0] === 'store') entries.set(user, options?.stdinText ?? '');
+        else if (!entries.has(user)) return { ...base, exitCode: 1 };
+        return { ...base, stdout: args[0] === 'lookup' ? (entries.get(user) ?? '') : '' };
+      },
+    },
+    '/home/x',
+    false,
+  );
+  assert.equal(await vault.read('gemini:antigravity'), null);
+  await vault.write('gemini:antigravity', 'antigravity', login('a@gmail.com'));
+  assert.equal(await vault.read('gemini:antigravity'), login('a@gmail.com'));
+  assert.equal(await vault.read('gemini:antigravity-unified'), null);
+  assert.equal(argv.join('\n').includes('rt-a@gmail.com'), false);
+  failure = { errorCode: 'ENOENT', stderr: '' };
+  await assert.rejects(vault.read('gemini:antigravity'), /Install secret-tool/);
+  failure = { stderr: 'Cannot autolaunch D-Bus' };
+  await assert.rejects(vault.read('gemini:antigravity'), /keyring could not be reached/);
+});
+
+test('linuxAgyUsesFile follows the CLI: file in WSL, SSH and containers, keyring on a desktop', () => {
+  const bus = (path: string) => path === '/run/user/1000/bus';
+  assert.equal(linuxAgyUsesFile({}, bus, 1000), false);
+  assert.equal(linuxAgyUsesFile({ WSL_DISTRO_NAME: 'Ubuntu' }, bus, 1000), true);
+  assert.equal(linuxAgyUsesFile({ SSH_CONNECTION: 'x' }, bus, 1000), true);
+  assert.equal(linuxAgyUsesFile({}, (path) => bus(path) || path === '/.dockerenv', 1000), true);
+  assert.equal(linuxAgyUsesFile({}, () => false, 1000), true);
 });

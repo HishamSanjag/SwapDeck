@@ -151,6 +151,16 @@ export function buildCompatibilityGaps(
     },
   ];
 
+  if (platform !== 'darwin' && capabilities.agy) {
+    gaps.push({
+      id: 'agy-native-switch',
+      severity: 'info',
+      title: 'SwapDeck switches Antigravity itself on this system',
+      detail:
+        'ccswap reaches the Antigravity login only on a Mac or over SSH, so here SwapDeck reads and writes it in the system keyring. Running `ccswap agy switch` in a terminal may still fail.',
+    });
+  }
+
   if (platform === 'win32') {
     gaps.push({
       id: 'windows-self-upgrade',
@@ -159,15 +169,6 @@ export function buildCompatibilityGaps(
       detail:
         'Windows locks running .exe files, so SwapDeck pauses Auto-Switch and updates the CLI through uv or pipx after you confirm.',
     });
-    if (capabilities.agy) {
-      gaps.push({
-        id: 'windows-agy-native',
-        severity: 'info',
-        title: 'SwapDeck switches Antigravity itself on Windows',
-        detail:
-          'ccswap cannot reach the Antigravity login on Windows, so SwapDeck reads and writes it in Windows Credential Manager. Running `ccswap agy switch` in a terminal still fails there.',
-      });
-    }
   } else {
     gaps.push({
       id: 'macos-launchd',

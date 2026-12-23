@@ -40,7 +40,7 @@ with zipfile.ZipFile(vsix_path, 'r') as zf:
     }))
 `;
 
-  const raw = execFileSync('python', ['-c', pyScript, vsixPath], { encoding: 'utf8' });
+  const raw = execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', pyScript, vsixPath], { encoding: 'utf8' });
   const result = JSON.parse(raw) as {
     names: string[];
     identity: { Id: string; Version: string; Publisher: string } | null;

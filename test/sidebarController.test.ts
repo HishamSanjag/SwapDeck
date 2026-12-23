@@ -320,6 +320,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
 
   // Hiding the recommendation must leave the CLI preference alone.
   assert.equal(controller.getState().showClaudeSwitchTip, true);
+  await settle(); // The switch event above refreshes in the background.
   const beforeDismiss = runner.calls.length;
   await controller.handleMessage({ type: 'dismissClaudeSwitchTip' });
   controller.onConfigChanged();
@@ -1755,5 +1756,19 @@ test('a 24-hour Codex limit is not called 5h, even near its end', async () => {
     assert.deepEqual(labels(), ['24h', '5h']);
   } finally {
     s.dispose();
+  }
+});
+
+test('on a Mac, Codex in a terminal switches first because ccswap runs only the active account', async () => {
+  for (const platform of ['darwin', 'linux'] as const) {
+    const s = statefulSetup({ platform, codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }] });
+    try {
+      await s.controller.refresh();
+      await s.controller.handleMessage({ type: 'openSession', provider: 'codex', accountNumber: 2, label: 'b', target: 'terminal-run' });
+      assert.equal(s.calls.some((c) => c[1] === 'switch'), platform === 'darwin');
+      assert.deepEqual(s.host.terminals[0].args, ['codex', 'run', '2']);
+    } finally {
+      s.dispose();
+    }
   }
 });

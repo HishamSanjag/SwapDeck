@@ -1,4 +1,4 @@
-import { AgyAccounts, WindowsCredentialVault } from './agyLogin.ts';
+import { AgyAccounts, LinuxAgyVault, WindowsCredentialVault } from './agyLogin.ts';
 import {
   detectPackageManager,
   discoverAiTools,
@@ -211,16 +211,22 @@ export class CcswapClient {
     return parseCodexLoginProblems(res.stdout);
   }
 
-  /** Only Windows needs a vault: elsewhere ccswap reaches the live login itself. */
+  /** On a Mac ccswap reaches the live Antigravity login itself. Elsewhere SwapDeck has to. */
   createAgyAccounts(env: SessionStoreEnv): AgyAccounts {
-    return new AgyAccounts(this.platform === 'win32' ? new WindowsCredentialVault(this.runner) : null, env);
+    const vault =
+      this.platform === 'win32'
+        ? new WindowsCredentialVault(this.runner)
+        : this.platform === 'linux'
+          ? new LinuxAgyVault(this.runner, env.homeDir)
+          : null;
+    return new AgyAccounts(vault, env);
   }
 
-  /** Same cache warmer for Antigravity. On Windows ccswap only runs it in file mode. */
+  /** Same cache warmer for Antigravity. Off a Mac ccswap only runs it in file mode. */
   async fetchAgyUsage(binary: DetectedBinary): Promise<void> {
     await this.runner.run(binary.path, buildAgyUsageArgs(), {
       timeoutMs: LOGIN_SAFE_TIMEOUT_MS,
-      env: this.platform === 'win32' ? { SSH_CONNECTION: 'swapdeck' } : undefined,
+      env: this.platform === 'darwin' ? undefined : { SSH_CONNECTION: 'swapdeck' },
     });
   }
 

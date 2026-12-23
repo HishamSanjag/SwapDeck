@@ -1809,6 +1809,10 @@ export class SidebarController {
         if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
         launch = terminalCommand(cli, [], this.platform);
       } else {
+        // On a Mac ccswap runs Codex only as the active account.
+        if (provider === 'codex' && this.platform === 'darwin') {
+          if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
+        }
         launch.args = buildRunSessionArgs(provider, accountNumber);
       }
       let termId = '';

@@ -30,7 +30,7 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
    - **Save Current Login:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
    - **Setup-Token or API Key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
 
-> **Antigravity on Windows:** SwapDeck switches the shared Antigravity login in Windows Credential Manager. The CLI, the Antigravity app and the VS Code extension all use it, so restart any that are open after a switch. The separate Antigravity IDE keeps its own sign-in. Only personal Google accounts are supported.
+> **Antigravity:** SwapDeck switches the shared Antigravity login in Windows Credential Manager, or in the keyring on a Linux desktop (install `secret-tool`, package `libsecret-tools`). On a Mac, ccswap does it. The CLI, the Antigravity app and the VS Code extension all use it, so restart any that are open after a switch. The separate Antigravity IDE keeps its own sign-in. Only personal Google accounts are supported.
 
 ### Signing In Again
 

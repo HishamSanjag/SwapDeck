@@ -2229,7 +2229,9 @@
         opts.push({
           target: 'terminal-run',
           label: 'Terminal CLI',
-          desc: 'Run isolated Codex CLI in terminal without changing active default',
+          desc: state.platform === 'darwin'
+            ? 'Switch to this account if needed and run Codex in a terminal'
+            : 'Run isolated Codex CLI in terminal without changing active default',
         });
       }
       opts.push({
@@ -2277,6 +2279,8 @@
   function canWarmupAccount(provider, account, caps) {
     if ((provider.id !== 'claude' && provider.id !== 'codex') || !caps.runSession) return false;
     if (account.disabled || needsLogin(account)) return false;
+    // On a Mac ccswap runs Codex only as the active account.
+    if (provider.id === 'codex' && state.platform === 'darwin' && !account.active) return false;
     const weeklyExhausted = (account.windows || []).some(
       (w) =>
         (w.id === '7d' || w.id === 'weekly' || w.durationS === 604800) &&
