@@ -2240,11 +2240,18 @@
       }
       opts.push({
         target: 'desktop-app',
-        label: 'Antigravity IDE',
+        label: 'Antigravity App',
         desc: launchers.agyApp
-          ? `${lead} this workspace in Antigravity`
+          ? `${lead} the Antigravity app`
           : 'Asks you to locate the Antigravity app if not auto-detected',
       });
+      if (launchers.agyIde) {
+        opts.push({
+          target: 'agy-ide',
+          label: 'Antigravity IDE',
+          desc: 'Open this workspace in the IDE with a separate profile (sign in once per account)',
+        });
+      }
     }
 
     return opts;

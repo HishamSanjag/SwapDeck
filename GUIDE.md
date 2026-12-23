@@ -30,7 +30,7 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
    - **Save Current Login:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
    - **Setup-Token or API Key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
 
-> **Antigravity on Windows:** SwapDeck switches the shared Antigravity login in Windows Credential Manager. The CLI, the IDE and the VS Code extension all use it, so restart any that are open after a switch. Only personal Google accounts are supported.
+> **Antigravity on Windows:** SwapDeck switches the shared Antigravity login in Windows Credential Manager. The CLI, the Antigravity app and the VS Code extension all use it, so restart any that are open after a switch. The separate Antigravity IDE keeps its own sign-in. Only personal Google accounts are supported.
 
 ### Signing In Again
 
@@ -86,7 +86,8 @@ Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer 
 | **Terminal CLI** | Runs an isolated `ccswap [provider] run <N>` session in a VS Code terminal, tracked under **Running Instances** with 1-click **Focus**. |
 | **Remote Control** | Starts Claude Code Remote Control (`rc`) in a tracked terminal. |
 | **Claude Desktop / Codex Desktop** | Launches the Desktop app with an isolated `--user-data-dir` profile for that account. Automatically detects per-user installs, Windows Store/MSIX `WindowsApps` aliases, and macOS `.app` bundles. |
-| **Antigravity IDE** | Switches active account if needed and opens the current workspace in Antigravity. |
+| **Antigravity App** | Switches active account if needed and opens the app. |
+| **Antigravity IDE** | Opens the current workspace in the IDE with a separate profile for that account. Sign in once per account. |
 
 ### Why Codex Asks to Reload the Window
 

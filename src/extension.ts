@@ -42,7 +42,7 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar,
     adapter,
     setupPanel,
-    { dispose: () => controller?.dispose() },
+    { dispose: () => void controller?.dispose() },
     vscode.window.registerWebviewViewProvider(SidebarViewProvider.viewType, fullViewProvider, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
@@ -110,7 +110,8 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 }
 
-export function deactivate(): void {
-  controller?.dispose();
+export async function deactivate(): Promise<void> {
+  const closing = controller;
   controller = null;
+  await closing?.dispose();
 }

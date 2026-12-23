@@ -1,4 +1,4 @@
-import { AgyWindowsAccounts, WindowsCredentialVault } from './agyLogin.ts';
+import { AgyAccounts, WindowsCredentialVault } from './agyLogin.ts';
 import {
   detectPackageManager,
   discoverAiTools,
@@ -211,9 +211,9 @@ export class CcswapClient {
     return parseCodexLoginProblems(res.stdout);
   }
 
-  /** Null everywhere but Windows, where ccswap cannot reach the login itself. */
-  createAgyAccounts(env: SessionStoreEnv): AgyWindowsAccounts | null {
-    return this.platform === 'win32' ? new AgyWindowsAccounts(new WindowsCredentialVault(this.runner), env) : null;
+  /** Only Windows needs a vault: elsewhere ccswap reaches the live login itself. */
+  createAgyAccounts(env: SessionStoreEnv): AgyAccounts {
+    return new AgyAccounts(this.platform === 'win32' ? new WindowsCredentialVault(this.runner) : null, env);
   }
 
   /** Same cache warmer for Antigravity. On Windows ccswap only runs it in file mode. */

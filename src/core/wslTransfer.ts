@@ -187,6 +187,43 @@ def find_claude_slot_from_list(list_obj, target_email, target_org):
                 return num
     return None
 
+def claude_active_slot(list_obj):
+    sections = [list_obj, list_obj.get("claude")] + list(list_obj.get("providers") or [])
+    for section in sections:
+        if isinstance(section, dict) and section.get("id", "claude") == "claude" and isinstance(section.get("accounts"), list):
+            return next((a.get("number") for a in section["accounts"] if isinstance(a, dict) and a.get("active")), None)
+    return None
+
+def claude_live_cred_path():
+    cfg_dir_env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    cfg_home = Path(os.path.expanduser(cfg_dir_env)) if cfg_dir_env else Path.home() / ".claude"
+    secure_env = os.environ.get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+    if secure_env is None:
+        return cfg_home / ".credentials.json"
+    if secure_env:
+        return Path(os.path.expanduser(secure_env)) / ".credentials.json"
+    return Path.home() / ".claude" / ".credentials.json"
+
+def claude_expiry(cred):
+    if isinstance(cred, str):
+        try:
+            cred = json.loads(cred)
+        except ValueError:
+            return None
+    oauth = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+    value = oauth.get("expiresAt") if isinstance(oauth, dict) else None
+    return value if isinstance(value, (int, float)) else None
+
+def claude_live_login():
+    cred = read_json(claude_live_cred_path())
+    account = (read_json(claude_global_config()) or {}).get("oauthAccount")
+    account = account if isinstance(account, dict) else {}
+    return cred, account, str(account.get("emailAddress") or ""), str(account.get("organizationUuid") or "")
+
+def claude_is_older(entry, cred):
+    ours, theirs = claude_expiry(entry.get("credentials")), claude_expiry(cred)
+    return ours is not None and theirs is not None and ours < theirs
+
 def import_claude(envelope, force, activate, warnings):
     accounts = envelope.get("accounts") or []
     if not isinstance(accounts, list) or not accounts:
@@ -197,14 +234,26 @@ def import_claude(envelope, force, activate, warnings):
     target_email = str(target.get("email") or "")
     target_org = str(target.get("organizationUuid") or "")
 
+    live_cred, live_account, live_email, live_org = claude_live_login()
     if cli:
+        # Loading an older copy of the login in use here would replace a working token.
+        stale = [
+            a for a in accounts
+            if live_email and str(a.get("email") or "").lower() == live_email.lower()
+            and str(a.get("organizationUuid") or live_org) == live_org and claude_is_older(a, live_cred)
+        ]
+        for a in stale:
+            warnings.append(f"Kept the newer Claude sign-in already in WSL for {a.get('email')}.")
+        envelope = dict(envelope, accounts=[a for a in accounts if a not in stale])
         cmd = [cli, "import", "-"]
         if force:
             cmd.append("--force")
-        proc = subprocess.run(cmd, input=json.dumps(envelope) + "\n", text=True, capture_output=True)
-        if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "ccswap import failed").strip())
-        msg = (proc.stderr or proc.stdout or "").strip()
+        msg = ""
+        if envelope["accounts"]:
+            proc = subprocess.run(cmd, input=json.dumps(envelope) + "\n", text=True, capture_output=True)
+            if proc.returncode != 0:
+                raise RuntimeError((proc.stderr or proc.stdout or "ccswap import failed").strip())
+            msg = (proc.stderr or proc.stdout or "").strip()
         m_imp = re.search(r"(\d+)\s+imported", msg)
         m_ovr = re.search(r"(\d+)\s+overwritten", msg)
         m_skp = re.search(r"(\d+)\s+skipped", msg)
@@ -218,15 +267,12 @@ def import_claude(envelope, force, activate, warnings):
                 try:
                     slot = find_claude_slot_from_list(json.loads(ls.stdout), target_email, target_org)
                     if slot is not None:
-                        # A plain switch saves the outgoing login first; --force does not.
-                        # Force is only right for reloading the account already active.
-                        sw = subprocess.run([cli, "switch", str(slot), "--json"], text=True, capture_output=True)
-                        try:
-                            switched = sw.returncode == 0 and json.loads(sw.stdout).get("switched") is True
-                        except ValueError:
-                            switched = False
-                        if not switched:
-                            sw = subprocess.run([cli, "switch", str(slot), "--force", "--json"], text=True, capture_output=True)
+                        # A plain switch saves the outgoing login first; --force does not, so it
+                        # is only for reloading the account that is already active.
+                        sw_cmd = [cli, "switch", str(slot), "--json"]
+                        if target not in stale and claude_active_slot(json.loads(ls.stdout)) == slot:
+                            sw_cmd.insert(3, "--force")
+                        sw = subprocess.run(sw_cmd, text=True, capture_output=True)
                         if sw.returncode == 0:
                             activated = slot
                         else:
@@ -254,20 +300,58 @@ def import_claude(envelope, force, activate, warnings):
     activated = None
     active_entry = None
 
+    def saved_cred_path(slot, email):
+        return creds_dir / f".creds-{slot}-{email}.enc"
+
+    def read_saved(slot, email):
+        try:
+            data = json.loads(base64.b64decode(saved_cred_path(slot, email).read_text(encoding="utf-8")).decode("utf-8"))
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def write_saved(slot, email, cred):
+        text = cred if isinstance(cred, str) else json.dumps(cred)
+        atomic_write(saved_cred_path(slot, email), base64.b64encode(text.encode("utf-8")).decode("utf-8"))
+
+    def find_slot(email, org):
+        return next((k for k, v in acc_map.items() if isinstance(v, dict) and v.get("email") == email and (v.get("organizationUuid") or "") == org), None)
+
+    may_activate = activate or not claude_live_cred_path().exists()
+    if activate and live_cred is not None:
+        # Save the login in use before anything can replace it.
+        if not live_email:
+            may_activate = False
+            warnings.append("Claude Code in WSL is signed in with a login SwapDeck cannot identify, so it was left active.")
+        else:
+            slot = find_slot(live_email, live_org)
+            if slot is None:
+                slot = str(max((int(k) for k in acc_map if str(k).isdigit()), default=0) + 1)
+                acc_map[slot] = {
+                    "email": live_email,
+                    "uuid": live_account.get("accountUuid") or "",
+                    "organizationUuid": live_org,
+                    "organizationName": live_account.get("organizationName") or "",
+                    "added": now_iso(),
+                }
+                sequence.append(int(slot))
+                sequence.sort()
+                atomic_write(configs_dir / f".claude-config-{slot}-{live_email}.json", json.dumps({"oauthAccount": live_account}, indent=2))
+                warnings.append(f"Saved {live_email}, which was signed in to Claude Code in WSL, as #{slot}.")
+            write_saved(slot, live_email, live_cred)
+
     for entry in accounts:
         email = str(entry.get("email") or "")
         org = str(entry.get("organizationUuid") or "")
-        existing = None
-        for k, v in acc_map.items():
-            if isinstance(v, dict) and v.get("email") == email and (v.get("organizationUuid") or "") == org:
-                existing = k
-                break
+        existing = find_slot(email, org)
         if existing is not None:
-            if not force:
+            saved = read_saved(existing, email)
+            keep_local = saved is not None and claude_is_older(entry, saved)
+            if not force or keep_local:
                 skipped += 1
                 if entry is target:
                     activated = int(existing)
-                    active_entry = entry
+                    active_entry = dict(entry, credentials=saved or entry.get("credentials"))
                 continue
             slot = existing
             overwritten += 1
@@ -279,10 +363,7 @@ def import_claude(envelope, force, activate, warnings):
                 slot = str(max((int(k) for k in acc_map if str(k).isdigit()), default=0) + 1)
             imported += 1
 
-        raw_cred = entry.get("credentials")
-        cred_text = raw_cred if isinstance(raw_cred, str) else json.dumps(raw_cred)
-        b64 = base64.b64encode(cred_text.encode("utf-8")).decode("utf-8")
-        atomic_write(creds_dir / f".creds-{slot}-{email}.enc", b64)
+        write_saved(slot, email, entry.get("credentials"))
         cfg_obj = entry.get("config") if isinstance(entry.get("config"), dict) else {}
         atomic_write(configs_dir / f".claude-config-{slot}-{email}.json", json.dumps(cfg_obj, indent=2))
         rec = {
@@ -309,21 +390,12 @@ def import_claude(envelope, force, activate, warnings):
     seq["accounts"] = acc_map
     seq["sequence"] = sequence
     seq["lastUpdated"] = now_iso()
-    if activated is not None and (activate or seq.get("activeAccountNumber") in (None, 0)):
+    if activated is not None and may_activate:
         seq["activeAccountNumber"] = activated
     atomic_write(seq_path, json.dumps(seq, indent=2) + "\n")
 
-    cfg_dir_env = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
-    claude_cfg_home = Path(os.path.expanduser(cfg_dir_env)) if cfg_dir_env else Path.home() / ".claude"
-    secure_env = os.environ.get("CLAUDE_SECURESTORAGE_CONFIG_DIR")
-    if secure_env is None:
-        live_cred_path = claude_cfg_home / ".credentials.json"
-    elif secure_env:
-        live_cred_path = Path(os.path.expanduser(secure_env)) / ".credentials.json"
-    else:
-        live_cred_path = Path.home() / ".claude" / ".credentials.json"
-
-    if active_entry is not None and (activate or not live_cred_path.exists()):
+    live_cred_path = claude_live_cred_path()
+    if active_entry is not None and may_activate:
         raw_cred = active_entry.get("credentials")
         cred_text = raw_cred if isinstance(raw_cred, str) else json.dumps(raw_cred)
         atomic_write(live_cred_path, cred_text)
@@ -342,7 +414,7 @@ def import_claude(envelope, force, activate, warnings):
         "imported": imported,
         "overwritten": overwritten,
         "skipped": skipped,
-        "activatedSlot": activated if activate else None,
+        "activatedSlot": activated if may_activate else None,
         "ccswapFound": False,
     }
 
@@ -440,6 +512,17 @@ def import_codex(payload, force, activate, warnings):
             saved = read_json(creds_dir / f"account-{live_slot}.json")
             if saved is None or not is_newer(saved, live_auth):
                 atomic_write(creds_dir / f"account-{live_slot}.json", json.dumps(live_auth, indent=2) + "\n")
+    may_activate = activate or not live_auth_path.exists()
+    if activate and live_auth_path.exists():
+        if live_auth is None or not live_email:
+            may_activate = False
+            warnings.append("Codex in WSL is signed in with a login SwapDeck cannot identify, so it was left active.")
+        elif live_slot is None:
+            # Save them before any entry is read, so an older copy cannot take their place.
+            slot = str(max((int(k) for k in acc_map if str(k).isdigit()), default=0) + 1)
+            atomic_write(creds_dir / f"account-{slot}.json", json.dumps(live_auth, indent=2) + "\n")
+            acc_map[slot] = {"email": live_email, "accountId": live_id or live_email, "planType": live_plan, "added": now_iso()}
+            warnings.append(f"Saved {live_email}, which was signed in to Codex in WSL, as #{slot}.")
     imported = overwritten = skipped = 0
     resolved_active = None
     active_auth = None
@@ -452,8 +535,9 @@ def import_codex(payload, force, activate, warnings):
         tokens = auth.get("tokens") if isinstance(auth.get("tokens"), dict) else {}
         claims = decode_jwt(tokens.get("id_token"))
         auth_claims = claims.get("https://api.openai.com/auth") if isinstance(claims.get("https://api.openai.com/auth"), dict) else {}
-        email = str(entry.get("email") or claims.get("email") or "")
-        account_id = str(entry.get("accountId") or tokens.get("account_id") or auth_claims.get("chatgpt_account_id") or "")
+        # The token decides whose login this is; the label in the file could be wrong.
+        email = str(claims.get("email") or entry.get("email") or "")
+        account_id = str(tokens.get("account_id") or auth_claims.get("chatgpt_account_id") or entry.get("accountId") or "")
         is_target = entry.get("number") == target_active_num
 
         existing = find_codex_slot(acc_map, email, account_id)
@@ -496,16 +580,7 @@ def import_codex(payload, force, activate, warnings):
             resolved_active = int(slot)
             active_auth = auth
 
-    did_activate = active_auth is not None and (activate or not live_auth_path.exists())
-    if did_activate and live_auth_path.exists():
-        if live_auth is None or not live_email:
-            did_activate = False
-            warnings.append("Codex in WSL is signed in with a login SwapDeck cannot identify, so it was left active.")
-        elif find_codex_slot(acc_map, live_email, live_id) is None:
-            slot = str(max((int(k) for k in acc_map if str(k).isdigit()), default=0) + 1)
-            atomic_write(creds_dir / f"account-{slot}.json", json.dumps(live_auth, indent=2) + "\n")
-            acc_map[slot] = {"email": live_email, "accountId": live_id or live_email, "planType": live_plan, "added": now_iso()}
-            warnings.append(f"Saved {live_email}, which was signed in to Codex in WSL, as #{slot}.")
+    did_activate = active_auth is not None and may_activate
 
     seq["accounts"] = acc_map
     seq["lastUpdated"] = now_iso()
@@ -536,7 +611,11 @@ def import_agy(payload, force):
     for entry in accounts:
         email = str(entry.get("email") or "").strip().lower()
         cred = entry.get("credential")
-        if not email or not isinstance(cred, dict):
+        if not isinstance(cred, dict):
+            continue
+        owner = str(cred.get("id_token_email") or "").strip().lower()
+        email = owner if "@" in owner else email
+        if not email:
             continue
         existing = next((k for k, v in acc_map.items() if isinstance(v, dict) and str(v.get("email") or "").lower() == email), None)
         if existing is not None:

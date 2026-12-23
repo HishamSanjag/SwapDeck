@@ -353,14 +353,14 @@ test('clearLiveClaudeCredentialsIfMoved and clearLiveCodexAuthIfMoved only clear
 
     // Non-matching email must leave live credentials untouched.
     assert.equal(
-      clearLiveClaudeCredentialsIfMoved(['other@example.com'], { platform: 'linux', homeDir: home, env: {} }),
+      clearLiveClaudeCredentialsIfMoved([{ email: 'other@example.com' }], { platform: 'linux', homeDir: home, env: {} }),
       false,
     );
     assert.ok(readFileSync(claudeCredPath, 'utf8').includes('rt'));
 
     // Matching email clears oauthAccount (preserving theme/projects) and unlinks .credentials.json.
     assert.equal(
-      clearLiveClaudeCredentialsIfMoved(['MOVED@example.com'], { platform: 'linux', homeDir: home, env: {} }),
+      clearLiveClaudeCredentialsIfMoved([{ email: 'MOVED@example.com' }], { platform: 'linux', homeDir: home, env: {} }),
       true,
     );
     const updatedCfg = JSON.parse(readFileSync(claudeCfgPath, 'utf8'));
@@ -381,11 +381,11 @@ test('clearLiveClaudeCredentialsIfMoved and clearLiveCodexAuthIfMoved only clear
       'utf8',
     );
     assert.equal(
-      clearLiveCodexAuthIfMoved(['other@example.com'], ['acct-000'], { platform: 'linux', homeDir: home, env: {} }),
+      clearLiveCodexAuthIfMoved([{ email: 'other@example.com', accountId: 'acct-000' }], { platform: 'linux', homeDir: home, env: {} }),
       false,
     );
     assert.equal(
-      clearLiveCodexAuthIfMoved([], ['acct-777'], { platform: 'linux', homeDir: home, env: {} }),
+      clearLiveCodexAuthIfMoved([{ accountId: 'acct-777' }], { platform: 'linux', homeDir: home, env: {} }),
       true,
     );
     assert.throws(() => readFileSync(codexAuthPath, 'utf8'));

@@ -14,7 +14,7 @@ import type {
   StatusBarSummary,
 } from '../src/core/types.ts';
 import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../src/host/hostAdapter.ts';
-import { AgyWindowsAccounts } from '../src/core/agyLogin.ts';
+import { AgyAccounts } from '../src/core/agyLogin.ts';
 import { SidebarController, settleElapsedWindow, terminalCommand } from '../src/host/sidebarController.ts';
 import type { SidebarControllerOptions } from '../src/host/sidebarController.ts';
 import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
@@ -1397,11 +1397,12 @@ test('re-authenticating the active Claude account signs in live and saves it', a
 
     s.host.terminals[0].onClosed?.(undefined);
     await settle();
-    assert.equal(s.calls.some((c) => c[0] === 'add'), false, 'an abandoned sign-in must not be saved');
+    const saves = () => s.calls.filter((c) => c[0] === 'add').length;
+    assert.equal(saves(), 1, 'only the login in use before the sign-in is saved');
 
     s.host.terminals[0].onClosed?.(0);
     await settle();
-    assert.ok(s.calls.some((c) => c[0] === 'add'));
+    assert.equal(saves(), 2);
     assert.ok(s.messages().some((m) => m.startsWith('success: Renewed the sign-in for #1')));
   } finally {
     s.dispose();
@@ -1546,14 +1547,21 @@ test('Antigravity works on Windows: active account, switch, browser login and qu
     JSON.stringify({ auth_method: 'consumer', id_token_email: email, token: { access_token: 'a', refresh_token: `rt-${email}` } });
   const vault = new Map([['gemini:antigravity', login('one@gmail.com')]]);
   const home = mkdtempSync(join(tmpdir(), 'swapdeck-agy-ctl-'));
-  const agy = new AgyWindowsAccounts(
+  const ideProfiles: string[] = [];
+  const agy = new AgyAccounts(
     { read: async (t) => vault.get(t) ?? null, write: async (t, _u, v) => void vault.set(t, v) },
     { platform: 'win32', homeDir: home, env: {} },
   );
   const s = statefulSetup({
     platform: 'win32',
     agy: [{ number: 1, email: 'one@gmail.com', usageStatus: 'unavailable' }, { number: 2, email: 'two@gmail.com', usageStatus: 'unavailable' }],
-    controller: { agyAccounts: agy, detectAgyDesktop: () => null },
+    controller: { agyAccounts: agy, detectAgyDesktop: () => null,
+      detectAgyIde: () => ({ kind: 'desktop-app', path: 'ide.exe' }),
+      launchAgyIde: (_exe, profile) => {
+        ideProfiles.push(profile);
+        return { pid: 1 };
+      },
+    },
   });
   try {
     await s.controller.handleMessage({ type: 'addCurrentAccount', provider: 'agy' });
@@ -1563,6 +1571,11 @@ test('Antigravity works on Windows: active account, switch, browser login and qu
     assert.equal(section()?.error, null);
     assert.equal(section()?.activeAccountNumber, 1);
     assert.ok(s.calls.some((c) => c.join(' ') === 'agy usage --json'));
+
+    // The IDE has its own login: opening it must not switch or claim the shared one.
+    await s.controller.handleMessage({ type: 'openSession', provider: 'agy', accountNumber: 2, label: 'two', target: 'agy-ide' });
+    assert.match(ideProfiles[0], /two@gmail\.com$/);
+    assert.equal(section()?.activeAccountNumber, 1);
 
     await s.controller.handleMessage({ type: 'switchAccount', provider: 'agy', accountNumber: 2, label: 'two' });
     assert.equal(section()?.activeAccountNumber, 2);

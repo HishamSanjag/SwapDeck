@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { AgyWindowsAccounts, WindowsCredentialVault, parseAgyLogin } from '../src/core/agyLogin.ts';
+import { AgyAccounts, WindowsCredentialVault, parseAgyLogin } from '../src/core/agyLogin.ts';
 import type { CredentialVault } from '../src/core/agyLogin.ts';
 import { NodeCliRunner } from '../src/core/cliRunner.ts';
 
@@ -26,7 +26,7 @@ test('Antigravity on Windows saves, switches and re-saves the outgoing login', a
   try {
     const vault = new MemoryVault();
     const target = 'gemini:antigravity';
-    const agy = new AgyWindowsAccounts(vault, { platform: 'win32', homeDir: dir, env: {} });
+    const agy = new AgyAccounts(vault, { platform: 'win32', homeDir: dir, env: {} });
     const saved = (n: number) => JSON.parse(readFileSync(join(dir, '.claude-swap-backup', 'agy', `account-${n}.json`), 'utf8'));
 
     await assert.rejects(agy.addCurrent(), /not signed in/);
@@ -57,14 +57,45 @@ test('Antigravity on Windows saves, switches and re-saves the outgoing login', a
   }
 });
 
-test('the unified Antigravity entry wins when both exist', async () => {
+test('a sign-in finishing during a switch cannot undo it', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'swapdeck-agy-'));
   try {
     const vault = new MemoryVault();
-    vault.entries.set('gemini:antigravity', login('old@gmail.com'));
-    vault.entries.set('gemini:antigravity-unified', login('new@gmail.com'));
-    const agy = new AgyWindowsAccounts(vault, { platform: 'win32', homeDir: dir, env: {} });
-    assert.equal((await agy.addCurrent()).email, 'new@gmail.com');
+    const slow = vault.write.bind(vault);
+    vault.write = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return slow(...args);
+    };
+    vault.entries.set('gemini:antigravity', login('a@gmail.com'));
+    const agy = new AgyAccounts(vault, { platform: 'win32', homeDir: dir, env: {} });
+    await agy.addCurrent();
+    await agy.applySignIn(parseAgyLogin(login('b@gmail.com')));
+    await Promise.all([agy.applySignIn(parseAgyLogin(login('a@gmail.com', 'rt-new')), 1), agy.switchTo(2)]);
+    assert.equal(await agy.activeNumber(), 2);
+    const saved = JSON.parse(readFileSync(join(dir, '.claude-swap-backup', 'agy', 'account-1.json'), 'utf8'));
+    assert.equal(saved.token.refresh_token, 'rt-new');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity follows the CLI marker file and keeps the desktop app on the same account', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-agy-'));
+  try {
+    const vault = new MemoryVault();
+    const emailIn = (target: string) => JSON.parse(vault.entries.get(target) ?? '{}').id_token_email;
+    vault.entries.set('gemini:antigravity', login('legacy@gmail.com'));
+    vault.entries.set('gemini:antigravity-unified', login('unified@gmail.com'));
+    const agy = new AgyAccounts(vault, { platform: 'win32', homeDir: dir, env: {} });
+    assert.equal((await agy.addCurrent()).email, 'legacy@gmail.com', 'without the marker agy ignores the unified entry');
+
+    mkdirSync(join(dir, '.gemini'));
+    writeFileSync(join(dir, '.gemini', 'antigravity-unified-session'), '');
+    assert.equal((await agy.addCurrent()).email, 'unified@gmail.com');
+    await agy.applySignIn(parseAgyLogin(login('new@gmail.com')));
+    await agy.switchTo(3);
+    assert.equal(emailIn('gemini:antigravity'), 'new@gmail.com');
+    assert.equal(emailIn('gemini:antigravity-unified'), 'new@gmail.com');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

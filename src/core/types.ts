@@ -4,7 +4,7 @@ export type SortOrder = 'default' | 'usable-first' | 'reset' | 'custom';
 export type AccountOrder = Record<string, string[]>;
 export type AccountGroupId = 'active' | 'sign-in' | 'ready' | 'standby' | 'attention';
 export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
-export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app';
+export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app' | 'agy-ide';
 export type DesktopAppProvider = 'claude' | 'codex' | 'agy';
 
 export interface AvailableSessionLaunchers {
@@ -13,6 +13,7 @@ export interface AvailableSessionLaunchers {
   claudeDesktop: boolean;
   codexDesktop: boolean;
   agyApp: boolean;
+  agyIde: boolean;
   agyExt: boolean;
   agyCli: boolean;
 }

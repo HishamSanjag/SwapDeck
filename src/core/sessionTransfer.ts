@@ -786,17 +786,40 @@ export function importCodexAccounts(
     }
   }
 
+  const warnings: string[] = [];
+  let mayActivate = activate || !liveExists;
+  if (activate && liveExists) {
+    // Someone may be signed in here who was never saved. Save them before any entry is
+    // read, so an older copy of the same login in the file cannot take their place.
+    const liveId = liveAuth ? extractCodexIdentity(liveAuth) : null;
+    if (!liveAuth || !liveId?.email) {
+      mayActivate = false;
+      warnings.push('Codex is signed in with a login SwapDeck cannot identify, so it was left active.');
+    } else if (findCodexSlot(accountsMap, liveId) === null) {
+      const slot = nextCodexSlot(codexDir, accountsMap);
+      writeAuth(credPath(slot), liveAuth);
+      accountsMap[slot] = {
+        email: liveId.email,
+        accountId: liveId.accountId || liveId.email,
+        ...(typeof liveAuth.auth_mode === 'string' ? { authMode: liveAuth.auth_mode } : {}),
+        ...(liveId.planType ? { planType: liveId.planType } : {}),
+        added: new Date().toISOString(),
+      };
+      warnings.push(`Saved ${liveId.email}, which was signed in to Codex here, as #${slot}.`);
+    }
+  }
+
   let imported = 0;
   let overwritten = 0;
   let skipped = 0;
   let resolvedActiveSlot: number | null = null;
   let activeAuthToWrite: Record<string, unknown> | null = null;
-  const warnings: string[] = [];
 
   for (const entry of payload.accounts) {
     const id = extractCodexIdentity(entry.auth);
-    const entryEmail = entry.email || id.email || `codex-${entry.number}`;
-    const entryAccountId = entry.accountId || id.accountId || '';
+    // The token decides whose login this is; the label in the file could be wrong.
+    const entryEmail = id.email || entry.email || `codex-${entry.number}`;
+    const entryAccountId = id.accountId || entry.accountId || '';
     const isTargetActive = payload.activeAccountNumber === entry.number;
     const existingSlot = findCodexSlot(accountsMap, { email: entryEmail, accountId: entryAccountId });
 
@@ -848,26 +871,7 @@ export function importCodexAccounts(
     }
   }
 
-  let shouldActivate = activeAuthToWrite !== null && (activate || !liveExists);
-  if (shouldActivate && liveExists) {
-    // Someone is signed in here who was never saved. Save them, or leave them alone.
-    const liveId = liveAuth ? extractCodexIdentity(liveAuth) : null;
-    if (!liveAuth || !liveId?.email) {
-      shouldActivate = false;
-      warnings.push('Codex is signed in with a login SwapDeck cannot identify, so it was left active.');
-    } else if (findCodexSlot(accountsMap, liveId) === null) {
-      const slot = nextCodexSlot(codexDir, accountsMap);
-      writeAuth(credPath(slot), liveAuth);
-      accountsMap[slot] = {
-        email: liveId.email,
-        accountId: liveId.accountId || liveId.email,
-        ...(typeof liveAuth.auth_mode === 'string' ? { authMode: liveAuth.auth_mode } : {}),
-        ...(liveId.planType ? { planType: liveId.planType } : {}),
-        added: new Date().toISOString(),
-      };
-      warnings.push(`Saved ${liveId.email}, which was signed in to Codex here, as #${slot}.`);
-    }
-  }
+  const shouldActivate = activeAuthToWrite !== null && mayActivate;
 
   atomicWritePrivateFile(
     seqPath,
@@ -1045,7 +1049,9 @@ export function importAgyAccounts(
   let skipped = 0;
 
   for (const entry of payload.accounts) {
-    const emailLower = entry.email.trim().toLowerCase();
+    // The credential decides whose login this is; the label in the file could be wrong.
+    const owner = typeof entry.credential.id_token_email === 'string' ? entry.credential.id_token_email : '';
+    const emailLower = (owner.includes('@') ? owner : entry.email).trim().toLowerCase();
     const existingSlot =
       Object.entries(accountsMap).find(
         ([, rec]) => typeof rec.email === 'string' && rec.email.toLowerCase() === emailLower,
@@ -1174,16 +1180,9 @@ export function dropStaleClaudeAccounts(
 }
 
 export function clearLiveClaudeCredentialsIfMoved(
-  movedEmails: string[],
+  moved: Array<{ email: string; organizationUuid?: string }>,
   opts?: SessionStoreEnv,
 ): boolean {
-  if (movedEmails.length === 0) {
-    return false;
-  }
-  const movedSet = new Set(movedEmails.map((e) => e.trim().toLowerCase()).filter(Boolean));
-  if (movedSet.size === 0) {
-    return false;
-  }
   const cfgPath = resolveClaudeGlobalConfigPath(opts);
   const cfg = readJsonObject(cfgPath);
   const oauthAccount =
@@ -1195,8 +1194,16 @@ export function clearLiveClaudeCredentialsIfMoved(
       ? oauthAccount.emailAddress.trim().toLowerCase()
       : '';
 
-  // Never touch an unrelated account that happens to be live.
-  if (liveEmail && !movedSet.has(liveEmail)) {
+  const liveOrg = typeof oauthAccount?.organizationUuid === 'string' ? oauthAccount.organizationUuid : '';
+
+  // Never touch a login that is not one of the moved accounts, or cannot be identified.
+  const isMoved = moved.some(
+    (a) =>
+      Boolean(liveEmail) &&
+      a.email.trim().toLowerCase() === liveEmail &&
+      (!a.organizationUuid || !liveOrg || a.organizationUuid === liveOrg),
+  );
+  if (!isMoved) {
     return false;
   }
 
@@ -1215,15 +1222,9 @@ export function clearLiveClaudeCredentialsIfMoved(
 }
 
 export function clearLiveCodexAuthIfMoved(
-  movedEmails: string[],
-  movedAccountIds: string[],
+  moved: Array<{ email?: string; accountId?: string }>,
   opts?: SessionStoreEnv,
 ): boolean {
-  const emailSet = new Set(movedEmails.map((e) => e.trim().toLowerCase()).filter(Boolean));
-  const idSet = new Set(movedAccountIds.map((id) => id.trim()).filter(Boolean));
-  if (emailSet.size === 0 && idSet.size === 0) {
-    return false;
-  }
   const authPath = join(resolveCodexHome(opts), 'auth.json');
   if (!existsSync(authPath)) {
     return false;
@@ -1233,12 +1234,8 @@ export function clearLiveCodexAuthIfMoved(
     return false;
   }
   const identity = extractCodexIdentity(auth);
-  const matchesId = Boolean(identity.accountId && idSet.has(identity.accountId));
-  const matchesEmail = Boolean(identity.email && emailSet.has(identity.email.toLowerCase()));
-  // Workspace seats share an account id, so a known email has to agree as well.
-  const emailAgrees = matchesEmail || emailSet.size === 0 || !identity.email;
-  const idAgrees = matchesId || idSet.size === 0 || !identity.accountId;
-  if ((!matchesId && !matchesEmail) || !emailAgrees || !idAgrees) {
+  const isMoved = moved.some((a) => sameCodexLogin(identity, { email: a.email ?? '', accountId: a.accountId ?? '' }));
+  if (!isMoved) {
     return false;
   }
   unlinkSync(authPath);

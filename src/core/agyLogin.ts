@@ -1,22 +1,21 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CliRunner } from './cliRunner.ts';
 import { importAgyAccounts, resolveBackupRoot } from './sessionTransfer.ts';
 import type { SessionStoreEnv } from './sessionTransfer.ts';
 
 /**
- * Antigravity's CLI, desktop app and IDE extensions share one login. On Windows it
+ * Antigravity's CLI, desktop app and VS Code extension share one login. (The separate
+ * "Antigravity IDE" program keeps its own, inside its user-data folder.) On Windows it
  * sits in Credential Manager, which ccswap cannot read. This module moves that login
  * in and out of ccswap's own account store, so every other ccswap command keeps working.
  */
 
-// Newer agy builds use the "unified" entry and fall back to the older one.
-const TARGETS = ['gemini:antigravity-unified', 'gemini:antigravity'] as const;
-const VAULT_USER: Record<string, string> = {
-  'gemini:antigravity-unified': 'antigravity-unified',
-  'gemini:antigravity': 'antigravity',
-};
-const DEFAULT_TARGET = 'gemini:antigravity';
+// agy 1.6+ reads the unified entry only while its marker file exists, else the legacy one.
+// The desktop app always reads the legacy one.
+const LEGACY = { target: 'gemini:antigravity', user: 'antigravity' };
+const UNIFIED = { target: 'gemini:antigravity-unified', user: 'antigravity-unified' };
 // Credential Manager refuses larger generic credentials (CRED_MAX_CREDENTIAL_BLOB_SIZE).
 const MAX_BLOB_BYTES = 2560;
 
@@ -154,13 +153,26 @@ interface AgyRoster {
   accounts: Record<string, { email?: string; standby?: boolean; added?: string }>;
 }
 
-export class AgyWindowsAccounts {
-  private readonly vault: CredentialVault;
+export class AgyAccounts {
+  private readonly vault: CredentialVault | null;
   private readonly env: SessionStoreEnv | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(vault: CredentialVault, env?: SessionStoreEnv) {
+  /** Without a vault it only adds to the store, and ccswap handles the live login. */
+  constructor(vault: CredentialVault | null, env?: SessionStoreEnv) {
     this.vault = vault;
     this.env = env;
+  }
+
+  get managesLiveLogin(): boolean {
+    return this.vault !== null;
+  }
+
+  /** One change at a time: a sign-in finishing during a switch must not undo it. */
+  private exclusive<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(change, change);
+    this.queue = run.catch(() => {});
+    return run;
   }
 
   private storePath(name: string): string {
@@ -180,19 +192,21 @@ export class AgyWindowsAccounts {
     return Object.entries(this.roster().accounts).find(([, rec]) => rec.email?.toLowerCase() === email)?.[0] ?? null;
   }
 
-  private async readLive(): Promise<{ target: string; raw: string } | null> {
-    for (const target of TARGETS) {
-      const raw = await this.vault.read(target);
-      if (raw !== null) return { target, raw };
-    }
-    return null;
+  private activeEntry(): typeof LEGACY {
+    const marker = join(this.env?.homeDir ?? homedir(), '.gemini', 'antigravity-unified-session');
+    return existsSync(marker) ? UNIFIED : LEGACY;
+  }
+
+  /** The login the CLI is using, as raw JSON. */
+  private async readLive(): Promise<string | null> {
+    return this.vault ? this.vault.read(this.activeEntry().target) : null;
   }
 
   /** Slot number of the signed-in account, or null when it is not saved. */
   async activeNumber(): Promise<number | null> {
     const live = await this.readLive();
     if (!live) return null;
-    const slot = this.slotFor(parseAgyLogin(live.raw).email);
+    const slot = this.slotFor(parseAgyLogin(live).email);
     return slot === null ? null : Number(slot);
   }
 
@@ -219,12 +233,16 @@ export class AgyWindowsAccounts {
     return { number, email: login.email };
   }
 
-  async addCurrent(): Promise<{ number: number; email: string }> {
+  addCurrent(): Promise<{ number: number; email: string }> {
+    return this.exclusive(() => this.addCurrentNow());
+  }
+
+  private async addCurrentNow(): Promise<{ number: number; email: string }> {
     const live = await this.readLive();
     if (!live) {
       throw new Error('Antigravity is not signed in on this PC. Use Browser Login, or sign in to Antigravity first.');
     }
-    const saved = this.save(parseAgyLogin(live.raw));
+    const saved = this.save(parseAgyLogin(live));
     this.clearUsageError(saved.number);
     return saved;
   }
@@ -234,7 +252,11 @@ export class AgyWindowsAccounts {
     rmSync(this.storePath(`usage-${number}.json`), { force: true });
   }
 
-  async switchTo(number: number): Promise<{ switched: boolean; email: string }> {
+  switchTo(number: number): Promise<{ switched: boolean; email: string }> {
+    return this.exclusive(() => this.switchToNow(number));
+  }
+
+  private async switchToNow(number: number): Promise<{ switched: boolean; email: string }> {
     const email = this.roster().accounts[String(number)]?.email;
     if (!email) {
       throw new Error(`Antigravity account #${number} is not saved here.`);
@@ -244,33 +266,47 @@ export class AgyWindowsAccounts {
       throw new Error(`The saved login for Antigravity #${number} belongs to a different account.`);
     }
     const live = await this.readLive();
-    if (live) {
-      // Throws for a login that cannot be saved, so it is never overwritten unsaved.
-      const current = parseAgyLogin(live.raw);
-      if (current.email === target.email) {
-        this.save(current);
-        return { switched: false, email };
-      }
+    if (live && parseAgyLogin(live).email === target.email) {
+      const current = parseAgyLogin(live);
       this.save(current);
+      await this.activate(current);
+      return { switched: false, email };
     }
-    await this.activate(target, live?.target ?? DEFAULT_TARGET);
+    await this.activate(target);
     return { switched: true, email };
   }
 
-  async activate(login: AgyLogin, vaultTarget?: string): Promise<void> {
-    const target = vaultTarget ?? (await this.readLive())?.target ?? DEFAULT_TARGET;
+  /** Puts a login where the CLI and the desktop app each look for it. */
+  private async activate(login: AgyLogin): Promise<void> {
+    const vault = this.vault;
+    if (!vault) throw new Error('This system has no Antigravity login store.');
     const secret = JSON.stringify(login.document);
     if (Buffer.byteLength(secret, 'utf8') > MAX_BLOB_BYTES) {
       throw new Error('This Antigravity login is too large for Windows Credential Manager.');
     }
-    await this.vault.write(target, VAULT_USER[target], secret);
-    if ((await this.vault.read(target)) !== secret) {
-      throw new Error('Windows did not keep the new Antigravity login. Close Antigravity and try again.');
+    const active = this.activeEntry();
+    const entries = active === LEGACY ? [LEGACY] : [LEGACY, UNIFIED];
+    // Save every login about to be replaced, the one in use last so its copy wins. A login
+    // that cannot be saved stops the change here, before anything is written.
+    for (const entry of entries) {
+      const raw = await vault.read(entry.target);
+      const outgoing = raw === null ? null : parseAgyLogin(raw);
+      if (outgoing && outgoing.email !== login.email) this.save(outgoing);
+    }
+    for (const entry of entries) {
+      await vault.write(entry.target, entry.user, secret);
+      if ((await vault.read(entry.target)) !== secret) {
+        throw new Error('Windows did not keep the new Antigravity login. Close Antigravity and try again.');
+      }
     }
   }
 
   /** Stores a login from the browser flow; goes live only if that account already is. */
-  async applySignIn(login: AgyLogin, expectedNumber?: number): Promise<{ number: number; email: string; activated: boolean }> {
+  applySignIn(login: AgyLogin, expectedNumber?: number): Promise<{ number: number; email: string; activated: boolean }> {
+    return this.exclusive(() => this.applySignInNow(login, expectedNumber));
+  }
+
+  private async applySignInNow(login: AgyLogin, expectedNumber?: number): Promise<{ number: number; email: string; activated: boolean }> {
     if (expectedNumber !== undefined) {
       const expected = this.roster().accounts[String(expectedNumber)]?.email;
       if (expected?.toLowerCase() !== login.email) {
@@ -278,11 +314,11 @@ export class AgyWindowsAccounts {
       }
     }
     const live = await this.readLive();
-    const isLive = live === null || parseAgyLogin(live.raw).email === login.email;
+    const isLive = this.managesLiveLogin && (live === null || parseAgyLogin(live).email === login.email);
     const saved = this.save(login);
     this.clearUsageError(saved.number);
     if (isLive) {
-      await this.activate(login, live?.target);
+      await this.activate(login);
     }
     return { ...saved, activated: isLive };
   }

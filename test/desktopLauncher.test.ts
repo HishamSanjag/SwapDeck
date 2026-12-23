@@ -5,6 +5,8 @@ import {
   buildCleanDesktopEnv,
   defaultPathExists,
   detectAgyDesktop,
+  detectAgyIde,
+  getAgyIdeProfileDir,
   detectClaudeDesktop,
   detectCodexDesktop,
   getDesktopProfileDir,
@@ -79,7 +81,7 @@ test('detectClaudeDesktop, detectCodexDesktop, and detectAgyDesktop resolve inst
   const agyCli = path.join('C:\\Users\\dev\\AppData\\Local', 'agy', 'bin', 'agy.exe');
   const agyIde = path.join('C:\\Users\\dev\\AppData\\Local', 'Programs', 'Antigravity IDE', 'Antigravity IDE.exe');
   assert.deepEqual(
-    detectAgyDesktop({
+    detectAgyIde({
       platform: 'win32',
       env: { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
       // An old saved path may still name the console program.
@@ -92,11 +94,13 @@ test('detectClaudeDesktop, detectCodexDesktop, and detectAgyDesktop resolve inst
     detectAgyDesktop({
       platform: 'win32',
       env: { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
-      existsSync: (p) => p === agyCli,
+      existsSync: (p) => p === agyCli || p === agyIde,
     }),
     null,
-    'the agy console program must never be opened as a window',
+    'neither the console program nor the IDE is the Antigravity app',
   );
+  assert.notEqual(getAgyIdeProfileDir('a@gmail.com'), getAgyIdeProfileDir('b@gmail.com'));
+  assert.equal(path.basename(getAgyIdeProfileDir('../../A@gmail.com')), '.._.._a@gmail.com');
 
   assert.equal(
     detectCodexDesktop({

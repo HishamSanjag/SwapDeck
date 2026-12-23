@@ -23,18 +23,19 @@ This release fixes several ways a saved login could be lost. Update before you u
 
 - **Re-authenticate** works for the active account, and for Codex and Antigravity accounts. Signing in as the wrong account changes nothing.
 - **+ Add → Browser Login** for Codex and Antigravity. The account you use now stays signed in.
-- Antigravity works on Windows: save, switch, sign in and see quota. Open an account in the Antigravity IDE, the VS Code extension or the CLI.
+- Antigravity works on Windows: save, switch, sign in and see quota. Open an account in the Antigravity app, the VS Code extension or the CLI. The Antigravity IDE keeps its own sign-in, so each account gets its own IDE profile.
 - Drag accounts into your own order with the grip on each card, or focus it and press ↑ ↓. Choose **My order** in the sort menu to return to it.
 - **Warm up** starts an account's idle 5-hour window with one tiny request (Claude Code and Codex).
 
 ### Improved
 
-- Codex quota refreshes by itself instead of staying on old numbers. Accounts that cannot be read are checked every few minutes, not on every poll.
+- Codex quota refreshes by itself instead of staying on old numbers. Accounts that cannot be read no longer cause a check on every poll.
 - When a limit resets, its bar empties right away and the timer shows `--:--` until the next session starts, instead of keeping the old percentage and a reset time that has passed. Hover any bar for the time left.
 - A sign-in that the CLI is still renewing shows **renewing** instead of **Sign-in required**.
 - The sort menu keeps your choice after a restart.
 - The account list refreshes when a sign-in terminal closes.
 - **Antigravity IDE** opens the IDE. On Windows it started the console program, which showed nothing.
+- Codex and Antigravity quota refreshes at least every 5 minutes, and right away when you press Refresh.
 
 ## [1.0.5]
 

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agySignInEnv, readAgySignIn } from '../core/agyLogin.ts';
-import type { AgyWindowsAccounts } from '../core/agyLogin.ts';
+import type { AgyAccounts } from '../core/agyLogin.ts';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
 import { accountOrderKey, applyAccountOrder, computeAutoSwitchQueue, normalizeGroupOrder } from '../core/autoOrder.ts';
 import type { CcswapClient } from '../core/ccswapClient.ts';
@@ -10,16 +10,20 @@ import type { CliProcessHandle } from '../core/cliRunner.ts';
 import { buildLoginArgs, buildRcArgs, buildReloginArgs, buildRunSessionArgs } from '../core/commands.ts';
 import {
   detectAgyDesktop,
+  detectAgyIde,
   detectClaudeDesktop,
   detectCodexDesktop,
   getDesktopProfileDir,
   isDesktopProfileEmpty,
+  getAgyIdeProfileDir,
   launchAgyAppDirect,
+  launchAgyIdeDirect,
   launchClaudeDesktopDirect,
   launchCodexDesktopDirect,
   listInstalledApps,
 } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
+import { waitForLoginRenewal } from '../core/storeLock.ts';
 import {
   applyCodexSignIn,
   atomicWritePrivateFile,
@@ -112,12 +116,13 @@ export function settleElapsedWindow(window: QuotaWindow, now: number): QuotaWind
   return { ...window, pct: 0, countdown: null, clock: null, aheadOfPace: false, elapsed: true };
 }
 
-/** No usable reading, or one from before a reset: the only reasons to ask the server again. */
-function needsUsageReading(accounts: AccountRow[], now = Date.now()): boolean {
+/** No usable reading, an old one, or one from before a reset. */
+function needsUsageReading(accounts: AccountRow[], maxAgeMs: number, now = Date.now()): boolean {
   return accounts.some(
     (a) =>
       !a.disabled &&
-      (a.usageStatus === 'unavailable' || a.windows.some((w) => settleElapsedWindow(w, now).elapsed === true)),
+      (a.usageStatus === 'unavailable' ||
+        now - Date.parse(a.usageFetchedAt ?? '') >= maxAgeMs || a.windows.some((w) => settleElapsedWindow(w, now).elapsed === true)),
   );
 }
 
@@ -147,12 +152,14 @@ export interface SidebarControllerOptions {
   detectDesktop?: typeof detectClaudeDesktop;
   detectCodexDesktop?: typeof detectCodexDesktop;
   detectAgyDesktop?: typeof detectAgyDesktop;
+  detectAgyIde?: typeof detectAgyIde;
   launchDesktop?: typeof launchClaudeDesktopDirect;
   launchCodexDesktop?: typeof launchCodexDesktopDirect;
   launchAgyApp?: typeof launchAgyAppDirect;
+  launchAgyIde?: typeof launchAgyIdeDirect;
   listApps?: typeof listInstalledApps;
   /** Antigravity accounts on Windows; tests pass an in-memory one. */
-  agyAccounts?: AgyWindowsAccounts | null;
+  agyAccounts?: AgyAccounts | null;
 }
 
 export class SidebarController {
@@ -169,11 +176,13 @@ export class SidebarController {
   private readonly detectDesktopFn: typeof detectClaudeDesktop;
   private readonly detectCodexDesktopFn: typeof detectCodexDesktop;
   private readonly detectAgyDesktopFn: typeof detectAgyDesktop;
+  private readonly detectAgyIdeFn: typeof detectAgyIde;
   private readonly launchDesktopFn: typeof launchClaudeDesktopDirect;
   private readonly launchCodexDesktopFn: typeof launchCodexDesktopDirect;
   private readonly launchAgyAppFn: typeof launchAgyAppDirect;
+  private readonly launchAgyIdeFn: typeof launchAgyIdeDirect;
   private readonly listAppsFn: typeof listInstalledApps;
-  private readonly agyAccounts: AgyWindowsAccounts | null;
+  private readonly agyAccounts: AgyAccounts | null;
   private agyActive: { number: number | null; checkedAt: number } = { number: null, checkedAt: 0 };
   private codexDeadLogins = new Set<number>();
   private tokenExpiredSince = new Map<string, number>();
@@ -182,6 +191,8 @@ export class SidebarController {
   private readonly ideLoaded = new Map<ReloadBoundProvider, { key: string; label: string | null }>();
   private readonly ideRenewed = new Set<ReloadBoundProvider>();
   private holdReloadOffer = false;
+  private agyUsageRun: Promise<void> | null = null;
+  private autoSwitchStopping: Promise<void> = Promise.resolve();
   private readonly signInDirs = new Set<string>();
   private state: SidebarState;
   private binary: DetectedBinary | null = null;
@@ -205,9 +216,11 @@ export class SidebarController {
     this.detectDesktopFn = options?.detectDesktop ?? detectClaudeDesktop;
     this.detectCodexDesktopFn = options?.detectCodexDesktop ?? detectCodexDesktop;
     this.detectAgyDesktopFn = options?.detectAgyDesktop ?? detectAgyDesktop;
+    this.detectAgyIdeFn = options?.detectAgyIde ?? detectAgyIde;
     this.launchDesktopFn = options?.launchDesktop ?? launchClaudeDesktopDirect;
     this.launchCodexDesktopFn = options?.launchCodexDesktop ?? launchCodexDesktopDirect;
     this.launchAgyAppFn = options?.launchAgyApp ?? launchAgyAppDirect;
+    this.launchAgyIdeFn = options?.launchAgyIde ?? launchAgyIdeDirect;
     this.listAppsFn = options?.listApps ?? listInstalledApps;
     this.agyAccounts =
       options?.agyAccounts !== undefined ? options.agyAccounts : client.createAgyAccounts(this.storeEnv);
@@ -249,6 +262,7 @@ export class SidebarController {
         claudeDesktop: false,
         codexDesktop: false,
         agyApp: false,
+        agyIde: false,
         agyExt: false,
         agyCli: false,
       },
@@ -321,17 +335,28 @@ export class SidebarController {
     this.updateStatusBar();
   }
 
-  dispose(): void {
+  /** Resolves once Auto-Switch has stopped without cutting off a login renewal. */
+  dispose(): Promise<void> {
     this.stopPolling();
     this.stopAutoSwitchProcess(false);
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
+    return this.autoSwitchStopping;
   }
 
   private stopAutoSwitchProcess(updateMessage: boolean): void {
     if (this.autoSwitchHandle) {
       const handle = this.autoSwitchHandle;
       this.autoSwitchHandle = null;
-      handle.stop();
+      const renewal = this.platform === 'win32' ? waitForLoginRenewal(this.storeEnv) : null;
+      if (renewal) {
+        this.autoSwitchStopping = renewal.then(() => {
+          handle.stop();
+          return handle.exited;
+        });
+      } else {
+        handle.stop();
+        this.autoSwitchStopping = Promise.resolve(handle.exited);
+      }
     }
     if (this.state.autoSwitch.running || updateMessage) {
       this.state = {
@@ -813,7 +838,7 @@ export class SidebarController {
       if (this.state.enabledProviders.includes('codex') && report.capabilities.codex && codexProvider && codexProvider.accounts.length > 0) {
         const needsCodexFetch =
           forceProbe ||
-          (needsUsageReading(codexProvider.accounts) && this.usageFetchDue('codex', background));
+          (needsUsageReading(codexProvider.accounts, this.usageGap(background)) && this.usageFetchDue('codex', background));
         if (needsCodexFetch) {
           try {
             await this.fetchCodexUsage(binary, snapshot.providers);
@@ -877,9 +902,17 @@ export class SidebarController {
     this.pushState();
   }
 
+  /** Set where SwapDeck has to move the shared Antigravity login itself. */
+  private get agyLive(): AgyAccounts | null {
+    return this.agyAccounts?.managesLiveLogin ? this.agyAccounts : null;
+  }
+
   private usageFetchDue(provider: ReloadBoundProvider, background: boolean): boolean {
-    const gap = background ? USAGE_FETCH_BACKGROUND_GAP_MS : USAGE_FETCH_GAP_MS;
-    return Date.now() - this.lastUsageFetch[provider] >= gap;
+    return Date.now() - this.lastUsageFetch[provider] >= this.usageGap(background);
+  }
+
+  private usageGap(background: boolean): number {
+    return background ? USAGE_FETCH_BACKGROUND_GAP_MS : USAGE_FETCH_GAP_MS;
   }
 
   private async fetchCodexUsage(binary: DetectedBinary, providers = this.allProviders): Promise<void> {
@@ -922,11 +955,11 @@ export class SidebarController {
     this.tokenExpiredSince = expired;
 
     const agy = providers.find((p) => p.id === 'agy');
-    if (this.agyAccounts && agy && this.state.enabledProviders.includes('agy')) {
+    if (this.agyLive && agy && this.state.enabledProviders.includes('agy')) {
       let error = agy.error && /Native Antigravity switching requires/i.test(agy.error) ? null : agy.error;
       if (agy.accounts.length > 0 && (!background || now - this.agyActive.checkedAt >= 60_000)) {
         try {
-          this.agyActive = { number: await this.agyAccounts.activeNumber(), checkedAt: now };
+          this.agyActive = { number: await this.agyLive.activeNumber(), checkedAt: now };
         } catch (err) {
           this.agyActive = { number: null, checkedAt: now };
           error = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -943,13 +976,16 @@ export class SidebarController {
             }
           : p,
       );
-      if (needsUsageReading(agy.accounts, now) && this.usageFetchDue('agy', background)) {
+      if (needsUsageReading(agy.accounts, this.usageGap(background), now) && this.usageFetchDue('agy', background)) {
         this.lastUsageFetch.agy = now;
         // Starts one agy process per account, so the list does not wait for it.
-        void this.client
+        this.agyUsageRun = this.client
           .fetchAgyUsage(binary)
-          .then(() => this.refresh(false, true))
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            this.agyUsageRun = null;
+            void this.refresh(false, true);
+          });
       }
     }
     return { ...snapshot, providers: this.withAccountOrder(providers) };
@@ -991,8 +1027,8 @@ export class SidebarController {
   }
 
   private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
-    if (provider === 'agy' && this.agyAccounts) {
-      const res = await this.agyAccounts.switchTo(accountNumber);
+    if (provider === 'agy' && this.agyLive) {
+      const res = await this.agyLive.switchTo(accountNumber);
       return {
         schemaVersion: 1,
         switched: res.switched,
@@ -1009,7 +1045,7 @@ export class SidebarController {
   private async pauseAutoSwitch(): Promise<() => void> {
     const provider = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
     if (provider) this.stopAutoSwitchProcess(false);
-    await this.activeRefreshPromise;
+    await Promise.all([this.autoSwitchStopping, this.activeRefreshPromise, this.agyUsageRun]);
     return () => {
       if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true);
     };
@@ -1131,6 +1167,15 @@ export class SidebarController {
       'Open Sign-in',
     );
     if (!confirmed) return;
+    const binary = this.ensureBinary();
+    if (!binary) return;
+    try {
+      // The sign-in replaces the live login, so keep its newest copy in case the
+      // person picks another account in the browser.
+      await this.client.addCurrentAccount(binary, provider);
+    } catch {
+      // Nothing worth saving is signed in.
+    }
     const launch = terminalCommand(
       cli,
       provider === 'claude' ? ['auth', 'login', '--email', email] : ['login'],
@@ -1286,6 +1331,7 @@ export class SidebarController {
       if (resumeAutoProvider) {
         // Release the CLI executable lock before upgrading (critical on Windows).
         this.stopAutoSwitchProcess(false);
+        await this.autoSwitchStopping;
       }
 
       this.state = { ...this.state, busyAction: 'Updating tool...' };
@@ -1352,6 +1398,7 @@ export class SidebarController {
         this.detectCodexDesktopFn({ configuredPath: cfg.codexDesktopPath }),
       ),
       agyApp: Boolean(this.detectAgyDesktopFn({ configuredPath: cfg.agyDesktopPath })),
+      agyIde: Boolean(this.detectAgyIdeFn({ configuredPath: cfg.agyDesktopPath })),
       agyExt: ide.agyExt,
       agyCli: this.state.aiTools.some((t) => t.id === 'agy' && t.installed),
     };
@@ -1527,11 +1574,18 @@ export class SidebarController {
       }
       out.push({
         target: 'desktop-app',
-        label: 'Antigravity IDE',
+        label: 'Antigravity App',
         description: launchers.agyApp
-          ? 'Switch active account if needed and open this workspace'
+          ? 'Switch active account if needed and open the app'
           : 'Not auto-detected — click to set path',
       });
+      if (launchers.agyIde) {
+        out.push({
+          target: 'agy-ide',
+          label: 'Antigravity IDE',
+          description: 'Open this workspace in a separate profile (sign in once per account)',
+        });
+      }
     }
     return out;
   }
@@ -1724,6 +1778,33 @@ export class SidebarController {
       return;
     }
 
+    if (target === 'agy-ide') {
+      const email = this.allProviders.find((p) => p.id === 'agy')?.accounts.find((a) => a.number === accountNumber)?.email;
+      const ide = this.detectAgyIdeFn({ configuredPath: this.host.getConfig().agyDesktopPath });
+      if (!email || !ide) {
+        this.addNotice('error', email ? 'The Antigravity IDE was not found on this computer.' : `Antigravity account #${accountNumber} is no longer saved here.`);
+        this.pushState();
+        return;
+      }
+      try {
+        // The IDE has its own login, so each account gets its own profile.
+        const profileDir = getAgyIdeProfileDir(email);
+        const firstTime = isDesktopProfileEmpty(profileDir);
+        this.launchAgyIdeFn(ide.path, profileDir, this.host.getWorkspaceFolder());
+        this.addNotice(
+          'success',
+          firstTime
+            ? `Opened a new Antigravity IDE profile for ${email}. Sign in there as ${email} once, and it stays signed in.`
+            : `Opened the Antigravity IDE profile for ${email}.`,
+          { quiet: !firstTime },
+        );
+      } catch (err) {
+        this.addNotice('error', `Failed to launch the Antigravity IDE: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+      }
+      this.pushState();
+      return;
+    }
+
     // target === 'desktop-app'
     if (provider === 'claude') {
       if (!this.binary) {
@@ -1851,8 +1932,8 @@ export class SidebarController {
       }
       if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
       try {
-        this.launchAgyAppFn(detected.path, this.host.getWorkspaceFolder());
-        this.addNotice('success', `Opened Antigravity as #${accountNumber} (${label}). If it was already open, restart it to use this account.`);
+        this.launchAgyAppFn(detected.path);
+        this.addNotice('success', `Opened the Antigravity app for #${accountNumber} (${label}). If it was already open, restart it to use this account.`);
       } catch (err) {
         const errMsg = redactSecrets(err instanceof Error ? err.message : String(err));
         this.addNotice('error', `Failed to launch Antigravity: ${errMsg}`);
@@ -2320,8 +2401,8 @@ export class SidebarController {
         if (!confirmed) return;
         await this.runBusyAction(`Adding current ${msg.provider} account`, async (binary) => {
           let out: string;
-          if (msg.provider === 'agy' && this.agyAccounts) {
-            const saved = await this.agyAccounts.addCurrent();
+          if (msg.provider === 'agy' && this.agyLive) {
+            const saved = await this.agyLive.addCurrent();
             this.lastUsageFetch.agy = 0;
             out = `Saved Antigravity account #${saved.number} (${saved.email}).`;
           } else {
@@ -2437,7 +2518,7 @@ export class SidebarController {
         const account = this.allProviders
           .find((p) => p.id === provider)
           ?.accounts.find((a) => a.number === msg.accountNumber);
-        if (provider === 'codex' || (provider === 'agy' && this.agyAccounts)) {
+        if (provider === 'codex' || (provider === 'agy' && (this.agyLive || (this.agyAccounts && !account?.active)))) {
           await this.signInSeparately(provider, expected);
           return;
         }
@@ -3192,7 +3273,10 @@ export class SidebarController {
       const next = claudeRemaining.find((a) => !a.disabled) ?? claudeRemaining[0];
       onStep?.('Switching active Claude account before removal...');
       try {
-        await this.client.switchAccount(binary, 'claude', { accountNumber: next.number });
+        const res = await this.client.switchAccount(binary, 'claude', { accountNumber: next.number });
+        if (!res.switched && res.reason !== 'already-active') {
+          throw new Error(res.reason ?? 'the CLI did not switch.');
+        }
       } catch (err) {
         for (const a of claudeProv.accounts) if (a.active && claudeNums.has(a.number)) stillActive.add(`claude:${a.number}`);
         warnings.push(
@@ -3208,7 +3292,10 @@ export class SidebarController {
       const next = codexRemaining.find((a) => !a.disabled) ?? codexRemaining[0];
       onStep?.('Switching active Codex account before removal...');
       try {
-        await this.client.switchAccount(binary, 'codex', { accountNumber: next.number });
+        const res = await this.client.switchAccount(binary, 'codex', { accountNumber: next.number });
+        if (!res.switched && res.reason !== 'already-active') {
+          throw new Error(res.reason ?? 'the CLI did not switch.');
+        }
       } catch (err) {
         for (const a of codexProv.accounts) if (a.active && codexNums.has(a.number)) stillActive.add(`codex:${a.number}`);
         warnings.push(
@@ -3250,7 +3337,7 @@ export class SidebarController {
       onStep?.('Clearing saved Claude login from this PC...');
       try {
         clearLiveClaudeCredentialsIfMoved(
-          movedClaude.map((a) => a.email),
+          movedClaude,
           this.storeEnv,
         );
       } catch (err) {
@@ -3263,8 +3350,7 @@ export class SidebarController {
       onStep?.('Clearing saved Codex login from this PC...');
       try {
         clearLiveCodexAuthIfMoved(
-          movedCodex.map((a) => a.email),
-          movedCodex.map((a) => a.accountId ?? '').filter(Boolean),
+          movedCodex,
           this.storeEnv,
         );
       } catch (err) {

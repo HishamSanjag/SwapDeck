@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,6 +12,7 @@ import {
   clearLiveCodexAuthIfMoved,
 } from '../src/core/sessionTransfer.ts';
 import type { ClaudeExportEnvelope, CodexExportPayload } from '../src/core/sessionTransfer.ts';
+import { waitForLoginRenewal } from '../src/core/storeLock.ts';
 import { WSL_IMPORT_PYTHON_SCRIPT } from '../src/core/wslTransfer.ts';
 
 const WORKSPACE = 'ws-team';
@@ -28,6 +29,18 @@ function codexAuth(email: string, accountId: string, refresh: string, lastRefres
     },
     last_refresh: lastRefresh,
   };
+}
+
+function findPython(): string | null {
+  for (const cmd of ['python3', 'python']) {
+    try {
+      const exe = execFileSync(cmd, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (exe) return exe;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 function readJson(path: string): any {
@@ -117,7 +130,7 @@ test('exporting a Codex seat never picks up a workspace colleague live token', (
     );
     const out = exportCodexAccounts({ ...h.opts, accountNumber: 1 });
     assert.equal((out?.accounts[0].auth.tokens as any).refresh_token, 'rt-a');
-    assert.equal(clearLiveCodexAuthIfMoved(['a@team.dev'], [WORKSPACE], h.opts), false);
+    assert.equal(clearLiveCodexAuthIfMoved([{ email: 'a@team.dev', accountId: WORKSPACE }], h.opts), false);
     assert.ok(existsSync(h.live));
   });
 });
@@ -139,8 +152,8 @@ test('activating an import keeps a signed-in Codex account that was never saved'
     writeJson(h.live, codexAuth('me@x.dev', 'ws-9', 'rt-unsaved', '2026-12-20T00:00:00Z'));
     const b = codexAuth('b@x.dev', 'ws-2', 'rt-b', '2026-12-21T00:00:00Z');
     const res = importCodexAccounts(payload(1, 'b@x.dev', b, 'ws-2'), { ...h.opts, force: true, activate: true });
-    assert.equal(h.saved(1).tokens.refresh_token, 'rt-b');
-    assert.equal(h.saved(2).tokens.refresh_token, 'rt-unsaved');
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-unsaved');
+    assert.equal(h.saved(2).tokens.refresh_token, 'rt-b');
     assert.ok(res.warnings.some((w) => w.includes('me@x.dev')));
   });
 });
@@ -202,16 +215,38 @@ test('dropStaleClaudeAccounts keeps a newer local Claude login', () => {
   });
 });
 
+test('an older copy in a file never replaces a signed-in Codex login that was not saved', () => {
+  withHome((h) => {
+    writeJson(h.live, codexAuth('a@x.dev', 'ws-1', 'rt-live', '2026-12-20T00:00:00Z'));
+    const stale = codexAuth('a@x.dev', 'ws-1', 'rt-stale', '2026-11-01T00:00:00Z');
+    importCodexAccounts(payload(1, 'a@x.dev', stale, 'ws-1'), { ...h.opts, force: true, activate: true });
+    assert.equal(readJson(h.live).tokens.refresh_token, 'rt-live');
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-live');
+  });
+});
+
+test('a mislabelled Codex entry is stored under the account its token belongs to', () => {
+  withHome((h) => {
+    const a = codexAuth('a@x.dev', 'ws-1', 'rt-a', '2026-12-20T00:00:00Z');
+    h.seed({ '1': { email: 'a@x.dev', accountId: 'ws-1', auth: a } }, a);
+    const b = codexAuth('b@x.dev', 'ws-2', 'rt-b', '2026-12-21T00:00:00Z');
+    importCodexAccounts(payload(1, 'a@x.dev', b, 'ws-1'), { ...h.opts, force: true });
+    assert.equal(h.saved(1).tokens.refresh_token, 'rt-a');
+    assert.equal(readJson(join(h.store, 'sequence.json')).accounts['2'].email, 'b@x.dev');
+  });
+});
+
+test('moving accounts never clears a live login that only shares parts of their identity', () => {
+  withHome((h) => {
+    writeJson(h.live, codexAuth('a@x.dev', 'ws-2', 'rt', '2026-12-20T00:00:00Z'));
+    const moved = [{ email: 'a@x.dev', accountId: 'ws-1' }, { email: 'b@x.dev', accountId: 'ws-2' }];
+    assert.equal(clearLiveCodexAuthIfMoved(moved, h.opts), false);
+    assert.ok(existsSync(h.live));
+  });
+});
+
 test('WSL import follows the same Codex login safety rules', (t) => {
-  let python = '';
-  for (const cmd of ['python3', 'python']) {
-    try {
-      python = execFileSync(cmd, ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      if (python) break;
-    } catch {
-      continue;
-    }
-  }
+  const python = findPython();
   if (!python) {
     t.skip('python not installed');
     return;
@@ -238,4 +273,60 @@ test('WSL import follows the same Codex login safety rules', (t) => {
     assert.equal(slot(1), 'rt-rotated');
     assert.equal(readJson(h.live).tokens.refresh_token, 'rt-rotated');
   });
+});
+
+test('WSL import without ccswap saves the Claude login in use and keeps newer ones', (t) => {
+  const python = findPython();
+  if (!python) {
+    t.skip('python not installed');
+    return;
+  }
+  withHome((h) => {
+    const cred = (refreshToken: string, expiresAt: number) => ({ claudeAiOauth: { refreshToken, expiresAt } });
+    const live = join(h.dir, '.claude', '.credentials.json');
+    writeJson(live, cred('rt-live', 2_000));
+    writeJson(join(h.dir, '.claude.json'), { oauthAccount: { emailAddress: 'a@x.dev', organizationUuid: 'org' } });
+    const root = join(h.dir, 'data', 'claude-swap');
+    const saved = (slot: number, email: string) =>
+      JSON.parse(Buffer.from(readFileSync(join(root, 'credentials', `.creds-${slot}-${email}.enc`), 'utf8'), 'base64').toString('utf8')).claudeAiOauth.refreshToken;
+    const run = (email: string, credentials: unknown) => {
+      const accounts = [{ number: 1, email, organizationUuid: 'org', credentials, config: { oauthAccount: { emailAddress: email, organizationUuid: 'org' } } }];
+      const out = execFileSync(python, ['-c', WSL_IMPORT_PYTHON_SCRIPT], {
+        input: JSON.stringify({ bundle: { providers: { claude: { version: 1, activeAccountNumber: 1, accounts } } }, force: true, activate: true }),
+        encoding: 'utf8',
+        env: { ...process.env, HOME: h.dir, USERPROFILE: h.dir, XDG_DATA_HOME: join(h.dir, 'data'), PATH: '', CLAUDE_CONFIG_DIR: '' },
+      });
+      assert.equal(JSON.parse(out).ok, true, out);
+    };
+    run('a@x.dev', cred('rt-stale', 1_000));
+    assert.equal(readJson(live).claudeAiOauth.refreshToken, 'rt-live');
+    run('b@x.dev', cred('rt-b', 3_000));
+    assert.equal(readJson(live).claudeAiOauth.refreshToken, 'rt-b');
+    assert.deepEqual([saved(1, 'a@x.dev'), saved(2, 'b@x.dev')], ['rt-live', 'rt-b']);
+  });
+});
+
+test('stopping Auto-Switch waits for a login renewal in progress', { skip: process.platform !== 'win32' }, async (t) => {
+  const python = findPython();
+  if (!python) {
+    t.skip('python not installed');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-lock-'));
+  const lock = join(dir, '.claude-swap-backup', '.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  const holder = spawn(python, [
+    '-c',
+    "import msvcrt,sys,time\nf=open(sys.argv[1],'w');msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1);print('held',flush=True);time.sleep(0.6);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)",
+    lock,
+  ]);
+  try {
+    await new Promise((resolve) => holder.stdout.once('data', resolve));
+    const start = Date.now();
+    await waitForLoginRenewal({ platform: 'win32', homeDir: dir, env: {} });
+    assert.ok(Date.now() - start >= 400, 'must wait while ccswap holds its lock');
+  } finally {
+    await new Promise((resolve) => (holder.exitCode === null ? holder.once('exit', resolve) : resolve(null)));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

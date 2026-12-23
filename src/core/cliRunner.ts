@@ -24,6 +24,8 @@ export interface CliStreamCallbacks {
 export interface CliProcessHandle {
   readonly pid: number | null;
   stop(): void;
+  /** Settles once the process is gone. */
+  readonly exited?: Promise<void>;
 }
 
 export interface CliRunner {
@@ -138,6 +140,10 @@ export class NodeCliRunner implements CliRunner {
     const outSplitter = createLineSplitter((line) => callbacks.onStdoutLine(line));
     const errSplitter = createLineSplitter((line) => callbacks.onStderrLine(line));
     let exited = false;
+    let markExited = (): void => {};
+    const exitedPromise = new Promise<void>((resolve) => {
+      markExited = resolve;
+    });
 
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (exited) {
@@ -146,6 +152,7 @@ export class NodeCliRunner implements CliRunner {
       exited = true;
       outSplitter.flush();
       errSplitter.flush();
+      markExited();
       callbacks.onExit(code, signal);
     };
 
@@ -165,6 +172,7 @@ export class NodeCliRunner implements CliRunner {
 
     return {
       pid: child.pid ?? null,
+      exited: exitedPromise,
       stop(): void {
         if (!exited && !child.killed) {
           child.kill();

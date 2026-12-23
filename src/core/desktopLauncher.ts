@@ -227,52 +227,86 @@ export function detectCodexDesktop(
   return null;
 }
 
-export function detectAgyDesktop(
-  options: DetectClaudeDesktopOptions = {},
-): DetectedDesktopApp | null {
+/**
+ * Antigravity ships two programs. The app shares the CLI's login; the IDE keeps its own.
+ * `agy` itself is a console program: starting it here would open nothing the user can see.
+ */
+function detectAgyProgram(kind: 'app' | 'ide', options: DetectClaudeDesktopOptions): DetectedDesktopApp | null {
   const exists = options.existsSync ?? defaultPathExists;
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const home = options.homeDir ?? os.homedir();
+  const name = kind === 'ide' ? 'Antigravity IDE' : 'Antigravity';
 
+  // One setting covers both programs, so the file name decides which one it is for.
   const configured = options.configuredPath?.trim();
-  // Paths saved by earlier versions may point at the console program.
   if (configured && !/[\\/]agy(\.exe)?$/i.test(configured) && exists(configured)) {
-    return { kind: 'custom', path: configured };
+    if (/antigravity[ -]ide/i.test(configured) === (kind === 'ide')) {
+      return { kind: 'custom', path: configured };
+    }
   }
 
-  // `agy` is a console program: starting it here would open nothing the user can see.
   if (platform === 'win32') {
-    const localPrograms = path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs');
-    const roots = [localPrograms, env.ProgramFiles || 'C:\\Program Files'];
+    const roots = [
+      path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs'),
+      env.ProgramFiles || 'C:\\Program Files',
+    ];
     return detectFirstExisting(
-      [
-        ...roots.map((root) => path.join(root, 'Antigravity IDE', 'Antigravity IDE.exe')),
-        ...roots.map((root) => path.join(root, 'Antigravity', 'Antigravity.exe')),
-      ].map((exe) => ({ kind: 'desktop-app' as const, path: exe })),
+      roots.map((root) => ({ kind: 'desktop-app' as const, path: path.join(root, name, `${name}.exe`) })),
       exists,
     );
   }
 
   if (platform === 'darwin') {
     return detectFirstExisting(
-      ['Antigravity IDE', 'Antigravity'].flatMap((name) =>
-        [name, 'Electron'].map((exe) => ({
-          kind: 'macos-app' as const,
-          path: `/Applications/${name}.app/Contents/MacOS/${exe}`,
-        })),
-      ),
+      [name, 'Electron'].map((exe) => ({
+        kind: 'macos-app' as const,
+        path: `/Applications/${name}.app/Contents/MacOS/${exe}`,
+      })),
       exists,
     );
   }
 
+  const command = kind === 'ide' ? 'antigravity-ide' : 'antigravity';
   const dirs = (env.PATH || '').split(':').map((dir) => dir.trim()).filter(Boolean);
   return detectFirstExisting(
-    ['antigravity-ide', 'antigravity'].flatMap((name) =>
-      dirs.map((dir) => ({ kind: 'desktop-app' as const, path: path.join(dir, name) })),
-    ),
+    dirs.map((dir) => ({ kind: 'desktop-app' as const, path: path.join(dir, command) })),
     exists,
   );
+}
+
+export function detectAgyDesktop(options: DetectClaudeDesktopOptions = {}): DetectedDesktopApp | null {
+  return detectAgyProgram('app', options);
+}
+
+export function detectAgyIde(options: DetectClaudeDesktopOptions = {}): DetectedDesktopApp | null {
+  return detectAgyProgram('ide', options);
+}
+
+/** Named after the account, not its number, which another account can take over later. */
+export function getAgyIdeProfileDir(
+  email: string,
+  options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; homeDir?: string } = {},
+): string {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const home = options.homeDir ?? os.homedir();
+  const folder = email.toLowerCase().replace(/[^a-z0-9._@-]/g, '_');
+  return platform === 'win32'
+    ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'SwapDeck', 'antigravity-ide', folder)
+    : path.join(home, '.swapdeck', 'antigravity-ide', folder);
+}
+
+export function launchAgyIdeDirect(
+  executablePath: string,
+  profileDir: string,
+  workspaceFolder: string | null,
+): { pid: number | null } {
+  fs.mkdirSync(profileDir, { recursive: true });
+  return launchDesktopAppDirect(executablePath, [
+    `--user-data-dir=${profileDir}`,
+    ...(workspaceFolder ? [workspaceFolder] : []),
+  ]);
 }
 
 export function getDesktopProfileDir(
@@ -458,9 +492,6 @@ export function launchCodexDesktopDirect(
   return launchDesktopAppDirect(executablePath, [`--user-data-dir=${profileDir}`]);
 }
 
-export function launchAgyAppDirect(
-  executablePath: string,
-  workspaceFolder: string | null,
-): { pid: number | null } {
-  return launchDesktopAppDirect(executablePath, workspaceFolder ? [workspaceFolder] : []);
+export function launchAgyAppDirect(executablePath: string): { pid: number | null } {
+  return launchDesktopAppDirect(executablePath, []);
 }
