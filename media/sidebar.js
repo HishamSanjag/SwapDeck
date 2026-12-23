@@ -2401,7 +2401,7 @@
           )
         : el('div', {
             class: 'account-sub',
-            text: account.error || `No quota data (${account.usageStatus}).`,
+            text: noUsageText(provider, account),
           });
 
     const sessionActions = [];
@@ -3036,6 +3036,12 @@
     const windows = (account.windows || []).filter((w) => typeof w.pct === 'number');
     const shared = windows.filter((w) => !w.scope?.model);
     return (shared.length ? shared : windows).reduce((top, w) => (!top || w.pct > top.pct ? w : top), null);
+  }
+
+  function noUsageText(provider, account) {
+    if (account.error) return account.error;
+    if (account.usageStatus !== 'unavailable') return `No quota data (${account.usageStatus}).`;
+    return provider.id === 'agy' && state.checkingUsage ? 'Checking usage…' : 'Usage not available yet.';
   }
 
   /** At most one thing to do per tool, the most urgent first. */
@@ -4436,7 +4442,7 @@
                 class: 'account-sub',
                 text: acc.usageError
                   ? `last error: ${acc.usageError}`
-                  : acc.error || `No quota data (${acc.usageStatus})`,
+                  : noUsageText(current, acc),
               });
 
         return el(

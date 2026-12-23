@@ -535,6 +535,8 @@ export interface SidebarState {
   lastUpdateResult: UpdateExecutionResult | null;
   lastRefreshedAt: string | null;
   ideReload: IdeReloadPending[];
+  /** Antigravity quota is being read; it takes a few seconds per account. */
+  checkingUsage: boolean;
 }
 
 export type WebviewToHostMessage =

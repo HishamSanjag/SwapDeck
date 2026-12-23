@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { CcswapClient } from '../src/core/ccswapClient.ts';
+import { NodeCliRunner } from '../src/core/cliRunner.ts';
 import type { CliExecResult, CliProcessHandle, CliRunOptions, CliRunner, CliStreamCallbacks } from '../src/core/cliRunner.ts';
 import { decryptSessionBundle, encryptSessionBundle, isEncryptedBundleObject } from '../src/core/sessionTransfer.ts';
 import type { SessionBundle } from '../src/core/sessionTransfer.ts';
@@ -15,7 +16,7 @@ import type {
 } from '../src/core/types.ts';
 import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../src/host/hostAdapter.ts';
 import { AgyAccounts } from '../src/core/agyLogin.ts';
-import { SidebarController, settleElapsedWindow, terminalCommand } from '../src/host/sidebarController.ts';
+import { SidebarController, settleElapsedWindow, signInCommand, terminalCommand } from '../src/host/sidebarController.ts';
 import type { SidebarControllerOptions } from '../src/host/sidebarController.ts';
 import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
 
@@ -290,7 +291,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   // Terminal handoff for relogin requires confirmation.
   await controller.handleMessage({ type: 'reloginAccount', accountNumber: 2, label: 'reserve' });
   assert.equal(host.terminals.length, 1);
-  assert.deepEqual(host.terminals[0].args, ['relogin', '2']);
+  assert.match(host.terminals[0].args.join(' '), /ccswap'? '?relogin'? '?2/);
 
   // On-demand tool upgrade runs only after confirmation and re-probes version.
   await controller.handleMessage({ type: 'checkAndUpgradeTool' });
@@ -1405,8 +1406,7 @@ test('re-authenticating the active Claude account signs in live and saves it', a
   try {
     await s.controller.refresh();
     await s.controller.handleMessage({ type: 'reloginAccount', provider: 'claude', accountNumber: 1, label: 'me' });
-    assert.equal(s.host.terminals[0].command, '/bin/claude');
-    assert.deepEqual(s.host.terminals[0].args, ['auth', 'login', '--email', 'me@x.dev']);
+    assert.deepEqual(s.host.terminals[0].args.slice(2), ['/bin/claude', 'auth', 'login', '--email', 'me@x.dev']);
 
     s.host.terminals[0].onClosed?.(undefined);
     await settle();
@@ -1431,7 +1431,7 @@ test('Codex browser login adds an account without touching the live one and clea
     await s.controller.refresh();
     await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
     const term = s.host.terminals[0];
-    assert.deepEqual([term.command, term.args], ['/bin/codex', ['login']]);
+    assert.deepEqual(term.args.slice(2), ['/bin/codex', 'login']);
     const dir = term.env?.CODEX_HOME ?? '';
     assert.notEqual(dir, join(s.home, '.codex'));
     assert.match(readFileSync(join(dir, 'config.toml'), 'utf8'), /"file"/);
@@ -1775,5 +1775,40 @@ test('on a Mac, Codex in a terminal switches first because ccswap runs only the 
     } finally {
       s.dispose();
     }
+  }
+});
+
+test('a refused sign-in keeps its reason on screen and is reported as refused', { timeout: 20_000 }, async () => {
+  const run = signInCommand(process.execPath, ['-e', 'console.log(4321); process.exit(3)'], process.platform);
+  const res = await new NodeCliRunner().run(run.command, run.args, { stdinText: '\n' });
+  assert.equal(res.exitCode, 3);
+  assert.match(res.stdout, /4321/);
+  const ok = signInCommand(process.execPath, ['-e', 'process.exit(0)'], process.platform);
+  assert.equal((await new NodeCliRunner().run(ok.command, ok.args)).exitCode, 0);
+
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }] });
+  try {
+    await s.controller.refresh();
+    for (const [exitCode, expected] of [[3, /error: Codex refused/], [0, /error: Codex said/], [undefined, /info: .*closed before/]] as const) {
+      await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
+      s.host.terminals.at(-1)?.onClosed?.(exitCode);
+      await settle();
+      assert.match(s.messages()[0], expected);
+    }
+  } finally {
+    s.dispose();
+  }
+});
+
+test('Antigravity follows a switch by itself, so no reload is offered', async () => {
+  const s = statefulSetup({ agy: [{ number: 1, email: 'a@gmail.com', active: true }, { number: 2, email: 'b@gmail.com' }] });
+  try {
+    s.host.activeExtensions.add('agy');
+    await s.controller.refresh();
+    s.setActive('agy', 2);
+    await s.controller.refresh();
+    assert.deepEqual([s.host.reloadOffers, s.controller.getState().ideReload], [[], []]);
+  } finally {
+    s.dispose();
   }
 });

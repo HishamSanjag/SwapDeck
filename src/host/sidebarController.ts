@@ -82,8 +82,8 @@ const USAGE_FETCH_BACKGROUND_GAP_MS = 5 * 60_000;
 // ccswap retries an expired token by itself; only a lasting one needs a sign-in.
 const TOKEN_EXPIRED_GRACE_MS = 10 * 60_000;
 const RELOAD_BOUND: ReadonlyArray<{ id: ReloadBoundProvider; name: string }> = [
+  // Antigravity watches the shared login and follows a switch by itself.
   { id: 'codex', name: 'Codex' },
-  { id: 'agy', name: 'Antigravity' },
 ];
 const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
 
@@ -169,6 +169,25 @@ function needsUsageReading(accounts: AccountRow[], maxAgeMs: number, now = Date.
       (a.usageStatus === 'unavailable' ||
         now - Date.parse(a.usageFetchedAt ?? '') >= maxAgeMs || a.windows.some((w) => settleElapsedWindow(w, now).elapsed === true)),
   );
+}
+
+/** Same, but a failed sign-in stays on screen so its reason can be read. */
+export function signInCommand(
+  cliPath: string,
+  args: string[],
+  platform: NodeJS.Platform,
+): { command: string; args: string[] } {
+  const hint = 'The sign-in did not finish. The reason is above. Press Enter to close.';
+  if (platform !== 'win32') {
+    const script = `"$0" "$@"; code=$?; if [ $code -ne 0 ]; then printf '\\n%s ' '${hint}'; read -r _; fi; exit $code`;
+    return { command: '/bin/sh', args: ['-c', script, cliPath, ...args] };
+  }
+  const quote = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+  const script = `& ${[cliPath, ...args].map(quote).join(' ')}; $code = $LASTEXITCODE; if ($code -ne 0) { Write-Host ''; $null = Read-Host '${hint}' }; exit $code`;
+  return {
+    command: 'powershell.exe',
+    args: ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+  };
 }
 
 function enabledProviders(value: unknown): string[] {
@@ -326,6 +345,7 @@ export class SidebarController {
       lastUpdateResult: null,
       lastRefreshedAt: null,
       ideReload: [],
+      checkingUsage: false,
     };
   }
 
@@ -1048,11 +1068,13 @@ export class SidebarController {
       if (!this.agySignIn && needsUsageReading(agy.accounts, this.usageGap(background), now) && this.usageFetchDue('agy', background)) {
         this.lastUsageFetch.agy = now;
         // Starts one agy process per account, so the list does not wait for it.
+        this.state = { ...this.state, checkingUsage: true };
         this.agyUsageRun = this.client
           .fetchAgyUsage(binary)
           .catch(() => {})
           .finally(() => {
             this.agyUsageRun = null;
+            this.state = { ...this.state, checkingUsage: false };
             void this.refresh(false, true);
           });
       }
@@ -1129,7 +1151,7 @@ export class SidebarController {
         from: null,
         to: accountNumber,
         reason: res.switched ? 'requested' : 'already-active',
-        restartRequired: true,
+        restartRequired: false,
       };
     }
     return this.client.switchAccount(binary, provider, { accountNumber });
@@ -1202,20 +1224,20 @@ export class SidebarController {
     );
     if (!confirmed) return;
 
-    const launch = terminalCommand(cli, ['login'], this.platform);
+    const launch = signInCommand(cli, ['login'], this.platform);
     const title = `SwapDeck Sign-in (${name})`;
     if (provider === 'codex') {
       const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
       this.signInDirs.add(dir);
       ensureCodexFileStoreConfig(dir, this.platform);
-      const finish = (): void => {
-        void this.finishSeparateSignIn(provider, expected, () => readCodexSignIn(dir), () => this.discardSignInDir(dir));
+      const finish = (exitCode?: number): void => {
+        void this.finishSeparateSignIn(provider, expected, exitCode, () => readCodexSignIn(dir), () => this.discardSignInDir(dir));
       };
       this.host.runInTerminal(title, launch.command, launch.args, finish, { CODEX_HOME: dir });
     } else {
       const flow = new AgySignIn(this.storeEnv.homeDir, this.platform === 'linux' && linuxAgyUsesFile());
-      const finish = (): void => {
-        void this.finishSeparateSignIn(provider, expected, () => flow.result(), () => this.closeAgySignIn());
+      const finish = (exitCode?: number): void => {
+        void this.finishSeparateSignIn(provider, expected, exitCode, () => flow.result(), () => this.closeAgySignIn());
       };
       this.agySignIn = { flow, terminal: '' };
       this.agySignIn.terminal = this.host.runInTerminal(title, launch.command, launch.args, finish, flow.env);
@@ -1228,6 +1250,7 @@ export class SidebarController {
   private async finishSeparateSignIn(
     provider: ReloadBoundProvider,
     expected: { number: number; label: string } | undefined,
+    exitCode: number | undefined,
     read: () => unknown,
     cleanUp: () => void,
   ): Promise<void> {
@@ -1243,7 +1266,18 @@ export class SidebarController {
         saved = await this.agyAccounts.applySignIn(login as AgyLogin, expected?.number);
       }
       if (!saved) {
-        this.addNotice('info', `The ${name} sign-in was not finished. Nothing was changed.`, { quiet: false });
+        if (exitCode === undefined) {
+          this.addNotice('info', `The ${name} sign-in was closed before it finished. Nothing was changed.`, { quiet: false });
+        } else {
+          // The browser page only confirms Google's or OpenAI's half of the sign-in.
+          this.addNotice(
+            'error',
+            exitCode === 0
+              ? `${name} said the sign-in worked but saved no login, so no account was added. Try again, and report this if it repeats.`
+              : `${name} refused this account after the browser step, so nothing was changed. The terminal showed the reason.`,
+          );
+        }
+        this.host.log('warn', `${name} sign-in ended without a login (exit code ${exitCode ?? 'none'}).`);
         this.pushState();
         return;
       }
@@ -1293,7 +1327,7 @@ export class SidebarController {
     } catch {
       // Nothing worth saving is signed in.
     }
-    const launch = terminalCommand(
+    const launch = signInCommand(
       cli,
       provider === 'claude' ? ['auth', 'login', '--email', email] : ['login'],
       this.platform,
@@ -2068,7 +2102,7 @@ export class SidebarController {
       if (!(await this.switchBeforeLaunch(provider, accountNumber, label))) return;
       try {
         this.launchAgyAppFn(detected.path);
-        this.addNotice('success', `Opened the Antigravity app for #${accountNumber} (${label}). If it was already open, restart it to use this account.`);
+        this.addNotice('success', `Opened the Antigravity app for #${accountNumber} (${label}). If it was already open and still shows another account, restart it.`);
       } catch (err) {
         const errMsg = redactSecrets(err instanceof Error ? err.message : String(err));
         this.addNotice('error', `Failed to launch Antigravity: ${errMsg}`);
@@ -2682,7 +2716,8 @@ export class SidebarController {
           'Open Terminal',
         );
         if (!confirmed) return;
-        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, binary.path, args, (exitCode) => {
+        const relogin = signInCommand(binary.path, args, this.platform);
+        this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, relogin.command, relogin.args, (exitCode) => {
           if (exitCode) {
             this.addNotice('error', `The sign-in for #${msg.accountNumber} (${msg.label}) did not finish. The account was not changed.`);
           }
@@ -2720,7 +2755,8 @@ export class SidebarController {
           'Open Terminal',
         );
         if (!confirmed) return;
-        this.host.runInTerminal(`SwapDeck Login (${msg.provider})`, binary.path, args, () => {
+        const login = signInCommand(binary.path, args, this.platform);
+        this.host.runInTerminal(`SwapDeck Login (${msg.provider})`, login.command, login.args, () => {
           void this.refresh();
         });
         this.showProvider(msg.provider);

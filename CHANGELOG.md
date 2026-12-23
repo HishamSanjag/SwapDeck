@@ -21,7 +21,7 @@ This release fixes several ways a saved login could be lost. Update before you u
 
 ### Added
 
-- **Re-authenticate** works for the active account, and for Codex and Antigravity accounts. Signing in as the wrong account changes nothing.
+- **Re-authenticate** works for the active account, and for Codex and Antigravity accounts. Signing in as the wrong account changes nothing. A sign-in that fails after the browser step stays open and shows the reason.
 - **+ Add → Browser Login** for Codex and Antigravity. The account you use now stays signed in.
 - Antigravity works on Windows and Linux: save, switch, sign in and see quota. Linux desktops need `secret-tool`. Open an account in the Antigravity app, the VS Code extension or the CLI. The Antigravity IDE keeps its own sign-in, so each account gets its own IDE profile.
 - **All** shows every tool at a glance: the account in use, the limit that will stop it first, and one button when something needs you.
