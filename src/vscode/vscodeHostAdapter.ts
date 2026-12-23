@@ -280,6 +280,12 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     void vscode.window.showErrorMessage(redactSecrets(message));
   }
 
+  showErrorWithLink(message: string, button: string, url: string): void {
+    void Promise.resolve(vscode.window.showErrorMessage(redactSecrets(message), button)).then((choice) => {
+      if (choice === button) void vscode.env.openExternal(vscode.Uri.parse(url, true));
+    });
+  }
+
   async confirmModal(message: string, detail: string, confirmLabel: string): Promise<boolean> {
     const choice = await vscode.window.showWarningMessage(
       redactSecrets(message),

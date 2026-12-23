@@ -6,6 +6,7 @@ import test from 'node:test';
 import { CcswapClient } from '../src/core/ccswapClient.ts';
 import { NodeCliRunner } from '../src/core/cliRunner.ts';
 import type { CliExecResult, CliProcessHandle, CliRunOptions, CliRunner, CliStreamCallbacks } from '../src/core/cliRunner.ts';
+import { readSignInReport, recordedSignIn } from '../src/core/signInReport.ts';
 import { decryptSessionBundle, encryptSessionBundle, isEncryptedBundleObject } from '../src/core/sessionTransfer.ts';
 import type { SessionBundle } from '../src/core/sessionTransfer.ts';
 import type {
@@ -23,6 +24,14 @@ import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
 const fixturesDir = join(import.meta.dirname, 'fixtures');
 // Fixed fixture dates run out, and a window past its reset is shown differently.
 const v19List = readFileSync(join(fixturesDir, 'list-v1.9-full.json'), 'utf8').replaceAll('"resetsAt": "2026-', '"resetsAt": "2099-');
+
+// Never the real home folder: ccswap may be running there while the tests do.
+const isolatedHome = mkdtempSync(join(tmpdir(), 'swapdeck-home-'));
+process.on('exit', () => rmSync(isolatedHome, { recursive: true, force: true }));
+const ISOLATED: SidebarControllerOptions = {
+  platform: 'linux',
+  storeEnv: { platform: 'linux', homeDir: isolatedHome, env: {} },
+};
 
 class MockRunner implements CliRunner {
   calls: Array<{ binaryPath: string; args: string[]; stdin?: string }> = [];
@@ -193,7 +202,14 @@ class MockHost implements HostAdapter {
   }
   showInfo(): void {}
   showWarning(): void {}
-  showError(): void {}
+  errors: string[] = [];
+  showError(message = ''): void {
+    this.errors.push(message);
+  }
+  linkErrors: Array<{ message: string; button: string; url: string }> = [];
+  showErrorWithLink(message: string, button: string, url: string): void {
+    this.linkErrors.push({ message, button, url });
+  }
   progressSteps: string[] = [];
   async confirmModal(message: string): Promise<boolean> {
     this.confirmCalls.push(message);
@@ -262,7 +278,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   // Override discover so test never probes the real filesystem/PATH.
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
 
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
   await controller.handleMessage({ type: 'ready' });
   assert.equal(controller.getState().extensionVersion, '1.0.0');
   assert.equal(controller.getState().autoSwitch.running, false);
@@ -427,7 +443,7 @@ test('addAccountQuickPick lets user choose codex while on claude tab and switche
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
 
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
   await controller.handleMessage({ type: 'ready' });
   assert.equal(controller.getState().selectedProvider, 'claude');
 
@@ -481,7 +497,7 @@ test('openDesktopWindow and refreshInstances delegate to claude-swap helper when
     packageManagerBinary: { kind: 'uv', path: '/usr/local/bin/uv' },
   });
 
-  const controller = new SidebarController(client, host, {
+  const controller = new SidebarController(client, host, { ...ISOLATED,
     detectDesktop: () => ({ kind: 'squirrel', path: 'C:\\mock\\claude.exe' }),
   });
   await controller.handleMessage({ type: 'ready' });
@@ -531,7 +547,7 @@ test('openDesktopWindow launches MSIX claude-desktop.exe directly with isolated 
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
 
   const launched: Array<{ exe: string; profileDir: string }> = [];
-  const controller = new SidebarController(client, host, {
+  const controller = new SidebarController(client, host, { ...ISOLATED,
     detectDesktop: () => ({
       kind: 'msix',
       path: 'C:\\mock\\WindowsApps\\claude-desktop.exe',
@@ -564,7 +580,7 @@ test('openSession supports VS Code tab switch and interactive desktop path promp
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
 
   const codexLaunched: Array<{ exe: string; profileDir: string }> = [];
-  const controller = new SidebarController(client, host, {
+  const controller = new SidebarController(client, host, { ...ISOLATED,
     detectDesktop: () => null,
     detectCodexDesktop: (opts) =>
       opts?.configuredPath ? { kind: 'custom', path: opts.configuredPath } : null,
@@ -617,7 +633,7 @@ test('Search Installed Apps picker prioritizes matching apps and saves selected 
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
 
   const codexLaunched: Array<{ exe: string; profileDir: string }> = [];
-  const controller = new SidebarController(client, host, {
+  const controller = new SidebarController(client, host, { ...ISOLATED,
     detectDesktop: () => null,
     detectCodexDesktop: (opts) =>
       opts?.configuredPath ? { kind: 'custom', path: opts.configuredPath } : null,
@@ -664,7 +680,7 @@ test('simulateFreshInstall hides binaries, package managers, and AI CLIs', async
   const host = new MockHost();
   host.config = { ...host.config, simulateFreshInstall: true };
   const client = new CcswapClient({ runner, platform: 'win32' });
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
 
   await controller.refresh();
 
@@ -692,7 +708,7 @@ test('loadDiagnostics populates aiTools, availableBackends, and compatibility wi
   const host = new MockHost();
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
 
   await controller.handleMessage({ type: 'loadDiagnostics' });
 
@@ -711,12 +727,12 @@ test('setup persists selected providers and filters account menus across restart
   const host = new MockHost();
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const setup = new SidebarController(client, host);
+  const setup = new SidebarController(client, host, ISOLATED);
   await setup.handleMessage({ type: 'finishOnboarding', providers: ['codex'] });
   assert.deepEqual(host.config.enabledProviders, ['codex']);
   setup.dispose();
 
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
   await controller.refresh();
   const visible = () => controller.getState().snapshot?.providers.map((p) => p.id);
   assert.deepEqual(visible(), ['codex']);
@@ -744,7 +760,7 @@ test('15-second polls skip busy refreshes and closing a re-login terminal checks
   const runner = new MockRunner();
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
   await controller.refresh();
   const manifest = JSON.parse(readFileSync(join(fixturesDir, '../../package.json'), 'utf8'));
   host.config.autoRefreshSeconds = manifest.contributes.configuration.properties['ccswap.autoRefreshSeconds'].default;
@@ -773,7 +789,7 @@ test('quota presets persist and keep the status bar consistent when changing pro
   const host = new MockHost();
   const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host);
+  const controller = new SidebarController(client, host, ISOLATED);
   await controller.refresh();
   const select = (providerId: string) => controller.handleMessage({ type: 'selectProvider', providerId });
   const preset = (quotaDisplay: ExtensionConfig['quotaDisplay']) =>
@@ -791,7 +807,7 @@ test('quota presets persist and keep the status bar consistent when changing pro
   await select('codex');
   check('58% left');
   controller.dispose();
-  const reopened = new SidebarController(client, host);
+  const reopened = new SidebarController(client, host, ISOLATED);
   assert.equal(reopened.getState().quotaDisplay, 'provider');
   reopened.dispose();
 });
@@ -1173,7 +1189,7 @@ test('checkAndUpgradeTool pauses running Auto-Switch during upgrade and resumes 
     return origRun(bin, args, opts);
   };
 
-  const controller = new SidebarController(client, host, { platform: 'linux' });
+  const controller = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
   await controller.refresh();
   await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
   assert.equal(controller.getState().autoSwitch.running, true);
@@ -1208,7 +1224,7 @@ test('foreground refresh(true) called during an in-flight background poll is que
 
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host, { platform: 'linux' });
+  const controller = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
   await controller.refresh();
   assert.equal(listCount, 1);
 
@@ -1230,7 +1246,7 @@ test('setGroupOrder normalizes, persists, and survives controller restart', asyn
   const host = new MockHost();
   const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host, { platform: 'linux' });
+  const controller = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
 
   await controller.handleMessage({
     type: 'setGroupOrder',
@@ -1240,7 +1256,7 @@ test('setGroupOrder normalizes, persists, and survives controller restart', asyn
   assert.deepEqual(host.config.groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
   controller.dispose();
 
-  const reopened = new SidebarController(client, host, { platform: 'linux' });
+  const reopened = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
   assert.deepEqual(reopened.getState().groupOrder, ['active', 'ready', 'sign-in', 'standby', 'attention']);
   reopened.dispose();
 });
@@ -1263,7 +1279,7 @@ test('warmupAccount runs warmup with progress, fetches Codex usage, refreshes, a
 
   const client = new CcswapClient({ runner, platform: 'linux' });
   client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
-  const controller = new SidebarController(client, host, { platform: 'linux' });
+  const controller = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
   await controller.refresh();
   calls.length = 0;
 
@@ -1431,7 +1447,7 @@ test('Codex browser login adds an account without touching the live one and clea
     await s.controller.refresh();
     await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
     const term = s.host.terminals[0];
-    assert.deepEqual(term.args.slice(2), ['/bin/codex', 'login']);
+    assert.deepEqual(term.args.slice(-2), ['/bin/codex', 'login']);
     const dir = term.env?.CODEX_HOME ?? '';
     assert.notEqual(dir, join(s.home, '.codex'));
     assert.match(readFileSync(join(dir, 'config.toml'), 'utf8'), /"file"/);
@@ -1701,7 +1717,7 @@ test('a window reload returns to the AI tool that was open', async () => {
   const s = statefulSetup({ claude: [{ number: 1, email: 'c@x.dev', active: true }], agy: [{ number: 1, email: 'a@gmail.com' }] });
   const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
   const reopen = () => {
-    const controller = new SidebarController(client, s.host, { platform: 'linux', agyAccounts: null });
+    const controller = new SidebarController(client, s.host, { ...ISOLATED, platform: 'linux', agyAccounts: null });
     controller.onConfigChanged();
     const { selectedProvider, homeOpen } = controller.getState();
     void controller.dispose();
@@ -1778,25 +1794,62 @@ test('on a Mac, Codex in a terminal switches first because ccswap runs only the 
   }
 });
 
-test('a refused sign-in keeps its reason on screen and is reported as refused', { timeout: 20_000 }, async () => {
+test('a failed Claude sign-in keeps its reason on screen', { timeout: 20_000 }, async () => {
   const run = signInCommand(process.execPath, ['-e', 'console.log(4321); process.exit(3)'], process.platform);
   const res = await new NodeCliRunner().run(run.command, run.args, { stdinText: '\n' });
   assert.equal(res.exitCode, 3);
   assert.match(res.stdout, /4321/);
   const ok = signInCommand(process.execPath, ['-e', 'process.exit(0)'], process.platform);
   assert.equal((await new NodeCliRunner().run(ok.command, ok.args)).exitCode, 0);
+});
 
+test('a sign-in the provider refuses is explained in a notification with its link', async () => {
   const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }] });
+  const attempt = async (output: string, exitCode: number | null) => {
+    await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
+    const term = s.host.terminals.at(-1);
+    const dir = term?.env?.CODEX_HOME ?? '';
+    if (exitCode !== null) {
+      writeFileSync(join(dir, 'output.txt'), output);
+      writeFileSync(join(dir, 'exit-code.txt'), String(exitCode));
+    }
+    term?.onClosed?.(0);
+    await settle();
+    assert.equal(existsSync(dir), false, 'the output holds one-time links and must not stay behind');
+  };
   try {
     await s.controller.refresh();
-    for (const [exitCode, expected] of [[3, /error: Codex refused/], [0, /error: Codex said/], [undefined, /info: .*closed before/]] as const) {
-      await s.controller.handleMessage({ type: 'loginAccount', provider: 'codex' });
-      s.host.terminals.at(-1)?.onClosed?.(exitCode);
-      await settle();
-      assert.match(s.messages()[0], expected);
-    }
+    const url = 'https://accounts.google.com/v3/signin/continue?plt=ONE_TIME_CODE';
+    await attempt(`Opening your browser...\n  https://accounts.google.com/o/oauth2/auth?state=x\nError: Account verification is required. Verify your account to continue.Alternatively, try another. (${url})\n`, 1);
+    assert.equal(s.host.linkErrors[0].url, url);
+    assert.match(s.host.linkErrors[0].message, /did not add the account\. Account verification is required\. Verify your account to continue\. Alternatively, try another\.$/);
+    assert.equal(JSON.stringify([s.controller.getState().notices, s.host.logs]).includes('ONE_TIME_CODE'), false);
+
+    await attempt('Error: denied (https://evil.example/google.com)', 1);
+    assert.equal(s.host.linkErrors.length, 1, 'only the provider can be linked');
+    assert.match(s.host.errors.at(-1) ?? '', /denied$/);
+    await attempt('done', 0);
+    assert.match(s.host.errors.at(-1) ?? '', /saved no login/);
+    const shown = s.host.errors.length;
+    await attempt('', null);
+    assert.equal(s.host.errors.length, shown, 'closing the terminal is not an error');
   } finally {
     s.dispose();
+  }
+});
+
+test('recordedSignIn captures both output streams and the exit code', { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "swapdeck-it's-"));
+  try {
+    const cli = join(dir, 'cli.mjs');
+    writeFileSync(cli, "console.log('Waiting…'); console.error('Error: not allowed é'); process.exit(4);");
+    const run = recordedSignIn(process.execPath, [cli], dir, process.platform);
+    const res = await new NodeCliRunner().run(run.command, run.args);
+    assert.equal(res.exitCode, 0);
+    assert.match(res.stdout, /Waiting/);
+    assert.deepEqual(readSignInReport(dir), { exitCode: 4, reason: 'not allowed é', link: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

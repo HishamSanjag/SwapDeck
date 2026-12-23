@@ -24,6 +24,8 @@ import {
 } from '../core/desktopLauncher.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
+import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
+import type { SignInReport } from '../core/signInReport.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
 import {
   applyCodexSignIn,
@@ -1224,23 +1226,31 @@ export class SidebarController {
     );
     if (!confirmed) return;
 
-    const launch = signInCommand(cli, ['login'], this.platform);
-    const title = `SwapDeck Sign-in (${name})`;
+    const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
+    this.signInDirs.add(dir);
+    const launch = recordedSignIn(cli, ['login'], dir, this.platform);
+    const open = (read: () => unknown, cleanUp: () => void, env: Record<string, string>): string =>
+      this.host.runInTerminal(
+        `SwapDeck Sign-in (${name})`,
+        launch.command,
+        launch.args,
+        () => void this.finishSeparateSignIn(provider, expected, readSignInReport(dir), read, cleanUp),
+        env,
+      );
     if (provider === 'codex') {
-      const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
-      this.signInDirs.add(dir);
       ensureCodexFileStoreConfig(dir, this.platform);
-      const finish = (exitCode?: number): void => {
-        void this.finishSeparateSignIn(provider, expected, exitCode, () => readCodexSignIn(dir), () => this.discardSignInDir(dir));
-      };
-      this.host.runInTerminal(title, launch.command, launch.args, finish, { CODEX_HOME: dir });
+      open(() => readCodexSignIn(dir), () => this.discardSignInDir(dir), { CODEX_HOME: dir });
     } else {
       const flow = new AgySignIn(this.storeEnv.homeDir, this.platform === 'linux' && linuxAgyUsesFile());
-      const finish = (exitCode?: number): void => {
-        void this.finishSeparateSignIn(provider, expected, exitCode, () => flow.result(), () => this.closeAgySignIn());
-      };
       this.agySignIn = { flow, terminal: '' };
-      this.agySignIn.terminal = this.host.runInTerminal(title, launch.command, launch.args, finish, flow.env);
+      this.agySignIn.terminal = open(
+        () => flow.result(),
+        () => {
+          this.closeAgySignIn();
+          this.discardSignInDir(dir);
+        },
+        flow.env,
+      );
     }
     if (!expected) this.showProvider(provider);
     this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
@@ -1250,7 +1260,7 @@ export class SidebarController {
   private async finishSeparateSignIn(
     provider: ReloadBoundProvider,
     expected: { number: number; label: string } | undefined,
-    exitCode: number | undefined,
+    report: SignInReport,
     read: () => unknown,
     cleanUp: () => void,
   ): Promise<void> {
@@ -1266,18 +1276,22 @@ export class SidebarController {
         saved = await this.agyAccounts.applySignIn(login as AgyLogin, expected?.number);
       }
       if (!saved) {
-        if (exitCode === undefined) {
+        if (report.exitCode === undefined) {
           this.addNotice('info', `The ${name} sign-in was closed before it finished. Nothing was changed.`, { quiet: false });
         } else {
-          // The browser page only confirms Google's or OpenAI's half of the sign-in.
-          this.addNotice(
-            'error',
-            exitCode === 0
+          // The browser page only confirms the provider's half of the sign-in.
+          const message =
+            report.exitCode === 0
               ? `${name} said the sign-in worked but saved no login, so no account was added. Try again, and report this if it repeats.`
-              : `${name} refused this account after the browser step, so nothing was changed. The terminal showed the reason.`,
-          );
+              : `${name} did not add the account. ${report.reason ?? 'It gave no reason.'}`;
+          this.addNotice('error', message);
+          if (report.link) {
+            this.host.showErrorWithLink(message, provider === 'codex' ? "Open OpenAI's Page" : "Open Google's Page", report.link);
+          } else {
+            this.host.showError(message);
+          }
         }
-        this.host.log('warn', `${name} sign-in ended without a login (exit code ${exitCode ?? 'none'}).`);
+        this.host.log('warn', `${name} sign-in ended without a login (exit code ${report.exitCode ?? 'none'}). ${report.reason ?? ''}`);
         this.pushState();
         return;
       }
@@ -1289,6 +1303,7 @@ export class SidebarController {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
       this.host.log('error', `${name} sign-in failed: ${message}`);
       this.addNotice('error', `${name} sign-in: ${message}`);
+      this.host.showError(`${name} sign-in: ${message}`);
       this.pushState();
     } finally {
       cleanUp();
@@ -1346,7 +1361,9 @@ export class SidebarController {
     exitCode: number | undefined,
   ): Promise<void> {
     if (exitCode !== 0) {
-      this.addNotice('info', `The sign-in for #${expected.number} was not finished.`, { quiet: false });
+      const message = `The sign-in for #${expected.number} (${expected.label}) did not finish.`;
+      this.addNotice('warning', message);
+      if (exitCode !== undefined) this.host.showWarning(message);
       this.pushState();
       await this.refresh();
       return;
@@ -2719,7 +2736,9 @@ export class SidebarController {
         const relogin = signInCommand(binary.path, args, this.platform);
         this.host.runInTerminal(`SwapDeck Relogin #${msg.accountNumber}`, relogin.command, relogin.args, (exitCode) => {
           if (exitCode) {
-            this.addNotice('error', `The sign-in for #${msg.accountNumber} (${msg.label}) did not finish. The account was not changed.`);
+            const message = `The sign-in for #${msg.accountNumber} (${msg.label}) did not finish. The account was not changed.`;
+            this.addNotice('error', message);
+            this.host.showError(message);
           }
           void this.refresh();
         });

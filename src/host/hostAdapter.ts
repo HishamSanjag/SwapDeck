@@ -72,6 +72,8 @@ export interface HostAdapter {
   showInfo(message: string): void;
   showWarning(message: string): void;
   showError(message: string): void;
+  /** Error with a button that opens a provider's page in the browser. */
+  showErrorWithLink(message: string, button: string, url: string): void;
   confirmModal(message: string, detail: string, confirmLabel: string): Promise<boolean>;
   withProgress<T>(
     title: string,
