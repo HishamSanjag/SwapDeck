@@ -93,13 +93,13 @@ Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer 
 | **Antigravity App** | Switches active account if needed and opens the app. |
 | **Antigravity IDE** | Opens the current workspace in the IDE with a separate profile for that account. Sign in once per account. |
 
-### Why the Codex Tab Does Not Switch by Itself
+### Switching Codex While It Is Open
 
-The Codex extension loads its account once, when a VS Code window opens. Claude Code picks up a switch by itself, but Codex has no way to. After a switch, choose one:
+The open Codex tab moves to the new account by itself, in every VS Code window. Your chats stay open and continue. If Codex is writing a reply, it switches when the reply ends.
 
-- **Open New Window** opens the same folder in a second window, where Codex uses the new account. Everything in the first window keeps running, and its Codex tab stays on the old account.
-- **Reload This Window** restarts Codex here. AI chats running in tabs of this window stop.
-- **Not now** keeps the old account in this window and hides the message.
+- A free account may not offer the model your chat uses. Pick another model in Codex if it says the model is not supported.
+- The Codex extension has no official way to do this, so an update of it can break the switch. SwapDeck then offers **Open New Window**, which leaves this window running, or **Reload This Window**.
+- To turn it off, disable `ccswap.codexLiveSwitch` in Settings.
 
 ### Why Desktop Apps Ask You to Sign In Once
 
@@ -141,7 +141,7 @@ SwapDeck keeps the panel calm by default:
    - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.
 4. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension release/swapdeck-1.1.0.vsix --force
+   code --install-extension release/swapdeck-1.2.0.vsix --force
    ```
 5. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
 6. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.

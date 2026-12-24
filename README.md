@@ -96,7 +96,7 @@ Built to work seamlessly with both upstream projects:
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.1.0` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.2.0` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
@@ -124,7 +124,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension release/swapdeck-1.1.0.vsix --force
+   code --install-extension release/swapdeck-1.2.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)

@@ -43,6 +43,7 @@ import {
   importCodexAccounts,
   isEncryptedBundleObject,
   isLiveCodexTokenExpired,
+  readLiveCodexLogin,
   normalizeImportedBundle,
   platformTag,
   readCodexSignIn,
@@ -257,6 +258,10 @@ export class SidebarController {
   private readonly ideLoaded = new Map<ReloadBoundProvider, { key: string; label: string | null }>();
   private readonly ideRenewed = new Set<ReloadBoundProvider>();
   private holdReloadOffer = false;
+  /** The open Codex tab moving to the active account, and which account that is. */
+  private codexFollow: { key: string; done: Promise<void> } | null = null;
+  /** Account the open Codex tab could not be moved to; it needs a reload. */
+  private codexStuckOn: string | null = null;
   private readonly warmedAt = new Map<string, number>();
   /** Accounts seen with a 24-hour limit; the length cannot be told once it is under 5h. */
   private readonly dailyLimit = new Set<string>();
@@ -347,6 +352,7 @@ export class SidebarController {
       lastUpdateResult: null,
       lastRefreshedAt: null,
       ideReload: [],
+      agyIde: host.getAgyIde(),
       checkingUsage: false,
     };
   }
@@ -1093,6 +1099,8 @@ export class SidebarController {
   /** Finds open extensions that still run on an account that is no longer the active one. */
   private updateIdeReload(): void {
     const pending: IdeReloadPending[] = [];
+    // Watching from the start is what tells later whether a reply is being written.
+    if (this.host.isIdeExtensionActive('codex')) this.host.getCodexEngine()?.attach();
     for (const { id, name } of RELOAD_BOUND) {
       const provider = this.state.snapshot?.providers.find((p) => p.id === id);
       if (!provider) continue;
@@ -1106,16 +1114,21 @@ export class SidebarController {
       }
       const loaded = this.ideLoaded.get(id) ?? { key, label };
       this.ideLoaded.set(id, loaded);
-      if (!label || (loaded.key === key && !this.ideRenewed.has(id))) continue;
+      if (!label || (loaded.key === key && !this.ideRenewed.has(id))) {
+        this.codexStuckOn = null;
+        continue;
+      }
+      const following = this.codexStuckOn !== key && this.startCodexFollow(key, label);
       const known = this.state.ideReload.find((p) => p.provider === id && p.activeLabel === label);
       const item = {
         provider: id,
         activeLabel: label,
         loadedLabel: loaded.key === key ? null : loaded.label,
         dismissed: known?.dismissed ?? false,
+        following,
       };
       pending.push(item);
-      if (!known && !this.holdReloadOffer) {
+      if (!following && (!known || known.following) && !this.holdReloadOffer) {
         void this.host
           .offerReload(
             `${name} is now set to ${label}, but the open ${name} tab still uses ${item.loadedLabel ?? 'the old sign-in'}. Open a new window to use it without stopping anything here.`,
@@ -1124,6 +1137,31 @@ export class SidebarController {
       }
     }
     this.state = { ...this.state, ideReload: pending };
+  }
+
+  /** Moves the open Codex tab to the active account without a reload. False if it cannot. */
+  private startCodexFollow(key: string, label: string): boolean {
+    if (this.codexFollow?.key === key) return true;
+    const engine = this.host.getCodexEngine();
+    const login = readLiveCodexLogin(this.storeEnv);
+    // The file must hold the account the list calls active, or the tab would get another one.
+    if (!engine?.attach() || !login || login.expired || !key.endsWith(`:${login.email}`)) return false;
+    const done = engine.follow(login).then((result) => {
+      if (this.codexFollow?.key !== key) return;
+      this.codexFollow = null;
+      if (result === 'switched') {
+        this.ideLoaded.set('codex', { key, label });
+        this.ideRenewed.delete('codex');
+        this.addNotice('success', `The open Codex tab now uses ${label}.`, { quiet: false });
+      } else {
+        this.host.log('warn', 'The running Codex engine did not accept the switch.');
+        this.codexStuckOn = key;
+      }
+      this.updateIdeReload();
+      this.pushState();
+    });
+    this.codexFollow = { key, done };
+    return true;
   }
 
   private async applyReloadChoice(
@@ -1831,10 +1869,17 @@ export class SidebarController {
         if (!(await this.switchBeforeLaunch(ideProvider, accountNumber, label))) {
           return;
         }
+        if (ideProvider === 'codex' && !this.host.getCodexEngine()?.busy) await this.codexFollow?.done;
       } finally {
         this.holdReloadOffer = false;
       }
       const stale = this.state.ideReload.find((p) => p.provider === ideProvider);
+      if (stale?.following) {
+        await this.host.openIdeSession(ideProvider);
+        this.addNotice('info', `${name} switches to #${accountNumber} (${label}) as soon as the reply it is writing ends.`, { quiet: false });
+        this.pushState();
+        return;
+      }
       if (stale) {
         const oldLabel = stale.loadedLabel ?? 'the old sign-in';
         const choice = await this.host.pickQuickItem(

@@ -239,9 +239,24 @@
 
   /** An open extension keeps the login it started with until the window reloads. */
   function reloadBanner(provider) {
+    if (provider.id === 'agy' && state.agyIde) {
+      const own = state.agyIde.profileEmail;
+      return el('div', {
+        class: 'banner info',
+        role: 'status',
+        text: `This Antigravity IDE has its own sign-in${own ? `, in the profile for ${own}` : ''}. “Active” below is the account of the agy CLI, the Antigravity app and VS Code. To use another account in the IDE, choose Open → Antigravity IDE on it.`,
+      });
+    }
     const item = (state.ideReload || []).find((p) => p.provider === provider.id && !p.dismissed);
     if (!item) return null;
     const name = item.provider === 'codex' ? 'Codex' : 'Antigravity';
+    if (item.following) {
+      return el('div', {
+        class: 'banner info',
+        role: 'status',
+        text: `${name} switches to ${item.activeLabel} when the reply it is writing ends.`,
+      });
+    }
     return el('div', { class: 'login-warning reload-note', role: 'status' }, [
       el('span', {
         class: 'login-help',
@@ -3053,7 +3068,7 @@
         ? { text: 'Sign-in required', button: 'Re-authenticate', run: () => renewAccount(provider, active) }
         : { text: 'Sign-in required', button: 'Open', run: () => post({ type: 'selectProvider', providerId: provider.id }) };
     }
-    const stale = (state.ideReload || []).find((p) => p.provider === provider.id && !p.dismissed);
+    const stale = (state.ideReload || []).find((p) => p.provider === provider.id && !p.dismissed && !p.following);
     if (stale) {
       return {
         text: 'The tab in this window is on another account',

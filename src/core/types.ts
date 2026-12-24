@@ -435,6 +435,7 @@ export interface ExtensionConfig {
   includeTokenStatus: boolean;
   simulateFreshInstall?: boolean;
   showActionToasts?: boolean;
+  codexLiveSwitch?: boolean;
 }
 
 export interface StatusBarSummary {
@@ -460,6 +461,8 @@ export interface IdeReloadPending {
   loadedLabel: string | null;
   /** The person chose to keep working on the old account for now. */
   dismissed: boolean;
+  /** The open tab will follow by itself, at the latest when the running reply ends. */
+  following: boolean;
 }
 
 export interface SidebarNotice {
@@ -535,6 +538,8 @@ export interface SidebarState {
   lastUpdateResult: UpdateExecutionResult | null;
   lastRefreshedAt: string | null;
   ideReload: IdeReloadPending[];
+  /** Set inside the Antigravity IDE, which has its own sign-in. */
+  agyIde: { profileEmail: string | null } | null;
   /** Antigravity quota is being read; it takes a few seconds per account. */
   checkingUsage: boolean;
 }

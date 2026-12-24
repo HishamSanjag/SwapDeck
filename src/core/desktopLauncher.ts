@@ -297,6 +297,11 @@ export function getAgyIdeProfileDir(
     : path.join(home, '.swapdeck', 'antigravity-ide', folder);
 }
 
+/** Account of a profile made by `getAgyIdeProfileDir`, from any path inside it. */
+export function agyIdeProfileEmail(pathInside: string): string | null {
+  return /[\\/]\.?swapdeck[\\/]antigravity-ide[\\/]([^\\/]+@[^\\/]+)[\\/]/i.exec(pathInside)?.[1] ?? null;
+}
+
 export function launchAgyIdeDirect(
   executablePath: string,
   profileDir: string,

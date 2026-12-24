@@ -8,6 +8,7 @@ import { NodeCliRunner } from '../src/core/cliRunner.ts';
 import type { CliExecResult, CliProcessHandle, CliRunOptions, CliRunner, CliStreamCallbacks } from '../src/core/cliRunner.ts';
 import { readSignInReport, recordedSignIn } from '../src/core/signInReport.ts';
 import { decryptSessionBundle, encryptSessionBundle, isEncryptedBundleObject } from '../src/core/sessionTransfer.ts';
+import type { CodexEngineLink, FollowResult } from '../src/core/codexLive.ts';
 import type { SessionBundle } from '../src/core/sessionTransfer.ts';
 import type {
   DesktopAppProvider,
@@ -174,6 +175,13 @@ class MockHost implements HostAdapter {
   activeExtensions = new Set<string>();
   isIdeExtensionActive(provider: 'codex' | 'agy'): boolean {
     return this.activeExtensions.has(provider);
+  }
+  getAgyIde(): null {
+    return null;
+  }
+  codexEngine: CodexEngineLink | null = null;
+  getCodexEngine(): CodexEngineLink | null {
+    return this.codexEngine;
   }
   bundledCodex: string | null = null;
   getBundledCodexPath(): string | null {
@@ -1861,6 +1869,59 @@ test('Antigravity follows a switch by itself, so no reload is offered', async ()
     s.setActive('agy', 2);
     await s.controller.refresh();
     assert.deepEqual([s.host.reloadOffers, s.controller.getState().ideReload], [[], []]);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('the open Codex tab follows a switch without a reload, and falls back when it cannot', async () => {
+  const s = statefulSetup({ codex: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }] });
+  const live = join(s.home, '.codex', 'auth.json');
+  mkdirSync(join(s.home, '.codex'), { recursive: true });
+  const signIn = (number: number, email: string) => {
+    s.setActive('codex', number);
+    writeFileSync(live, fakeCodexAuth(email, 'rt'));
+  };
+  const followed: string[] = [];
+  let answer: Promise<FollowResult> = Promise.resolve('switched');
+  s.host.codexEngine = {
+    busy: false,
+    attach: () => true,
+    follow: (login) => {
+      followed.push(login.accountId);
+      return answer;
+    },
+  };
+  try {
+    signIn(1, 'a@x.dev');
+    s.host.activeExtensions.add('codex');
+    await s.controller.refresh();
+
+    signIn(2, 'b@x.dev');
+    await s.controller.refresh();
+    await settle();
+    assert.deepEqual(followed, ['ws-b@x.dev']);
+    assert.deepEqual([s.controller.getState().ideReload, s.host.reloadOffers], [[], []]);
+    assert.ok(s.messages().some((m) => m.includes('The open Codex tab now uses #2')));
+
+    // While a reply runs, polls must not ask again or offer a reload.
+    let finish: (r: FollowResult) => void = () => {};
+    answer = new Promise((resolve) => (finish = resolve));
+    signIn(1, 'a@x.dev');
+    await s.controller.refresh(false, true);
+    await s.controller.refresh(false, true);
+    assert.equal(s.controller.getState().ideReload[0].following, true);
+    assert.deepEqual([followed.length, s.host.reloadOffers.length], [2, 0]);
+    finish('failed');
+    await settle();
+    await s.controller.refresh(false, true);
+    assert.equal(s.controller.getState().ideReload[0].following, false);
+    assert.deepEqual([followed.length, s.host.reloadOffers.length], [2, 1]);
+
+    // The file must match the active account before its login is handed over.
+    s.setActive('codex', 2);
+    await s.controller.refresh();
+    assert.equal(followed.length, 2);
   } finally {
     s.dispose();
   }

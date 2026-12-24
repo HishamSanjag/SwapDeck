@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   buildCleanDesktopEnv,
   defaultPathExists,
+  agyIdeProfileEmail,
   detectAgyDesktop,
   detectAgyIde,
   getAgyIdeProfileDir,
@@ -99,6 +100,8 @@ test('detectClaudeDesktop, detectCodexDesktop, and detectAgyDesktop resolve inst
     null,
     'neither the console program nor the IDE is the Antigravity app',
   );
+  assert.equal(agyIdeProfileEmail(path.join(getAgyIdeProfileDir('a@gmail.com'), 'User', 'globalStorage')), 'a@gmail.com');
+  assert.equal(agyIdeProfileEmail('C:\\Users\\x\\AppData\\Roaming\\Antigravity IDE\\User'), null);
   assert.notEqual(getAgyIdeProfileDir('a@gmail.com'), getAgyIdeProfileDir('b@gmail.com'));
   assert.equal(path.basename(getAgyIdeProfileDir('../../A@gmail.com')), '.._.._a@gmail.com');
 

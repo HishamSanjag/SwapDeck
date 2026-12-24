@@ -1,3 +1,4 @@
+import type { CodexEngineLink } from '../core/codexLive.ts';
 import type {
   AccountGroupId,
   AccountOrder,
@@ -59,8 +60,12 @@ export interface HostAdapter {
   }): Promise<string | undefined>;
   getIdeSessionCapabilities(): { claudeCodeExt: boolean; codexExt: boolean; agyExt: boolean };
   openIdeSession(provider: 'claude' | 'codex' | 'agy'): Promise<boolean>;
+  /** Null outside the Antigravity IDE. The email is known for profiles SwapDeck opened. */
+  getAgyIde(): { profileEmail: string | null } | null;
   /** Whether the extension is running, so it already holds a login in memory. */
   isIdeExtensionActive(provider: ReloadBoundProvider): boolean;
+  /** Link to the Codex engine of this window, or null when it is turned off. */
+  getCodexEngine(): CodexEngineLink | null;
   /** Codex CLI shipped inside the Codex extension, for people without the CLI. */
   getBundledCodexPath(): string | null;
   /** Non-blocking message offering a second window or a reload. */

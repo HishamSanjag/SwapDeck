@@ -2,7 +2,10 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { CodexLiveLink, renewCodexLoginFile } from '../core/codexLive.ts';
+import { agyIdeProfileEmail } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
+import { readLiveCodexLogin } from '../core/sessionTransfer.ts';
 import type {
   AccountGroupId,
   AccountOrder,
@@ -32,12 +35,29 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private readonly trackedTerminals = new Map<string, { terminal: vscode.Terminal; onClosed?: (exitCode?: number) => void }>();
   private readonly terminalCloseSub: vscode.Disposable;
   private readonly memory: vscode.Memento | undefined;
+  private readonly storagePath: string;
   private terminalSeq = 0;
+  private readonly codexEngine = new CodexLiveLink({
+    handles: () => (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [],
+    isEngine: (file) => {
+      const root = vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.codex)?.extensionPath;
+      const custom = vscode.workspace.getConfiguration('chatgpt').get<string>('cliExecutable', '').trim();
+      const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+      return Boolean((root && path.resolve(file).toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) || (custom && same(file, custom)));
+    },
+    renewLogin: async (enginePath) => {
+      await renewCodexLoginFile(enginePath);
+      const login = readLiveCodexLogin();
+      return login && !login.expired ? login : null;
+    },
+    log: (message) => this.log('warn', message),
+  });
   private onOpenSetup: (() => void) | null = null;
   private onCloseSetup: (() => void) | null = null;
 
-  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento) {
+  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento, storagePath = '') {
     this.memory = memory;
+    this.storagePath = storagePath;
     this.output = vscode.window.createOutputChannel('SwapDeck');
     this.statusBar = statusBar;
     this.extensionVersion = extensionVersion;
@@ -88,6 +108,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       includeTokenStatus: cfg.get<boolean>('includeTokenStatus', false),
       simulateFreshInstall: cfg.get<boolean>('simulateFreshInstall', false),
       showActionToasts: cfg.get<boolean>('showActionToasts', false),
+      codexLiveSwitch: cfg.get<boolean>('codexLiveSwitch', true),
     };
   }
 
@@ -211,8 +232,17 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     };
   }
 
+  getAgyIde(): { profileEmail: string | null } | null {
+    if (!/antigravity/i.test(vscode.env?.appName ?? '')) return null;
+    return { profileEmail: agyIdeProfileEmail(this.storagePath) };
+  }
+
   isIdeExtensionActive(provider: ReloadBoundProvider): boolean {
     return vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS[provider])?.isActive === true;
+  }
+
+  getCodexEngine(): CodexLiveLink | null {
+    return this.getConfig().codexLiveSwitch === false ? null : this.codexEngine;
   }
 
   getBundledCodexPath(): string | null {

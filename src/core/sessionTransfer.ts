@@ -953,6 +953,25 @@ export function applyCodexSignIn(
   return { number: Number(slot), email: id.email, activated: result.activatedSlot !== null };
 }
 
+/** Login the Codex CLI is using, for a running engine. Null for API keys and keyring logins. */
+export function readLiveCodexLogin(
+  options?: SessionStoreEnv,
+  now = Date.now(),
+): { accessToken: string; accountId: string; email: string; expired: boolean } | null {
+  const live = readJsonObject(join(resolveCodexHome(options), 'auth.json'));
+  if (!isValidCodexAuth(live)) return null;
+  const tokens = live.tokens as Record<string, unknown> | undefined;
+  const { email, accountId } = extractCodexIdentity(live);
+  if (typeof tokens?.access_token !== 'string' || !tokens.access_token || !accountId) return null;
+  const exp = decodeJwtPayload(tokens.access_token).exp;
+  return {
+    accessToken: tokens.access_token,
+    accountId,
+    email,
+    expired: typeof exp === 'number' && exp * 1000 <= now + 5 * 60_000,
+  };
+}
+
 /** Whether the live Codex access token has simply run out; Codex renews those itself. */
 export function isLiveCodexTokenExpired(options?: SessionStoreEnv, now = Date.now()): boolean {
   const live = readJsonObject(join(resolveCodexHome(options), 'auth.json'));
