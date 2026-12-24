@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 
 export interface CliRunOptions {
   timeoutMs?: number;
@@ -28,7 +29,13 @@ export interface CliProcessHandle {
   readonly exited?: Promise<void>;
 }
 
+/** A program that stays open and answers each line it is sent with one line. */
+export interface CliChannel {
+  ask(line: string, timeoutMs: number): Promise<string>;
+}
+
 export interface CliRunner {
+  openChannel?(binaryPath: string, args: string[]): CliChannel;
   run(binaryPath: string, args: string[], options?: CliRunOptions): Promise<CliExecResult>;
   spawnLineStream?(
     binaryPath: string,
@@ -73,7 +80,82 @@ function createLineSplitter(onLine: (line: string) => void): {
   };
 }
 
+const CHANNEL_IDLE_MS = 10 * 60_000;
+
+class NodeCliChannel implements CliChannel {
+  private readonly start: () => ChildProcessWithoutNullStreams;
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private waiting: { resolve: (line: string) => void; reject: (err: Error) => void } | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private idle: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(start: () => ChildProcessWithoutNullStreams) {
+    this.start = start;
+  }
+
+  ask(line: string, timeoutMs: number): Promise<string> {
+    const turn = this.queue.then(() => this.exchange(line, timeoutMs));
+    this.queue = turn.catch(() => {});
+    return turn;
+  }
+
+  private exchange(line: string, timeoutMs: number): Promise<string> {
+    if (this.idle) clearTimeout(this.idle);
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => this.stop('The helper did not answer in time.'), timeoutMs);
+      const settle = (): void => {
+        clearTimeout(timer);
+        this.waiting = null;
+        this.idle = setTimeout(() => this.stop('idle'), CHANNEL_IDLE_MS);
+        this.idle.unref();
+      };
+      this.waiting = {
+        resolve: (answer) => (settle(), resolve(answer)),
+        reject: (err) => (settle(), reject(err)),
+      };
+      try {
+        this.running().stdin.write(`${line}\n`);
+      } catch (err) {
+        this.waiting.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  private running(): ChildProcessWithoutNullStreams {
+    if (this.child) return this.child;
+    const child = this.start();
+    this.child = child;
+    const lines = createLineSplitter((answer) => this.waiting?.resolve(answer));
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => lines.push(chunk));
+    child.stdin.on('error', () => {});
+    const ended = (): void => {
+      if (this.child !== child) return;
+      this.child = null;
+      this.waiting?.reject(new Error('The helper stopped.'));
+    };
+    child.on('error', ended);
+    child.on('exit', ended);
+    // It must never keep VS Code's extension process alive.
+    child.unref();
+    for (const stream of [child.stdin, child.stdout, child.stderr]) (stream as unknown as { unref?: () => void }).unref?.();
+    child.stderr.resume();
+    return child;
+  }
+
+  private stop(reason: string): void {
+    const child = this.child;
+    this.child = null;
+    child?.kill();
+    this.waiting?.reject(new Error(reason));
+  }
+}
+
 export class NodeCliRunner implements CliRunner {
+  openChannel(binaryPath: string, args: string[]): CliChannel {
+    return new NodeCliChannel(() => spawn(binaryPath, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
+  }
+
   run(binaryPath: string, args: string[], options: CliRunOptions = {}): Promise<CliExecResult> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     return new Promise((resolve) => {

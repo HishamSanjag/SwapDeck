@@ -182,6 +182,7 @@ class MockHost implements HostAdapter {
   openAgyChat: string | null = null;
   readonly agyChat = {
     current: () => this.openAgyChat,
+    termsAcceptedBy: () => undefined,
     open: async (id: string) => {
       this.openAgyChat = id;
     },
@@ -1935,6 +1936,37 @@ test('the open Codex tab follows a switch without a reload, and falls back when 
     s.setActive('codex', 2);
     await s.controller.refresh();
     assert.equal(followed.length, 2);
+  } finally {
+    s.dispose();
+  }
+});
+
+test('a switch shows at once and an older listing cannot undo it', async () => {
+  let release: (() => void) | null = null;
+  const s = statefulSetup({ claude: [{ number: 1, email: 'a@x.dev', active: true }, { number: 2, email: 'b@x.dev' }] });
+  const active = () => s.controller.getState().snapshot?.providers[0].accounts.find((a) => a.active)?.number;
+  try {
+    await s.controller.refresh();
+    const client = (s.controller as unknown as { client: CcswapClient }).client;
+    const list = client.list.bind(client);
+    client.list = async (...args) => {
+      const result = await list(...args);
+      await new Promise<void>((resolve) => (release = resolve));
+      return result;
+    };
+    const polling = s.controller.refresh(false, true);
+    await settle();
+    await s.controller.handleMessage({ type: 'switchAccount', provider: 'claude', accountNumber: 2, label: 'b' });
+    assert.equal(active(), 2, 'before any new listing arrives');
+    const seen = new Set<number | undefined>();
+    client.list = list;
+    (release as unknown as () => void)();
+    for (let i = 0; i < 10; i += 1) {
+      seen.add(active());
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await polling;
+    assert.deepEqual([...seen], [2]);
   } finally {
     s.dispose();
   }

@@ -10,23 +10,29 @@ export interface AgyChatHost {
   /** Chat open in this window: null for a new chat, undefined when it cannot be read. */
   current(): string | null | undefined;
   open(id: string): Promise<void>;
+  /**
+   * Account that last pressed Continue on Google's "Before you get started" page. It asks
+   * again for any other account, and leaving that page resets the chat once more.
+   */
+  termsAcceptedBy(): string | null | undefined;
 }
 
 // Another window learns of a switch only at its next check, after its chat was cleared.
 const REMEMBER_MS = 90_000;
 const RESET_WAIT_MS = 15_000;
-// The page needs a moment to load, and longer when Google shows its welcome page first.
-const OPEN_DELAYS_MS = [1_500, 4_000, 10_000];
+const TERMS_WAIT_MS = 10 * 60_000;
+// The page needs a moment to load, and may drop the first request.
+const OPEN_DELAYS_MS = [1_000, 3_000, 6_000];
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class AgyChatKeeper {
   private readonly host: AgyChatHost;
-  private readonly timing: { poll: number; resetWait: number; openDelays: number[] };
+  private readonly timing: { poll: number; resetWait: number; termsWait: number; openDelays: number[] };
   private seen: { id: string; at: number } | null = null;
   private run = 0;
 
-  constructor(host: AgyChatHost, timing = { poll: 300, resetWait: RESET_WAIT_MS, openDelays: OPEN_DELAYS_MS }) {
+  constructor(host: AgyChatHost, timing = { poll: 300, resetWait: RESET_WAIT_MS, termsWait: TERMS_WAIT_MS, openDelays: OPEN_DELAYS_MS }) {
     this.host = host;
     this.timing = timing;
   }
@@ -39,7 +45,7 @@ export class AgyChatKeeper {
   }
 
   /** Brings the chat back once the extension has reset. True when it is open again. */
-  async restore(): Promise<boolean> {
+  async restore(email: string): Promise<boolean> {
     const chat = this.seen;
     const run = ++this.run;
     if (!chat || Date.now() - chat.at > REMEMBER_MS) return false;
@@ -47,6 +53,15 @@ export class AgyChatKeeper {
     // Still showing the chat means nothing was reset, for example because the panel is closed.
     while (this.host.current() === chat.id) {
       if (Date.now() >= deadline) return false;
+      await wait(this.timing.poll);
+    }
+    const termsDeadline = Date.now() + this.timing.termsWait;
+    const waitingForTerms = (): boolean => {
+      const accepted = this.host.termsAcceptedBy();
+      return accepted !== undefined && accepted?.toLowerCase() !== email.toLowerCase();
+    };
+    while (waitingForTerms()) {
+      if (run !== this.run || Date.now() >= termsDeadline) return false;
       await wait(this.timing.poll);
     }
     for (const delay of this.timing.openDelays) {
@@ -69,13 +84,11 @@ interface SqliteModule {
   ) => { prepare(sql: string): { get(key: string): { value?: unknown } | undefined }; close(): void };
 }
 
-/**
- * Reads the chat ID the extension saved for this window. `ownStorage` is SwapDeck's folder in
- * the same workspace storage. Undefined when VS Code is too old to include SQLite.
- */
-export function readOpenAgyChat(ownStorage: string | undefined): string | null | undefined {
+/** What the extension saved in a VS Code state file. Undefined when it cannot be read. */
+function readSaved(ownStorage: string | undefined): Record<string, unknown> | null | undefined {
   if (!ownStorage) return undefined;
   const file = join(dirname(ownStorage), 'state.vscdb');
+  // Older VS Code versions come without SQLite.
   const load = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
   try {
     const sqlite = load?.('node:sqlite') as SqliteModule | undefined;
@@ -85,12 +98,26 @@ export function readOpenAgyChat(ownStorage: string | undefined): string | null |
       const value = db.prepare('SELECT value FROM ItemTable WHERE key = ?').get('google.google-antigravity')?.value;
       if (value === undefined) return null;
       const text = typeof value === 'string' ? value : Buffer.from(value as Uint8Array).toString('utf8');
-      const id = (JSON.parse(text) as { lastConversationId?: unknown }).lastConversationId;
-      return typeof id === 'string' && id ? id : null;
+      return JSON.parse(text) as Record<string, unknown>;
     } finally {
       db.close();
     }
   } catch {
     return undefined;
   }
+}
+
+/** `workspaceStorage` is SwapDeck's own folder in this window's storage. */
+export function readOpenAgyChat(workspaceStorage: string | undefined): string | null | undefined {
+  const saved = readSaved(workspaceStorage);
+  const id = saved?.lastConversationId;
+  return saved === undefined ? undefined : typeof id === 'string' && id ? id : null;
+}
+
+/** `globalStorage` is SwapDeck's own folder in the storage all windows share. */
+export function readAgyTermsAcceptedBy(globalStorage: string | undefined): string | null | undefined {
+  const saved = readSaved(globalStorage);
+  if (saved === undefined) return undefined;
+  const email = (saved?.['antigravity-storage'] as Record<string, unknown> | undefined)?.['agy.onboarding.lastLoginUsername'];
+  return typeof email === 'string' && email ? email : null;
 }

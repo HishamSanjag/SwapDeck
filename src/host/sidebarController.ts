@@ -278,7 +278,9 @@ export class SidebarController {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private autoSwitchHandle: CliProcessHandle | null = null;
   private activeRefreshPromise: Promise<void> | null = null;
-  private queuedForegroundRefresh: { forceProbe: boolean } | null = null;
+  private queuedForegroundRefresh: { forceProbe: boolean; background: boolean } | null = null;
+  /** Grows with every switch, so a listing that began before one is not shown after it. */
+  private switches = 0;
   private interactiveFlowDepth = 0;
   private noticeSeq = 0;
   private allProviders: NonNullable<SidebarState['snapshot']>['providers'] = [];
@@ -854,6 +856,7 @@ export class SidebarController {
       }
       this.queuedForegroundRefresh = {
         forceProbe: (this.queuedForegroundRefresh?.forceProbe ?? false) || forceProbe,
+        background: false,
       };
       await this.activeRefreshPromise;
       return;
@@ -870,7 +873,7 @@ export class SidebarController {
         }
         this.queuedForegroundRefresh = null;
         nextForce = queued.forceProbe;
-        nextBackground = false;
+        nextBackground = queued.background;
       }
     })();
 
@@ -888,6 +891,7 @@ export class SidebarController {
     if (this.state.loading) {
       return;
     }
+    const switches = this.switches;
     const discoveryOpts = this.isSimulatingFresh() ? { existsSync: () => false } : undefined;
     const binary = this.ensureBinary();
     // Keep the fast quota poll independent of tool discovery and version checks.
@@ -944,6 +948,12 @@ export class SidebarController {
       }
 
       snapshot = await this.applyLocalLoginState(binary, snapshot, background);
+
+      if (switches !== this.switches) {
+        this.state = { ...this.state, loading: false };
+        this.queuedForegroundRefresh ??= { forceProbe: false, background: true };
+        return;
+      }
 
       // Re-read cached compatibility report in case provider capabilities were merged.
       const updatedReport = await this.client.probe(binary, false);
@@ -1058,7 +1068,7 @@ export class SidebarController {
     const agy = providers.find((p) => p.id === 'agy');
     if (this.agyLive && agy && this.state.enabledProviders.includes('agy')) {
       let error = agy.error && /Native Antigravity switching requires/i.test(agy.error) ? null : agy.error;
-      if (agy.accounts.length > 0 && (!background || now - this.agyActive.checkedAt >= 60_000)) {
+      if (agy.accounts.length > 0 && (!background || now - this.agyActive.checkedAt >= 10_000)) {
         try {
           this.agyActive = { number: await this.agyLive.activeNumber(), checkedAt: now };
         } catch (err) {
@@ -1150,7 +1160,7 @@ export class SidebarController {
     const active = this.state.snapshot?.providers.find((p) => p.id === 'agy')?.accounts.find((a) => a.active)?.email;
     const switched = Boolean(active && this.agyActiveEmail && active !== this.agyActiveEmail);
     if (active) this.agyActiveEmail = active;
-    if (switched) void this.agyChat.restore();
+    if (switched && active) void this.agyChat.restore(active);
     else this.agyChat.remember();
   }
 
@@ -1160,7 +1170,22 @@ export class SidebarController {
     const engine = this.host.getCodexEngine();
     const login = readLiveCodexLogin(this.storeEnv);
     // The file must hold the account the list calls active, or the tab would get another one.
-    if (!engine?.attach() || !login || login.expired || !key.endsWith(`:${login.email}`)) return false;
+    const problem = !engine
+      ? 'it is turned off'
+      : !engine.attach()
+        ? 'its engine was not found'
+        : !login
+          ? 'auth.json holds no ChatGPT login'
+          : login.expired
+            ? 'the login has to be renewed first'
+            : !key.toLowerCase().endsWith(`:${login.email.toLowerCase()}`)
+              ? 'auth.json holds another account'
+              : null;
+    if (!engine || !login || problem) {
+      this.host.log('warn', `The open Codex tab cannot switch by itself: ${problem}.`);
+      this.codexStuckOn = key;
+      return false;
+    }
     const done = engine.follow(login).then((result) => {
       if (this.codexFollow?.key !== key) return;
       this.codexFollow = null;
@@ -1195,6 +1220,28 @@ export class SidebarController {
     };
     this.pushState();
     if (choice === 'new-window') await this.host.openNewWindow();
+  }
+
+  /** Shows a finished switch at once; the quota numbers follow in the background. */
+  private showSwitched(provider: string, accountNumber: number): void {
+    this.switches += 1;
+    if (provider === 'agy') this.agyActive = { number: accountNumber, checkedAt: Date.now() };
+    this.allProviders = this.allProviders.map((p) =>
+      p.id === provider && p.accounts.some((a) => a.number === accountNumber)
+        ? {
+            ...p,
+            activeAccountNumber: accountNumber,
+            accounts: p.accounts.map((a) => ({ ...a, active: a.number === accountNumber })),
+          }
+        : p,
+    );
+    this.applyProviders(this.state.enabledProviders);
+    this.updateIdeReload();
+    this.keepAgyChat();
+    this.updateStatusBar();
+    this.pushState();
+    if (this.activeRefreshPromise) this.queuedForegroundRefresh ??= { forceProbe: false, background: true };
+    else void this.refresh(false, true);
   }
 
   private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
@@ -2529,7 +2576,11 @@ export class SidebarController {
           } else {
             this.addNotice('info', res.reason ?? 'No switch occurred.');
           }
-          await this.refresh();
+          if (res.switched || res.reason === 'already-active') {
+            this.showSwitched(msg.provider, Number(res.to) || msg.accountNumber);
+          } else {
+            await this.refresh();
+          }
         });
         return;
       }

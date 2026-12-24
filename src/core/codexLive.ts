@@ -91,7 +91,8 @@ export class CodexLiveLink implements CodexEngineLink {
           this.options.isEngine(child.spawnfile)
         );
       });
-    } catch {
+    } catch (err) {
+      this.options.log(`Looking for the Codex engine failed: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
     if (!found) return false;

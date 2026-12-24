@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CliRunner } from './cliRunner.ts';
+import type { CliChannel, CliRunner } from './cliRunner.ts';
 import { atomicWritePrivateFile, importAgyAccounts, resolveBackupRoot } from './sessionTransfer.ts';
 import type { SessionStoreEnv } from './sessionTransfer.ts';
 
@@ -70,35 +70,50 @@ public static class SwapDeckVault {
   }
 }
 '@
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-if ($request.op -eq 'write') {
-  [SwapDeckVault]::Write($request.target, $request.user, [Convert]::FromBase64String($request.blob))
-  [Console]::Out.Write('OK')
-} else {
-  $value = [SwapDeckVault]::Read($request.target)
-  if ($null -eq $value) { [Console]::Out.Write('ABSENT') } else { [Console]::Out.Write('B64:' + $value) }
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  try {
+    $request = $line | ConvertFrom-Json
+    if ($request.op -eq 'write') {
+      [SwapDeckVault]::Write($request.target, $request.user, [Convert]::FromBase64String($request.blob))
+      $answer = 'OK'
+    } else {
+      $value = [SwapDeckVault]::Read($request.target)
+      if ($null -eq $value) { $answer = 'ABSENT' } else { $answer = 'B64:' + $value }
+    }
+  } catch { $answer = 'FAILED' }
+  [Console]::Out.WriteLine($answer)
+  [Console]::Out.Flush()
 }
 `;
 
 export class WindowsCredentialVault implements CredentialVault {
   private readonly runner: CliRunner;
+  private channel: CliChannel | null = null;
 
   constructor(runner: CliRunner) {
     this.runner = runner;
   }
 
   private async call(request: Record<string, string>): Promise<string> {
-    const root = process.env.SystemRoot || 'C:\\Windows';
-    const res = await this.runner.run(
-      join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', VAULT_SCRIPT],
-      { stdinText: JSON.stringify(request), timeoutMs: 30_000 },
-    );
-    if (res.timedOut || res.exitCode !== 0) {
-      // Raw PowerShell output is left out: it could echo part of the request.
+    const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', VAULT_SCRIPT];
+    let answer = '';
+    try {
+      if (this.runner.openChannel) {
+        // Starting PowerShell takes most of a second, and a switch needs several accesses.
+        this.channel ??= this.runner.openChannel(powershell, args);
+        answer = await this.channel.ask(JSON.stringify(request), 30_000);
+      } else {
+        const res = await this.runner.run(powershell, args, { stdinText: `${JSON.stringify(request)}\n`, timeoutMs: 30_000 });
+        answer = res.exitCode === 0 ? res.stdout.trim() : '';
+      }
+    } catch {
+      // Reported below without details, which could echo part of the request.
+    }
+    if (!/^(OK|ABSENT|B64:.*)$/.test(answer)) {
       throw new Error('Windows Credential Manager could not be reached. PowerShell may be restricted on this PC.');
     }
-    return res.stdout.trim();
+    return answer;
   }
 
   async read(target: string): Promise<string | null> {

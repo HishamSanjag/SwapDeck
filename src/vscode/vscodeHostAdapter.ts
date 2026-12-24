@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CodexLiveLink, renewCodexLoginFile } from '../core/codexLive.ts';
-import { readOpenAgyChat } from '../core/agyChat.ts';
+import { readAgyTermsAcceptedBy, readOpenAgyChat } from '../core/agyChat.ts';
 import { agyIdeProfileEmail } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { readLiveCodexLogin } from '../core/sessionTransfer.ts';
@@ -43,7 +43,8 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
     handles: () => (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [],
     isEngine: (file) => {
       const root = vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.codex)?.extensionPath;
-      const custom = vscode.workspace.getConfiguration('chatgpt').get<string>('cliExecutable', '').trim();
+      // Codex declares this setting as null, which a fallback value does not replace.
+      const custom = (vscode.workspace.getConfiguration('chatgpt').get<string | null>('cliExecutable') ?? '').trim();
       const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
       return Boolean((root && path.resolve(file).toLowerCase().startsWith(path.resolve(root).toLowerCase() + path.sep)) || (custom && same(file, custom)));
     },
@@ -237,6 +238,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
 
   readonly agyChat = {
     current: (): string | null | undefined => readOpenAgyChat(this.windowStorage),
+    termsAcceptedBy: (): string | null | undefined => readAgyTermsAcceptedBy(this.storagePath),
     open: async (id: string): Promise<void> => {
       try {
         await vscode.commands.executeCommand('antigravity.openConversation', id);

@@ -4,16 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { AgyChatKeeper, readOpenAgyChat } from '../src/core/agyChat.ts';
+import { AgyChatKeeper, readAgyTermsAcceptedBy, readOpenAgyChat } from '../src/core/agyChat.ts';
 
-const FAST = { poll: 5, resetWait: 80, openDelays: [10, 10, 10] };
+const FAST = { poll: 5, resetWait: 80, termsWait: 400, openDelays: [10, 10, 10] };
+const NEW = 'new@gmail.com';
 const later = (ms: number, run: () => void) => setTimeout(run, ms);
 
 function setup(initial: string | null) {
-  const chat = { id: initial as string | null, opened: [] as string[], ignoreOpens: 0 };
+  const chat = { id: initial as string | null, opened: [] as string[], ignoreOpens: 0, terms: NEW as string | undefined };
   const keeper = new AgyChatKeeper(
     {
       current: () => chat.id,
+      termsAcceptedBy: () => chat.terms,
       open: async (id) => {
         chat.opened.push(id);
         if (chat.ignoreOpens > 0) chat.ignoreOpens -= 1;
@@ -29,7 +31,7 @@ test('the open Antigravity chat comes back after the extension resets', async ()
   const { chat, keeper } = setup('chat-1');
   keeper.remember(true);
   later(20, () => (chat.id = null));
-  assert.equal(await keeper.restore(), true);
+  assert.equal(await keeper.restore(NEW), true);
   assert.deepEqual(chat.opened, ['chat-1']);
 
   // The welcome page can swallow the first attempt.
@@ -37,23 +39,36 @@ test('the open Antigravity chat comes back after the extension resets', async ()
   chat.ignoreOpens = 1;
   keeper.remember(true);
   later(20, () => (chat.id = null));
-  assert.equal(await keeper.restore(), true);
+  assert.equal(await keeper.restore(NEW), true);
   assert.equal(chat.opened.length, 2);
+});
+
+test('the chat waits until Google\'s welcome page is closed, which resets it again', async () => {
+  const { chat, keeper } = setup('chat-1');
+  chat.terms = 'old@gmail.com';
+  keeper.remember(true);
+  later(10, () => (chat.id = null));
+  const restoring = keeper.restore(NEW);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.deepEqual(chat.opened, [], 'nothing opens behind the page');
+  chat.terms = 'New@gmail.com';
+  assert.equal(await restoring, true);
+  assert.deepEqual(chat.opened, ['chat-1']);
 });
 
 test('no chat is forced open when there was none, nothing reset, or another one was opened', async () => {
   const fresh = setup(null);
   fresh.keeper.remember(true);
-  assert.equal(await fresh.keeper.restore(), false);
+  assert.equal(await fresh.keeper.restore(NEW), false);
 
   const closed = setup('chat-1');
   closed.keeper.remember(true);
-  assert.equal(await closed.keeper.restore(), false);
+  assert.equal(await closed.keeper.restore(NEW), false);
 
   const other = setup('chat-1');
   other.keeper.remember(true);
   later(10, () => (other.chat.id = 'chat-2'));
-  assert.equal(await other.keeper.restore(), false);
+  assert.equal(await other.keeper.restore(NEW), false);
   assert.deepEqual([fresh.chat.opened, closed.chat.opened, other.chat.opened], [[], [], []]);
 });
 
@@ -62,7 +77,7 @@ test('another window remembers its chat even if it checks after the reset', asyn
   keeper.remember();
   chat.id = null;
   keeper.remember();
-  assert.equal(await keeper.restore(), true);
+  assert.equal(await keeper.restore(NEW), true);
 });
 
 test('readOpenAgyChat reads what the extension saved for this window', () => {
@@ -78,7 +93,10 @@ test('readOpenAgyChat reads what the extension saved for this window', () => {
     const save = db.prepare('INSERT OR REPLACE INTO ItemTable VALUES (?, ?)');
     save.run('google.google-antigravity', JSON.stringify({ lastConversationId: 'abc-123' }));
     assert.equal(readOpenAgyChat(own), 'abc-123');
+    save.run('google.google-antigravity', JSON.stringify({ 'antigravity-storage': { 'agy.onboarding.lastLoginUsername': 'a@gmail.com' } }));
+    assert.equal(readAgyTermsAcceptedBy(own), 'a@gmail.com');
     save.run('google.google-antigravity', Buffer.from('{}'));
+    assert.equal(readAgyTermsAcceptedBy(own), null);
     assert.equal(readOpenAgyChat(own), null);
     db.close();
   } finally {
