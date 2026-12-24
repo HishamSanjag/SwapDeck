@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AgyChatKeeper } from '../core/agyChat.ts';
 import { AgySignIn, linuxAgyUsesFile } from '../core/agyLogin.ts';
 import type { AgyAccounts, AgyLogin } from '../core/agyLogin.ts';
 import { isForeignOsPath } from '../core/binaryDiscovery.ts';
@@ -266,6 +267,8 @@ export class SidebarController {
   /** Accounts seen with a 24-hour limit; the length cannot be told once it is under 5h. */
   private readonly dailyLimit = new Set<string>();
   private agyUsageRun: Promise<void> | null = null;
+  private readonly agyChat: AgyChatKeeper;
+  private agyActiveEmail: string | null = null;
   private autoSwitchStopping: Promise<void> = Promise.resolve();
   /** Folders of Codex sign-ins still open, removed when the window closes. */
   private readonly signInDirs = new Set<string>();
@@ -298,6 +301,7 @@ export class SidebarController {
     this.launchAgyAppFn = options?.launchAgyApp ?? launchAgyAppDirect;
     this.launchAgyIdeFn = options?.launchAgyIde ?? launchAgyIdeDirect;
     this.listAppsFn = options?.listApps ?? listInstalledApps;
+    this.agyChat = new AgyChatKeeper(host.agyChat);
     this.agyAccounts =
       options?.agyAccounts !== undefined ? options.agyAccounts : client.createAgyAccounts(this.storeEnv);
     const cfg = host.getConfig();
@@ -960,6 +964,7 @@ export class SidebarController {
       this.allProviders = snapshot.providers;
       this.applyProviders(this.state.enabledProviders);
       this.updateIdeReload();
+      this.keepAgyChat();
       // Setup and Accounts need the Claude preference before the user opens Config.
       if (!usageOnly && !this.state.config && updatedReport.capabilities.config && this.state.enabledProviders.includes('claude')) {
         this.pushState();
@@ -1139,6 +1144,16 @@ export class SidebarController {
     this.state = { ...this.state, ideReload: pending };
   }
 
+  /** Antigravity follows a switch by itself but opens an empty chat; this brings the old one back. */
+  private keepAgyChat(): void {
+    if (!this.host.isIdeExtensionActive('agy')) return;
+    const active = this.state.snapshot?.providers.find((p) => p.id === 'agy')?.accounts.find((a) => a.active)?.email;
+    const switched = Boolean(active && this.agyActiveEmail && active !== this.agyActiveEmail);
+    if (active) this.agyActiveEmail = active;
+    if (switched) void this.agyChat.restore();
+    else this.agyChat.remember();
+  }
+
   /** Moves the open Codex tab to the active account without a reload. False if it cannot. */
   private startCodexFollow(key: string, label: string): boolean {
     if (this.codexFollow?.key === key) return true;
@@ -1183,6 +1198,7 @@ export class SidebarController {
   }
 
   private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
+    if (provider === 'agy') this.agyChat.remember(true);
     if (provider === 'agy' && this.agyLive) {
       const res = await this.agyLive.switchTo(accountNumber);
       return {

@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CodexLiveLink, renewCodexLoginFile } from '../core/codexLive.ts';
+import { readOpenAgyChat } from '../core/agyChat.ts';
 import { agyIdeProfileEmail } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { readLiveCodexLogin } from '../core/sessionTransfer.ts';
@@ -36,6 +37,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private readonly terminalCloseSub: vscode.Disposable;
   private readonly memory: vscode.Memento | undefined;
   private readonly storagePath: string;
+  private readonly windowStorage: string | undefined;
   private terminalSeq = 0;
   private readonly codexEngine = new CodexLiveLink({
     handles: () => (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [],
@@ -55,7 +57,8 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private onOpenSetup: (() => void) | null = null;
   private onCloseSetup: (() => void) | null = null;
 
-  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento, storagePath = '') {
+  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento, storagePath = '', windowStorage?: string) {
+    this.windowStorage = windowStorage;
     this.memory = memory;
     this.storagePath = storagePath;
     this.output = vscode.window.createOutputChannel('SwapDeck');
@@ -231,6 +234,17 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       agyExt: Boolean(vscode.extensions?.getExtension?.(RELOAD_BOUND_EXTENSIONS.agy)),
     };
   }
+
+  readonly agyChat = {
+    current: (): string | null | undefined => readOpenAgyChat(this.windowStorage),
+    open: async (id: string): Promise<void> => {
+      try {
+        await vscode.commands.executeCommand('antigravity.openConversation', id);
+      } catch (err) {
+        this.log('warn', `Antigravity could not reopen the chat: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+  };
 
   getAgyIde(): { profileEmail: string | null } | null {
     if (!/antigravity/i.test(vscode.env?.appName ?? '')) return null;

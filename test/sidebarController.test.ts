@@ -179,6 +179,13 @@ class MockHost implements HostAdapter {
   getAgyIde(): null {
     return null;
   }
+  openAgyChat: string | null = null;
+  readonly agyChat = {
+    current: () => this.openAgyChat,
+    open: async (id: string) => {
+      this.openAgyChat = id;
+    },
+  };
   codexEngine: CodexEngineLink | null = null;
   getCodexEngine(): CodexEngineLink | null {
     return this.codexEngine;
@@ -1869,6 +1876,12 @@ test('Antigravity follows a switch by itself, so no reload is offered', async ()
     s.setActive('agy', 2);
     await s.controller.refresh();
     assert.deepEqual([s.host.reloadOffers, s.controller.getState().ideReload], [[], []]);
+
+    s.host.openAgyChat = 'chat-7';
+    await s.controller.handleMessage({ type: 'switchAccount', provider: 'agy', accountNumber: 1, label: 'a' });
+    s.host.openAgyChat = null; // The extension resets.
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    assert.equal(s.host.openAgyChat, 'chat-7');
   } finally {
     s.dispose();
   }

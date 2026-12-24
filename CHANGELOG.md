@@ -5,6 +5,7 @@ All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapd
 ## [1.2.0]
 
 - The open Codex tab follows an account switch by itself. No reload, no second window, and open chats continue. If a reply is being written, Codex switches when it ends. Every open window follows, and so does Auto-Switch. This uses a part of Codex that OpenAI does not officially support for extensions, so SwapDeck still offers **Open New Window** if it fails. Turn it off with `ccswap.codexLiveSwitch`.
+- Switching Antigravity accounts brings your open chat back in the VS Code extension, which starts an empty one on every switch.
 - Inside the Antigravity IDE, SwapDeck explains that the IDE has its own sign-in and which account its profile is for.
 
 ## [1.1.0]

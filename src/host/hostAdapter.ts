@@ -1,3 +1,4 @@
+import type { AgyChatHost } from '../core/agyChat.ts';
 import type { CodexEngineLink } from '../core/codexLive.ts';
 import type {
   AccountGroupId,
@@ -66,6 +67,8 @@ export interface HostAdapter {
   isIdeExtensionActive(provider: ReloadBoundProvider): boolean;
   /** Link to the Codex engine of this window, or null when it is turned off. */
   getCodexEngine(): CodexEngineLink | null;
+  /** The chat open in this window's Antigravity panel. */
+  readonly agyChat: AgyChatHost;
   /** Codex CLI shipped inside the Codex extension, for people without the CLI. */
   getBundledCodexPath(): string | null;
   /** Non-blocking message offering a second window or a reload. */

@@ -12,7 +12,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const pkgJson = context.extension?.packageJSON as { version?: unknown } | undefined;
   const extensionVersion = typeof pkgJson?.version === 'string' ? pkgJson.version : '';
   const statusBar = new StatusBarController();
-  const adapter = new VscodeHostAdapter(statusBar, extensionVersion, context.globalState, context.globalStorageUri?.fsPath);
+  const adapter = new VscodeHostAdapter(statusBar, extensionVersion, context.globalState, context.globalStorageUri?.fsPath, context.storageUri?.fsPath);
   const runner = new NodeCliRunner();
   const client = new CcswapClient({
     runner,
