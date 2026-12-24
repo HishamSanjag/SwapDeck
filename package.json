@@ -301,6 +301,12 @@
           "scope": "application",
           "markdownDescription": "Move the open Codex tab to the account you switch to, without reloading the window. This hands the new login to the Codex engine while it runs, which OpenAI does not officially support for extensions. If it fails, SwapDeck offers a new window instead."
         },
+        "ccswap.agyLiveSwitch": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Move the open Antigravity panel to the account you switch to at once, and skip Google's **Before you get started** page for accounts that already accepted it in this VS Code. This changes what the Antigravity extension saved, which Google does not officially support. When off, the panel follows when you click it, and Google asks on every switch."
+        },
         "ccswap.groupOrder": {
           "type": "array",
           "scope": "application",

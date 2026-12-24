@@ -101,6 +101,14 @@ The open Codex tab moves to the new account by itself, in every VS Code window. 
 - The Codex extension has no official way to do this, so an update of it can break the switch. SwapDeck then offers **Open New Window**, which leaves this window running, or **Reload This Window**.
 - To turn it off, disable `ccswap.codexLiveSwitch` in Settings.
 
+### Switching Antigravity While It Is Open
+
+The open Antigravity panel reloads with the new account and returns to your chat, usually within a few seconds.
+
+- Google shows **Before you get started** once for each account. Read it and press **Continue**; SwapDeck remembers that this account accepted it, and Google does not ask again when you switch back. SwapDeck never accepts it for you.
+- Your data-sharing and email choices are saved by Google for each account, so they do not carry over to another one.
+- Google's extension has no official way to do this, so an update of it can bring the page back. To turn it off, disable `ccswap.agyLiveSwitch` in Settings.
+
 ### Why Desktop Apps Ask You to Sign In Once
 
 Desktop apps (**Claude Desktop** and **ChatGPT / Codex Desktop**) store their login inside separate browser cookies rather than sharing the CLI OAuth token. SwapDeck launches each account with its own isolated profile folder (MSIX-safe on Windows: `%LOCALAPPDATA%\Claude-Data\SwapDeck\account-<N>` and `%LOCALAPPDATA%\OpenAI\SwapDeck\account-<N>`). Sign in **once per account** in the new Desktop window and it stays signed in every time you open it afterward.

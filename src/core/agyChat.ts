@@ -10,6 +10,8 @@ export interface AgyChatHost {
   /** Chat open in this window: null for a new chat, undefined when it cannot be read. */
   current(): string | null | undefined;
   open(id: string): Promise<void>;
+  /** Tells the panel that the login is now `email`; it would not look for minutes otherwise. */
+  follow(email: string): Promise<void>;
   /**
    * Account that last pressed Continue on Google's "Before you get started" page. It asks
    * again for any other account, and leaving that page resets the chat once more.
@@ -21,8 +23,8 @@ export interface AgyChatHost {
 const REMEMBER_MS = 90_000;
 const RESET_WAIT_MS = 15_000;
 const TERMS_WAIT_MS = 10 * 60_000;
-// The page needs a moment to load, and may drop the first request.
-const OPEN_DELAYS_MS = [1_000, 3_000, 6_000];
+// Usually the first request works; a panel that is still loading drops it.
+const OPEN_DELAYS_MS = [0, 1_500, 4_000];
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -32,7 +34,7 @@ export class AgyChatKeeper {
   private seen: { id: string; at: number } | null = null;
   private run = 0;
 
-  constructor(host: AgyChatHost, timing = { poll: 300, resetWait: RESET_WAIT_MS, termsWait: TERMS_WAIT_MS, openDelays: OPEN_DELAYS_MS }) {
+  constructor(host: AgyChatHost, timing = { poll: 100, resetWait: RESET_WAIT_MS, termsWait: TERMS_WAIT_MS, openDelays: OPEN_DELAYS_MS }) {
     this.host = host;
     this.timing = timing;
   }
@@ -44,15 +46,16 @@ export class AgyChatKeeper {
     else if (exact && id === null) this.seen = null;
   }
 
-  /** Brings the chat back once the extension has reset. True when it is open again. */
+  /** Moves the panel to the new account and reopens its chat. True when the chat is open again. */
   async restore(email: string): Promise<boolean> {
     const chat = this.seen;
     const run = ++this.run;
+    await this.host.follow(email);
     if (!chat || Date.now() - chat.at > REMEMBER_MS) return false;
     const deadline = Date.now() + this.timing.resetWait;
     // Still showing the chat means nothing was reset, for example because the panel is closed.
     while (this.host.current() === chat.id) {
-      if (Date.now() >= deadline) return false;
+      if (run !== this.run || Date.now() >= deadline) return false;
       await wait(this.timing.poll);
     }
     const termsDeadline = Date.now() + this.timing.termsWait;

@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { CodexLiveLink, renewCodexLoginFile } from '../core/codexLive.ts';
 import { readAgyTermsAcceptedBy, readOpenAgyChat } from '../core/agyChat.ts';
+import { AgyPanelLink } from '../core/agyPanel.ts';
 import { agyIdeProfileEmail } from '../core/desktopLauncher.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { readLiveCodexLogin } from '../core/sessionTransfer.ts';
@@ -38,6 +39,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private readonly memory: vscode.Memento | undefined;
   private readonly storagePath: string;
   private readonly windowStorage: string | undefined;
+  private readonly agyPanel: AgyPanelLink;
   private terminalSeq = 0;
   private readonly codexEngine = new CodexLiveLink({
     handles: () => (process as unknown as { _getActiveHandles?: () => unknown[] })._getActiveHandles?.() ?? [],
@@ -58,7 +60,8 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   private onOpenSetup: (() => void) | null = null;
   private onCloseSetup: (() => void) | null = null;
 
-  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento, storagePath = '', windowStorage?: string) {
+  constructor(statusBar: StatusBarController, extensionVersion: string, memory?: vscode.Memento, storagePath = '', windowStorage?: string, secrets?: vscode.SecretStorage) {
+    this.agyPanel = new AgyPanelLink({ memory, secrets, log: (message) => this.log('warn', message) });
     this.windowStorage = windowStorage;
     this.memory = memory;
     this.storagePath = storagePath;
@@ -113,6 +116,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       simulateFreshInstall: cfg.get<boolean>('simulateFreshInstall', false),
       showActionToasts: cfg.get<boolean>('showActionToasts', false),
       codexLiveSwitch: cfg.get<boolean>('codexLiveSwitch', true),
+      agyLiveSwitch: cfg.get<boolean>('agyLiveSwitch', true),
     };
   }
 
@@ -239,6 +243,9 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
   readonly agyChat = {
     current: (): string | null | undefined => readOpenAgyChat(this.windowStorage),
     termsAcceptedBy: (): string | null | undefined => readAgyTermsAcceptedBy(this.storagePath),
+    follow: async (email: string): Promise<void> => {
+      if (this.getConfig().agyLiveSwitch !== false) await this.agyPanel.follow(email);
+    },
     open: async (id: string): Promise<void> => {
       try {
         await vscode.commands.executeCommand('antigravity.openConversation', id);

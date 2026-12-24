@@ -180,9 +180,13 @@ class MockHost implements HostAdapter {
     return null;
   }
   openAgyChat: string | null = null;
+  agyFollowed: string[] = [];
   readonly agyChat = {
     current: () => this.openAgyChat,
     termsAcceptedBy: () => undefined,
+    follow: async (email: string) => {
+      this.agyFollowed.push(email);
+    },
     open: async (id: string) => {
       this.openAgyChat = id;
     },
@@ -1883,6 +1887,7 @@ test('Antigravity follows a switch by itself, so no reload is offered', async ()
     s.host.openAgyChat = null; // The extension resets.
     await new Promise((resolve) => setTimeout(resolve, 2_200));
     assert.equal(s.host.openAgyChat, 'chat-7');
+    assert.deepEqual(s.host.agyFollowed, ['b@gmail.com', 'a@gmail.com']);
   } finally {
     s.dispose();
   }

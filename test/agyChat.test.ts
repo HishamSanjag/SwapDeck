@@ -11,11 +11,14 @@ const NEW = 'new@gmail.com';
 const later = (ms: number, run: () => void) => setTimeout(run, ms);
 
 function setup(initial: string | null) {
-  const chat = { id: initial as string | null, opened: [] as string[], ignoreOpens: 0, terms: NEW as string | undefined };
+  const chat = { id: initial as string | null, opened: [] as string[], followed: [] as string[], ignoreOpens: 0, terms: NEW as string | undefined };
   const keeper = new AgyChatKeeper(
     {
       current: () => chat.id,
       termsAcceptedBy: () => chat.terms,
+      follow: async (email) => {
+        chat.followed.push(email);
+      },
       open: async (id) => {
         chat.opened.push(id);
         if (chat.ignoreOpens > 0) chat.ignoreOpens -= 1;
@@ -33,6 +36,7 @@ test('the open Antigravity chat comes back after the extension resets', async ()
   later(20, () => (chat.id = null));
   assert.equal(await keeper.restore(NEW), true);
   assert.deepEqual(chat.opened, ['chat-1']);
+  assert.deepEqual(chat.followed, [NEW]);
 
   // The welcome page can swallow the first attempt.
   chat.opened = [];
@@ -60,6 +64,7 @@ test('no chat is forced open when there was none, nothing reset, or another one 
   const fresh = setup(null);
   fresh.keeper.remember(true);
   assert.equal(await fresh.keeper.restore(NEW), false);
+  assert.deepEqual(fresh.chat.followed, [NEW], 'the account is followed even without a chat');
 
   const closed = setup('chat-1');
   closed.keeper.remember(true);

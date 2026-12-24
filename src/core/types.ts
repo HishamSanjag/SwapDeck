@@ -436,6 +436,7 @@ export interface ExtensionConfig {
   simulateFreshInstall?: boolean;
   showActionToasts?: boolean;
   codexLiveSwitch?: boolean;
+  agyLiveSwitch?: boolean;
 }
 
 export interface StatusBarSummary {
