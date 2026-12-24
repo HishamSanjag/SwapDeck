@@ -8,6 +8,7 @@ All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapd
 - The open Antigravity panel in VS Code moves to the new account within a few seconds and returns to your open chat. Before, it noticed a switch only when you clicked it, and then started an empty chat.
 - Google's **Before you get started** page no longer appears on every Antigravity switch. Each account shows it until you press **Continue** once; SwapDeck remembers that and never presses it for you. Your data-sharing and email choices stay with each Google account. This changes what Google's extension saved, which Google does not officially support. Turn it off with `ccswap.agyLiveSwitch`.
 - A switch shows immediately. Antigravity switches on Windows take a fraction of a second instead of several.
+- The small SwapDeck view in the Explorer has the same **Open ▾** menu and **⋯** account options as the full panel.
 - Inside the Antigravity IDE, SwapDeck explains that the IDE has its own sign-in and which account its profile is for.
 
 ## [1.1.0]

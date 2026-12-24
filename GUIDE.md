@@ -81,7 +81,7 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 
 ## 5. Opening Sessions Anywhere (`Open ▾`)
 
-Click **`Open ▾`** on any account card (or **`Open`** in the compact Explorer view) to choose where to launch:
+Click **`Open ▾`** on any account, in the full panel or the compact Explorer view, to choose where to launch. **`⋯`** next to it has the other account options.
 
 | Target | What It Does |
 | --- | --- |

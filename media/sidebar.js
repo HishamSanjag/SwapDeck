@@ -2326,7 +2326,8 @@
     return (w5.pct === 0 || w5.pct === null || w5.pct === undefined) && !hasFutureReset && !hasCountdown;
   }
 
-  function renderAccountCard(provider, account, caps, group) {
+  /** The Open button and the options menu of one account, shared by the full and the Explorer view. */
+  function accountControls(provider, account, caps) {
     const cardKey = `${provider.id}:${account.number}`;
     const isExpanded = expandedCardKey === cardKey;
     const isSessionOpen = openSessionCardKey === cardKey;
@@ -2334,90 +2335,6 @@
     const busy = Boolean(state.busyAction);
     const pCaps = provider.capabilities || {};
     const sessionOptions = getSessionOptionsFor(provider, account, caps);
-
-    const dotClass = account.active
-      ? 'ok'
-      : isAttentionAccount(account)
-        ? 'danger'
-        : account.standby
-          ? 'info'
-          : account.windowsSource === 'lastGood'
-            ? 'warn'
-            : 'ok';
-
-    const microBadges = [];
-    const resetChip = resetBalance(provider, account, caps, true);
-    if (resetChip) microBadges.push(resetChip);
-    const isAutoRunningHere = Boolean(state.autoSwitch?.running && state.autoSwitch.provider === provider.id);
-    if (isAutoRunningHere) {
-      const qItem = queueMapFor(provider.id).get(account.number);
-      if (qItem) {
-        microBadges.push(
-          el('span', {
-            class: `badge ${qItem.rank === 1 ? 'ok' : 'info'}`,
-            text: qItem.rank === 1 ? 'Next #1' : `Queue #${qItem.rank}`,
-            title: `Auto-switch priority #${qItem.rank} (${qItem.reason})`,
-          }),
-        );
-      }
-    }
-    if (account.usePlan?.state === 'use-now') {
-      microBadges.push(el('span', { class: 'badge ok', text: 'use now' }));
-    } else if (account.usePlan?.state === 'blocked') {
-      microBadges.push(el('span', { class: 'badge danger', text: 'blocked' }));
-    } else if (account.usePlan?.state === 'waiting') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'waiting' }));
-    }
-    if (account.planLabel) {
-      microBadges.push(
-        el('span', { class: `badge ${account.planExpired ? 'danger' : 'info'}`, text: account.planLabel }),
-      );
-    }
-    if (typeof account.threshold === 'number') {
-      microBadges.push(el('span', { class: 'badge', text: `limit ${account.threshold}%` }));
-    }
-    if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
-    if (account.standby) microBadges.push(el('span', { class: 'badge info', text: 'standby' }));
-    if (account.usageStatus === 'pilot_expired') {
-      microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
-    } else if (account.usageStatus === 'refresh_conflict') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
-    } else if (account.usageStatus === 'token_expired') {
-      microBadges.push(el('span', { class: 'badge info', text: 'renewing', title: 'The CLI is renewing this sign-in' }));
-    } else if (!needsLogin(account) && account.windowsSource === 'lastGood') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
-    }
-    if (account.session && account.session.state !== 'absent') {
-      microBadges.push(el('span', { class: 'badge info', text: account.session.state }));
-    }
-    if (account.spend && account.spend.used !== null && account.spend.used !== undefined) {
-      const cap = account.spend.limit ? `/${account.spend.limit}` : '';
-      microBadges.push(
-        el('span', {
-          class: `badge ${account.spend.limitReached ? 'danger' : ''}`,
-          text: `${account.spend.currency || '$'}${account.spend.used}${cap}`,
-        }),
-      );
-    }
-
-    const subParts = [];
-    if (account.alias) subParts.push(account.email);
-    const organization = organizationLabel(account);
-    if (organization) subParts.push(organization);
-    if (account.planType) subParts.push(account.planType);
-    if (account.usageError) subParts.push(`err: ${account.usageError}`);
-
-    const windowNodes =
-      account.windows && account.windows.length > 0
-        ? el(
-            'div',
-            { class: 'window-grid' },
-            account.windows.map((w) => renderCompactWindow(w, provider.id)),
-          )
-        : el('div', {
-            class: 'account-sub',
-            text: noUsageText(provider, account),
-          });
 
     const sessionActions = [];
     const rotationActions = [];
@@ -2689,6 +2606,141 @@
           ])
         : null;
 
+    const openButton =
+      sessionOptions.length > 0
+        ? el('button', {
+            class: `btn compact${isSessionOpen ? ' primary' : ' ghost'}`,
+            text: sessionOptions.length > 1 ? (isSessionOpen ? 'Open ▴' : 'Open ▾') : 'Open',
+            title:
+              sessionOptions.length > 1
+                ? 'Choose where to open a session (VS Code tab, terminal, desktop app)'
+                : sessionOptions[0].desc,
+            disabled: busy,
+            onClick: () => {
+              if (sessionOptions.length === 1) {
+                post({
+                  type: 'openSession',
+                  provider: provider.id,
+                  accountNumber: account.number,
+                  label: displayName,
+                  target: sessionOptions[0].target,
+                });
+                return;
+              }
+              expandedCardKey = null;
+              openSessionCardKey = isSessionOpen ? null : cardKey;
+              render();
+            },
+          })
+        : null;
+    const menuButton =
+      hasMenuActions
+        ? el('button', {
+            class: `btn icon-btn compact${isExpanded ? ' primary' : ' ghost'}`,
+            text: isExpanded ? '▾' : '⋯',
+            title: 'Account options (hover any option for details)',
+            onClick: () => {
+              openSessionCardKey = null;
+              expandedCardKey = isExpanded ? null : cardKey;
+              render();
+            },
+          })
+        : null;
+
+    return { openButton, menuButton, sessionStrip: sessionStripNode, actionMenu: actionMenuNode };
+  }
+
+  function renderAccountCard(provider, account, caps, group) {
+    const displayName = account.alias || account.email;
+    const busy = Boolean(state.busyAction);
+    const pCaps = provider.capabilities || {};
+
+    const dotClass = account.active
+      ? 'ok'
+      : isAttentionAccount(account)
+        ? 'danger'
+        : account.standby
+          ? 'info'
+          : account.windowsSource === 'lastGood'
+            ? 'warn'
+            : 'ok';
+
+    const microBadges = [];
+    const resetChip = resetBalance(provider, account, caps, true);
+    if (resetChip) microBadges.push(resetChip);
+    const isAutoRunningHere = Boolean(state.autoSwitch?.running && state.autoSwitch.provider === provider.id);
+    if (isAutoRunningHere) {
+      const qItem = queueMapFor(provider.id).get(account.number);
+      if (qItem) {
+        microBadges.push(
+          el('span', {
+            class: `badge ${qItem.rank === 1 ? 'ok' : 'info'}`,
+            text: qItem.rank === 1 ? 'Next #1' : `Queue #${qItem.rank}`,
+            title: `Auto-switch priority #${qItem.rank} (${qItem.reason})`,
+          }),
+        );
+      }
+    }
+    if (account.usePlan?.state === 'use-now') {
+      microBadges.push(el('span', { class: 'badge ok', text: 'use now' }));
+    } else if (account.usePlan?.state === 'blocked') {
+      microBadges.push(el('span', { class: 'badge danger', text: 'blocked' }));
+    } else if (account.usePlan?.state === 'waiting') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'waiting' }));
+    }
+    if (account.planLabel) {
+      microBadges.push(
+        el('span', { class: `badge ${account.planExpired ? 'danger' : 'info'}`, text: account.planLabel }),
+      );
+    }
+    if (typeof account.threshold === 'number') {
+      microBadges.push(el('span', { class: 'badge', text: `limit ${account.threshold}%` }));
+    }
+    if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
+    if (account.standby) microBadges.push(el('span', { class: 'badge info', text: 'standby' }));
+    if (account.usageStatus === 'pilot_expired') {
+      microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
+    } else if (account.usageStatus === 'refresh_conflict') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
+    } else if (account.usageStatus === 'token_expired') {
+      microBadges.push(el('span', { class: 'badge info', text: 'renewing', title: 'The CLI is renewing this sign-in' }));
+    } else if (!needsLogin(account) && account.windowsSource === 'lastGood') {
+      microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
+    }
+    if (account.session && account.session.state !== 'absent') {
+      microBadges.push(el('span', { class: 'badge info', text: account.session.state }));
+    }
+    if (account.spend && account.spend.used !== null && account.spend.used !== undefined) {
+      const cap = account.spend.limit ? `/${account.spend.limit}` : '';
+      microBadges.push(
+        el('span', {
+          class: `badge ${account.spend.limitReached ? 'danger' : ''}`,
+          text: `${account.spend.currency || '$'}${account.spend.used}${cap}`,
+        }),
+      );
+    }
+
+    const subParts = [];
+    if (account.alias) subParts.push(account.email);
+    const organization = organizationLabel(account);
+    if (organization) subParts.push(organization);
+    if (account.planType) subParts.push(account.planType);
+    if (account.usageError) subParts.push(`err: ${account.usageError}`);
+
+    const windowNodes =
+      account.windows && account.windows.length > 0
+        ? el(
+            'div',
+            { class: 'window-grid' },
+            account.windows.map((w) => renderCompactWindow(w, provider.id)),
+          )
+        : el('div', {
+            class: 'account-sub',
+            text: noUsageText(provider, account),
+          });
+
+    const controls = accountControls(provider, account, caps);
+
     return el(
       'div',
       {
@@ -2719,32 +2771,7 @@
                     }),
                 })
               : null,
-            sessionOptions.length > 0
-              ? el('button', {
-                  class: `btn compact${isSessionOpen ? ' primary' : ' ghost'}`,
-                  text: sessionOptions.length > 1 ? (isSessionOpen ? 'Open ▴' : 'Open ▾') : 'Open',
-                  title:
-                    sessionOptions.length > 1
-                      ? 'Choose where to open a session (VS Code tab, terminal, desktop app)'
-                      : sessionOptions[0].desc,
-                  disabled: busy,
-                  onClick: () => {
-                    if (sessionOptions.length === 1) {
-                      post({
-                        type: 'openSession',
-                        provider: provider.id,
-                        accountNumber: account.number,
-                        label: displayName,
-                        target: sessionOptions[0].target,
-                      });
-                      return;
-                    }
-                    expandedCardKey = null;
-                    openSessionCardKey = isSessionOpen ? null : cardKey;
-                    render();
-                  },
-                })
-              : null,
+            controls.openButton,
             account.active
               ? el('span', { class: 'badge active', text: 'Active' })
               : pCaps.switch && caps.switch
@@ -2762,18 +2789,7 @@
                       }),
                   })
                 : null,
-            hasMenuActions
-              ? el('button', {
-                  class: `btn icon-btn compact${isExpanded ? ' primary' : ' ghost'}`,
-                  text: isExpanded ? '▾' : '⋯',
-                  title: 'Account options (hover any option for details)',
-                  onClick: () => {
-                    openSessionCardKey = null;
-                    expandedCardKey = isExpanded ? null : cardKey;
-                    render();
-                  },
-                })
-              : null,
+            controls.menuButton,
           ]),
         ]),
         subParts.length > 0 || microBadges.length > 0
@@ -2787,8 +2803,8 @@
         loginWarning(provider, account, caps),
         windowNodes,
         usageStamp(account),
-        sessionStripNode,
-        actionMenuNode,
+        controls.sessionStrip,
+        controls.actionMenu,
       ],
     );
   }
@@ -4391,6 +4407,7 @@
       'div',
       { class: 'mini-list' },
       ordered.map((acc) => {
+        const controls = accountControls(current, acc, caps);
         const displayName = acc.alias || acc.email;
         const windows = acc.windows || [];
         const dotClass = acc.active
@@ -4488,21 +4505,7 @@
                   : null,
               ]),
               el('div', { class: 'mini-right' }, [
-                getSessionOptionsFor(current, acc, caps).length > 0
-                  ? el('button', {
-                      class: 'btn compact ghost',
-                      text: 'Open',
-                      title: 'Open session (VS Code tab, terminal, desktop app)',
-                      disabled: busy,
-                      onClick: () =>
-                        post({
-                          type: 'openSessionPicker',
-                          provider: current.id,
-                          accountNumber: acc.number,
-                          label: displayName,
-                        }),
-                    })
-                  : null,
+                controls.openButton,
                 acc.active
                   ? el('span', { class: 'badge active', text: 'Active' })
                   : current.capabilities?.switch && caps.switch
@@ -4519,11 +4522,14 @@
                           }),
                       })
                     : null,
+                controls.menuButton,
               ]),
             ]),
             loginWarning(current, acc, caps),
             windowGrid,
             usageStamp(acc),
+            controls.sessionStrip,
+            controls.actionMenu,
           ],
         );
       }),
