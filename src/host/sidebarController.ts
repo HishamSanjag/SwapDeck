@@ -1270,6 +1270,13 @@ export class SidebarController {
     };
   }
 
+  /** The running loop reads its rules only when it starts, so a changed rule needs a restart. */
+  private async applyAutoSwitchRule(key: string): Promise<void> {
+    if (!key.startsWith('autoswitch.') || !this.state.autoSwitch.running) return;
+    const resume = await this.pauseAutoSwitch();
+    resume();
+  }
+
   private discardSignInDir(dir: string): void {
     this.signInDirs.delete(dir);
     // The token first: another process may still hold some other file in the folder.
@@ -3081,6 +3088,7 @@ export class SidebarController {
       case 'setConfigDirect':
         await this.runBusyAction(`Updating ${msg.key}`, async (binary) => {
           await this.client.configSet(binary, msg.key, msg.value);
+          await this.applyAutoSwitchRule(msg.key);
           this.addNotice('success', `Saved ${msg.key}`);
           await this.loadConfig();
           if (msg.key === 'usage.resetGrants') await this.refresh();
@@ -3096,6 +3104,7 @@ export class SidebarController {
         if (!confirmed) return;
         await this.runBusyAction(`Resetting ${msg.key}`, async (binary) => {
           await this.client.configUnset(binary, msg.key);
+          await this.applyAutoSwitchRule(msg.key);
           this.addNotice('success', `Reset ${msg.key} to default.`);
           await this.loadConfig();
           if (msg.key === 'usage.resetGrants') await this.refresh();

@@ -1222,6 +1222,36 @@ test('checkAndUpgradeTool pauses running Auto-Switch during upgrade and resumes 
   controller.dispose();
 });
 
+test('a changed Auto-Switch rule restarts the running loop, which reads its rules only at the start', async () => {
+  const runner = new MockRunner();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, new MockHost(), { ...ISOLATED, platform: 'linux' });
+  await controller.refresh();
+  let starts = 0;
+  let savedAtStart = false;
+  const saved = () => runner.calls.some((c) => c.args[0] === 'config' && c.args[1] === 'set' && c.args.includes('autoswitch.threshold'));
+  const start = client.startAutoSwitchLoop.bind(client);
+  client.startAutoSwitchLoop = (...args) => {
+    starts += 1;
+    savedAtStart = saved();
+    return start(...args);
+  };
+  const change = (key: string, value: string) => controller.handleMessage({ type: 'setConfigDirect', key, value });
+
+  await change('autoswitch.threshold', '95');
+  assert.equal(starts, 0, 'it is not started when it was off');
+
+  runner.calls.length = 0;
+  await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
+  await change('usage.resetGrants', 'true');
+  assert.deepEqual([starts, runner.streamStopped], [1, 0], 'other settings leave it alone');
+  await change('autoswitch.threshold', '99');
+  assert.deepEqual([starts, runner.streamStopped, savedAtStart], [2, 1, true]);
+  assert.equal(controller.getState().autoSwitch.running, true);
+  controller.dispose();
+});
+
 test('foreground refresh(true) called during an in-flight background poll is queued and executed', async () => {
   const host = new MockHost();
   const runner = new MockRunner();

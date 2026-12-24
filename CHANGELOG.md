@@ -2,6 +2,10 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [Unreleased]
+
+- Changing an Auto-Switch rule, such as the limit, now applies to a running Auto-Switch at once. Before, it kept the old value until you turned it off and on.
+
 ## [1.2.0]
 
 - The open Codex tab follows an account switch by itself. No reload, no second window, and open chats continue. If a reply is being written, Codex switches when it ends. Every open window follows, and so does Auto-Switch. This uses a part of Codex that OpenAI does not officially support for extensions, so SwapDeck still offers **Open New Window** if it fails. Turn it off with `ccswap.codexLiveSwitch`.
