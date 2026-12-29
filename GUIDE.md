@@ -72,6 +72,10 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 - **Manual Switch:** Click **`Use`** on any card, **`Swap`** in the compact Explorer view, **`Switch Best`** in the top bar, or run `SwapDeck: Switch Account` / `SwapDeck: Switch to Best Account`.
 - **Auto-Switch Toggle:** Starts **OFF by default**. Turn it ON to monitor quota in the background and rotate before limits fill.
   - The top bar and account badges show the exact upcoming order (**`Next #1`**, **`Queue #2`**), mirrored in the **Auto → Switch Order** card.
+- **Live limits (Auto tab, Claude):** Claude can be asked for your usage only every few minutes, and several chats at once can use up a limit in that time. With live limits on, Claude Code itself tells SwapDeck the numbers after every reply. SwapDeck passes them to `ccswap`, which switches within seconds of your limit, and chats that are working carry on with the next account.
+  - It adds a small add-on, `swapdeck-live`, to Claude Code's `skills` folder. The add-on saves only the limit percentages and their reset times, on your computer. Turning live limits off removes it.
+  - Chats that were already open join after you reload VS Code.
+  - With live limits off, Auto-Switch still reacts within seconds when a chat stops at its limit. Send "continue" in that chat afterwards.
 - **Auto-Switch Rules (Auto tab):** Plain-English controls for `5-Hour Limit`, `Weekly / Model Limit`, `Pick Next Account By` (`best`, `consume-first`, `weekly-first`, `priority-consume-first`), `Check Every`, `Switch Cooldown`, `Watched Models`, and `API-Key Fallback`.
 - **Safe Testing:**
   - **Preview Decision (Safe — No Switch):** Runs `auto --once --dry-run --json` and tells you what Auto-Switch *would* do without changing your active account.

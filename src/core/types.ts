@@ -567,6 +567,8 @@ export interface SidebarState {
   checkingUsage: boolean;
   /** Null when this CLI cannot store a login from another device safely. */
   devices: DevicesState | null;
+  /** Limits read from Claude Code itself. Null when this CLI cannot use them. */
+  liveLimits: { on: boolean; lastAt: string | null } | null;
 }
 
 export type WebviewToHostMessage =
@@ -638,6 +640,7 @@ export type WebviewToHostMessage =
   | { type: 'confirmDevice'; same: boolean }
   | { type: 'removeDevice'; id: string }
   | { type: 'shareAccount'; key: string; shared: boolean }
+  | { type: 'setLiveLimits'; on: boolean }
   | { type: 'openSettings' }
   | { type: 'openOutput' };
 

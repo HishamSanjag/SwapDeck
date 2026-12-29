@@ -173,3 +173,11 @@ test('fillUntouchedAgyWindows shows limits ccswap leaves out as unused', () => {
   );
   assert.deepEqual(second.windows, [], 'no reading must not look like an unused account');
 });
+
+test('a check that another running auto-switch refused did not switch, though it exits with 0', () => {
+  const refused = parseAutoOnceOutput('{"schemaVersion":1,"error":{"type":"LockError","message":"Another Claude auto-switch is already running (process 12)."}}', '', 0, 'claude', false);
+  assert.equal(refused.outcome, 'error');
+  assert.match(refused.errorMessage ?? '', /already running/);
+  const switched = parseAutoOnceOutput('{"event":"switch","to":{"number":2}}', 'a harmless warning', 0, 'claude', false);
+  assert.deepEqual([switched.outcome, switched.errorMessage], ['switched', null]);
+});

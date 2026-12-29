@@ -2,6 +2,13 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.4.0]
+
+- **Live limits** (Auto page): Claude Code tells SwapDeck your usage after every reply, so Auto-Switch acts within seconds of your switch limit, and open chats carry on with the next account. Before, usage was checked every few minutes, because Claude refuses more frequent requests, and several chats at once could use up a limit in between. SwapDeck asks once before it turns this on. It adds a small add-on to Claude Code that saves only the limit percentages, on your computer. Needs `ccswap` 1.15.0 and a recent Claude Code.
+- Without live limits, Auto-Switch now reacts within seconds when a Claude chat stops at its limit. Before, that could take several minutes. The notice says how many chats stopped, so you know where to send "continue".
+- **Check & Switch Now** works while Auto-Switch is on. Before, `ccswap` refused the check and SwapDeck still reported a switch.
+- The Auto-Switch notice shows the number of the new account again.
+
 ## [1.3.0]
 
 - **Your Devices** (System page): use the same Claude accounts on more than one device without being signed out. Connect two devices once by comparing a code, and choose the accounts to share. When one device renews a login, SwapDeck sends it straight to the others, encrypted. If a device is signed out anyway, it gets a working login from another one. Nothing is stored online. Needs `ccswap` 1.15.0 on each device, and VS Code open there. Windows and WSL on one computer can be connected too. Codex accounts are not shared this way yet.

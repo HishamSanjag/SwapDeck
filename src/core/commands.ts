@@ -291,6 +291,11 @@ export function buildAutoLoopArgs(provider: string): string[] {
   return assertAllowedArgs([...providerPrefix(provider), 'auto', '--json']);
 }
 
+/** ccswap takes the numbers Claude Code gives its status line, and Auto-Switch then uses them. */
+export function buildStatuslineArgs(): string[] {
+  return assertAllowedArgs(['statusline']);
+}
+
 export function buildReloginArgs(target: number | string, capabilities: Pick<CliCapabilities, 'relogin'>): string[] {
   const verb = capabilities.relogin ? 'relogin' : 'login';
   return assertAllowedArgs([verb, String(target)]);

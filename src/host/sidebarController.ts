@@ -25,6 +25,20 @@ import {
 } from '../core/desktopLauncher.ts';
 import { ClaudeLoginReader, claudeStoreSignature, listClaudeRecords } from '../core/deviceAccounts.ts';
 import { DeviceSync, type DeviceLogin, type DeviceSyncOptions } from '../core/deviceSync.ts';
+import {
+  LiveLimits,
+  accountOfReading,
+  installLiveAddOn,
+  isLiveAddOnInstalled,
+  lastClaudeSwitchAt,
+  mergeReadings,
+  reachedSwitchLimit,
+  rememberLiveAddOnOffer,
+  removeLiveAddOn,
+  wasLiveAddOnOffered,
+  withLiveReading,
+} from '../core/liveLimits.ts';
+import type { LiveReading } from '../core/liveLimits.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
@@ -61,6 +75,7 @@ import type {
 import { listWslDistros } from '../core/wslTransfer.ts';
 import type { WslImportResult } from '../core/wslTransfer.ts';
 import type {
+  AutoEvent,
   AutoSwitchLiveState,
   AccountRow,
   AiToolId,
@@ -93,7 +108,21 @@ const RELOAD_BOUND: ReadonlyArray<{ id: ReloadBoundProvider; name: string }> = [
   { id: 'codex', name: 'Codex' },
 ];
 const REPAIR_WAIT_MS = 45_000;
+// ccswap ignores live numbers this long after a switch: an open chat may still report the old account.
+const LIVE_SETTLE_MS = 121_000;
+// A check that found nothing to switch to is not repeated for every reply.
+const LIVE_RETRY_MS = 60_000;
+// Reaching the limit itself is news sooner, but a check that is still under way gets its time.
+const LIVE_FULL_RETRY_MS = 15_000;
 const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
+
+/** ccswap names an account in its events as `{ number, email }`, older versions by number alone. */
+function eventAccountNumber(account: unknown): string {
+  const number = typeof account === 'object' && account !== null ? (account as { number?: unknown }).number : account;
+  return typeof number === 'number' || typeof number === 'string' ? String(number) : '?';
+}
+
+const liveKey = (account: AccountRow): string => `${account.number}:${account.email}`;
 
 /** Runs a CLI in a VS Code terminal. npm installs `.cmd`/`.ps1` shims a terminal cannot start. */
 export function terminalCommand(
@@ -233,6 +262,8 @@ export interface SidebarControllerOptions {
   /** Antigravity accounts on Windows; tests pass an in-memory one. */
   agyAccounts?: AgyAccounts | null;
   deviceSync?: DeviceSyncOptions;
+  /** How often to look for new limits from Claude Code. */
+  liveTickMs?: number;
 }
 
 export class SidebarController {
@@ -278,6 +309,14 @@ export class SidebarController {
   private agyActiveEmail: string | null = null;
   private readonly claudeLogins: ClaudeLoginReader;
   private readonly devices: DeviceSync;
+  private readonly live: LiveLimits;
+  private readonly liveReadings = new Map<string, LiveReading>();
+  /** Chats that hit the limit since the last switch. */
+  private readonly stoppedChats = new Set<string>();
+  private liveCheck: { running: Promise<void> | null; readingAt: number; at: number; full: boolean } = { running: null, readingAt: 0, at: 0, full: false };
+  private liveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What made Auto-Switch look again, for the notice after it switched. */
+  private liveReason: { text: string; at: number } | null = null;
   /** Claude accounts the CLI reported as signed out, and when that check began. */
   private claudeRefused = { at: 0, numbers: new Set<number>() };
   private autoSwitchStopping: Promise<void> = Promise.resolve();
@@ -372,9 +411,16 @@ export class SidebarController {
       agyIde: host.getAgyIde(),
       checkingUsage: false,
       devices: null,
+      liveLimits: null,
     };
     this.claudeLogins = new ClaudeLoginReader(client, this.storeEnv);
     this.devices = this.createDeviceSync(options?.deviceSync);
+    this.live = new LiveLimits(
+      this.storeEnv,
+      () => this.autoSwitchesClaude,
+      (reading) => this.onLiveReading(reading),
+      options?.liveTickMs,
+    );
   }
 
   private createDeviceSync(options?: DeviceSyncOptions): DeviceSync {
@@ -413,6 +459,158 @@ export class SidebarController {
   private get devicesSupported(): boolean {
     const report = this.state.compatibility;
     return Boolean(report?.binary.kind === 'ccswap' && report.capabilities.exportImport && !report.losesRenewedLogins);
+  }
+
+  private get autoSwitchesClaude(): boolean {
+    return this.state.autoSwitch.running && this.state.autoSwitch.provider === 'claude';
+  }
+
+  /** ccswap takes live numbers since 1.15.0, the version that also keeps renewed logins. */
+  private get liveLimitsSupported(): boolean {
+    const report = this.state.compatibility;
+    return Boolean(report?.binary.kind === 'ccswap' && report.capabilities.auto && !report.losesRenewedLogins);
+  }
+
+  private startLiveLimits(): void {
+    if (!this.liveLimitsSupported) {
+      this.live.stop();
+      this.state = { ...this.state, liveLimits: null };
+      return;
+    }
+    if (!this.state.liveLimits) {
+      const on = isLiveAddOnInstalled(this.storeEnv);
+      // An add-on from an older SwapDeck is brought up to date.
+      if (on) this.cleanUp(() => installLiveAddOn(this.storeEnv));
+      this.state = { ...this.state, liveLimits: { on, lastAt: null } };
+    }
+    this.live.start();
+  }
+
+  private setLiveLimits(on: boolean): void {
+    if (!this.liveLimitsSupported) return;
+    try {
+      if (on) installLiveAddOn(this.storeEnv);
+      else removeLiveAddOn(this.storeEnv);
+      this.state = { ...this.state, liveLimits: { on, lastAt: null } };
+      this.addNotice(
+        on ? 'success' : 'info',
+        on
+          ? 'Live limits are on for new Claude chats. Reload VS Code to include the ones that are open.'
+          : 'Live limits are off. Chats that are already open stop reporting when you close them.',
+      );
+    } catch (err) {
+      this.addNotice('error', `Live limits could not be changed: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+    }
+    this.pushState();
+  }
+
+  /** Asked once, because it adds a file to Claude Code's own folder. */
+  private async offerLiveLimits(): Promise<void> {
+    if (!this.state.liveLimits || this.state.liveLimits.on || wasLiveAddOnOffered(this.storeEnv)) return;
+    this.cleanUp(() => rememberLiveAddOnOffer(this.storeEnv));
+    const yes = await this.host.confirmModal(
+      'Switch before Claude stops?',
+      'Claude can only be asked for your usage every few minutes, so several chats at once may hit the limit before SwapDeck notices. With live limits, Claude Code tells SwapDeck the numbers after every reply.\n\nThis adds a small add-on to Claude Code. It saves only the limit percentages, on this computer. You can turn it off on the Auto page.',
+      'Turn On',
+    );
+    if (yes) this.setLiveLimits(true);
+  }
+
+  private withLive(providers: ListSnapshot['providers']): ListSnapshot['providers'] {
+    const now = Date.now();
+    return providers.map((p) =>
+      p.id === 'claude' ? { ...p, accounts: p.accounts.map((a) => withLiveReading(a, this.liveReadings.get(liveKey(a)), now)) } : p,
+    );
+  }
+
+  private onLiveReading(reading: LiveReading): void {
+    const account = accountOfReading(reading, this.allProviders.find((p) => p.id === 'claude')?.accounts ?? []);
+    if (!account) return;
+    const key = liveKey(account);
+    this.liveReadings.set(key, mergeReadings(this.liveReadings.get(key), reading));
+    if (reading.stoppedChat) {
+      if (account.active) this.stoppedChats.add(reading.stoppedChat);
+    } else if (this.state.liveLimits) {
+      this.state = { ...this.state, liveLimits: { ...this.state.liveLimits, lastAt: new Date(reading.at).toISOString() } };
+    }
+    this.allProviders = this.withLive(this.allProviders);
+    this.applyProviders(this.state.enabledProviders);
+    this.updateStatusBar();
+    this.pushState();
+    this.switchOnLiveLimit();
+  }
+
+  /**
+   * Lets ccswap decide now instead of at its next look. The running loop would get there too,
+   * but Claude answers its usage requests only every few minutes.
+   */
+  private switchOnLiveLimit(): void {
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.liveTimer = null;
+    const binary = this.binary;
+    const account = this.allProviders.find((p) => p.id === 'claude')?.accounts.find((a) => a.active);
+    const reading = account && this.liveReadings.get(liveKey(account));
+    if (!binary || !account || !reading || !this.autoSwitchesClaude || this.liveCheck.running) return;
+    // Also when ccswap has read a newer number meanwhile: its loop may not look at it for a minute.
+    const reached = reading.at > this.liveCheck.readingAt ? reachedSwitchLimit(account, this.state.config?.entries ?? []) : null;
+    if (!reached) return;
+    const full = reached.pct >= 100;
+    const wait = Math.max(
+      lastClaudeSwitchAt(this.storeEnv) + LIVE_SETTLE_MS - Date.now(),
+      this.liveCheck.at + (full && !this.liveCheck.full ? LIVE_FULL_RETRY_MS : LIVE_RETRY_MS) - Date.now(),
+      this.state.busyAction ? 1_000 : 0,
+    );
+    if (wait > 0) {
+      this.liveTimer = setTimeout(() => this.switchOnLiveLimit(), wait);
+      this.liveTimer.unref?.();
+      return;
+    }
+    this.liveCheck = { running: null, readingAt: reading.at, at: Date.now(), full };
+    this.liveCheck.running = this.checkLiveLimit(binary, account, reading, reached)
+      .catch((err) => this.host.log('error', `[live] ${redactSecrets(err instanceof Error ? err.message : String(err))}`))
+      .then(() => {
+        this.liveCheck.running = null;
+        this.switchOnLiveLimit();
+      });
+  }
+
+  /** A loop that starts looks at the accounts at once. A single check is refused while the loop runs. */
+  private async checkLiveLimit(
+    binary: DetectedBinary,
+    account: AccountRow,
+    reading: LiveReading,
+    reached: { id: string; pct: number },
+  ): Promise<void> {
+    this.host.log('info', `[live] #${account.number} is at ${reached.pct}% (${reached.id}). Auto-Switch checks now.`);
+    const lastSwitch = lastClaudeSwitchAt(this.storeEnv);
+    await this.client.reportClaudeUsage(binary, reading.windows);
+    // Turned off, or the loop or another window was faster.
+    if (!this.autoSwitchesClaude || lastClaudeSwitchAt(this.storeEnv) !== lastSwitch) return;
+    this.liveReason = {
+      text: `#${account.number} reached ${Math.floor(reached.pct)}% of its ${reached.id === '5h' ? '5-hour' : 'weekly'} limit`,
+      at: Date.now(),
+    };
+    this.endAutoSwitchProcess();
+    await this.autoSwitchStopping;
+    // Turned off or paused meanwhile.
+    if (this.autoSwitchesClaude && !this.autoSwitchHandle) this.startAutoSwitchProcess(binary, 'claude');
+  }
+
+  private announceAutoSwitch(provider: string, event: AutoEvent): void {
+    const to = eventAccountNumber(event.to);
+    const stopped = provider === 'claude' ? this.stoppedChats.size : 0;
+    // A later switch has a reason of its own.
+    const why = provider === 'claude' && this.liveReason && Date.now() - this.liveReason.at < LIVE_RETRY_MS ? this.liveReason.text : null;
+    this.liveReason = null;
+    this.stoppedChats.clear();
+    this.addNotice(
+      'success',
+      [
+        why ? `${why}. Auto-Switch moved to #${to}.` : `Auto-switched ${provider} to #${to}${event.reason ? ` (${event.reason})` : ''}.`,
+        ...(stopped > 0 ? [`${stopped === 1 ? 'One chat' : `${stopped} chats`} had stopped already. Send "continue" there.`] : []),
+      ].join(' '),
+      stopped > 0 ? { quiet: false } : undefined,
+    );
   }
 
   private showDevices(): void {
@@ -525,13 +723,15 @@ export class SidebarController {
   dispose(): Promise<void> {
     this.stopPolling();
     this.devices.dispose();
+    this.live.stop();
+    if (this.liveTimer) clearTimeout(this.liveTimer);
     this.stopAutoSwitchProcess(false);
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
     this.closeAgySignIn();
     return this.autoSwitchStopping;
   }
 
-  private stopAutoSwitchProcess(updateMessage: boolean): void {
+  private endAutoSwitchProcess(): void {
     if (this.autoSwitchHandle) {
       const handle = this.autoSwitchHandle;
       this.autoSwitchHandle = null;
@@ -546,6 +746,10 @@ export class SidebarController {
         this.autoSwitchStopping = Promise.resolve(handle.exited);
       }
     }
+  }
+
+  private stopAutoSwitchProcess(updateMessage: boolean): void {
+    this.endAutoSwitchProcess();
     if (this.state.autoSwitch.running || updateMessage) {
       this.state = {
         ...this.state,
@@ -576,7 +780,7 @@ export class SidebarController {
     };
   }
 
-  private toggleAutoSwitch(provider: string, enabled: boolean): void {
+  private toggleAutoSwitch(provider: string, enabled: boolean, quiet = false): void {
     if (!enabled) {
       this.stopAutoSwitchProcess(true);
       this.recomputeAutoQueue();
@@ -597,6 +801,28 @@ export class SidebarController {
     }
 
     this.stopAutoSwitchProcess(false);
+    this.state = {
+      ...this.state,
+      autoSwitch: {
+        running: true,
+        provider,
+        startedAt: new Date().toISOString(),
+        lastEvent: null,
+        lastMessage: 'Monitoring quota...',
+        pid: null,
+      },
+    };
+    if (!this.startAutoSwitchProcess(binary, provider)) return;
+    if (!quiet) this.addNotice('success', `Auto-switch enabled for ${provider}.`);
+    this.recomputeAutoQueue();
+    this.updateStatusBar();
+    this.pushState();
+    if (!this.state.config && this.state.compatibility?.capabilities.config) {
+      void this.loadConfig();
+    }
+  }
+
+  private startAutoSwitchProcess(binary: DetectedBinary, provider: string): boolean {
     try {
       const handle = this.client.startAutoSwitchLoop(binary, provider, {
         onEvent: (event) => {
@@ -609,10 +835,7 @@ export class SidebarController {
             },
           };
           if (event.event === 'switch') {
-            this.addNotice(
-              'success',
-              `Auto-switched ${provider} to #${event.to ?? '?'}${event.reason ? ` (${event.reason})` : ''}.`,
-            );
+            this.announceAutoSwitch(provider, event);
             void this.refresh();
           } else if (event.event === 'all-exhausted') {
             this.addNotice('warning', `Auto-switch: all ${provider} accounts exhausted.`);
@@ -655,28 +878,15 @@ export class SidebarController {
         },
       });
       this.autoSwitchHandle = handle;
-      this.state = {
-        ...this.state,
-        autoSwitch: {
-          running: true,
-          provider,
-          startedAt: new Date().toISOString(),
-          lastEvent: null,
-          lastMessage: 'Monitoring quota...',
-          pid: handle.pid,
-        },
-      };
-      this.addNotice('success', `Auto-switch enabled for ${provider}.`);
-      this.recomputeAutoQueue();
-      this.updateStatusBar();
-      this.pushState();
-      if (!this.state.config && this.state.compatibility?.capabilities.config) {
-        void this.loadConfig();
-      }
+      this.state = { ...this.state, autoSwitch: { ...this.state.autoSwitch, pid: handle.pid } };
+      return true;
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
+      this.state = { ...this.state, autoSwitch: { ...this.state.autoSwitch, running: false, pid: null, lastMessage: message } };
       this.addNotice('error', `Failed to start auto-switch: ${message}`);
+      this.updateStatusBar();
       this.pushState();
+      return false;
     }
   }
 
@@ -1074,10 +1284,11 @@ export class SidebarController {
         lastRefreshedAt: new Date().toISOString(),
       };
       if (!usageOnly) this.state = { ...this.state, sessionLaunchers: this.computeSessionLaunchers() };
-      this.allProviders = snapshot.providers;
+      this.allProviders = this.withLive(snapshot.providers);
       this.claudeRefused = { at: listedAt, numbers: new Set(signedOut) };
       this.state = { ...this.state, devices: this.devicesSupported ? this.devices.view() : null };
       if (this.devicesSupported) this.devices.start();
+      this.startLiveLimits();
       this.applyProviders(this.state.enabledProviders);
       this.updateIdeReload();
       this.keepAgyChat();
@@ -1399,9 +1610,9 @@ export class SidebarController {
   private async pauseAutoSwitch(): Promise<() => void> {
     const provider = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
     if (provider) this.stopAutoSwitchProcess(false);
-    await Promise.all([this.autoSwitchStopping, this.activeRefreshPromise, this.agyUsageRun]);
+    await Promise.all([this.autoSwitchStopping, this.liveCheck.running, this.activeRefreshPromise, this.agyUsageRun]);
     return () => {
-      if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true);
+      if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true, true);
     };
   }
 
@@ -1429,7 +1640,7 @@ export class SidebarController {
     try {
       remove();
     } catch (err) {
-      this.host.log('warn', `Could not remove temporary sign-in files: ${err instanceof Error ? err.message : String(err)}`);
+      this.host.log('warn', `Could not update a file of SwapDeck: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -2694,6 +2905,7 @@ export class SidebarController {
 
       case 'toggleAutoSwitch':
         this.toggleAutoSwitch(msg.provider, msg.enabled);
+        if (this.autoSwitchesClaude) await this.offerLiveLimits();
         return;
 
       case 'switchAccount': {
@@ -3089,7 +3301,9 @@ export class SidebarController {
         await this.runBusyAction(
           `${msg.dryRun ? 'Dry run' : 'Running'} auto-switch (${msg.provider})`,
           async (binary) => {
-            const result = await this.client.runAutoOnce(binary, msg.provider, msg.dryRun);
+            // ccswap refuses a real check while its loop runs.
+            const resumeAutoSwitch = msg.dryRun ? null : await this.pauseAutoSwitch();
+            const result = await this.client.runAutoOnce(binary, msg.provider, msg.dryRun).finally(() => resumeAutoSwitch?.());
             this.state = { ...this.state, lastAutoResult: result };
             const sev =
               result.outcome === 'switched'
@@ -3564,6 +3778,10 @@ export class SidebarController {
 
       case 'shareAccount':
         this.devices.setShared(msg.key, msg.shared === true);
+        return;
+
+      case 'setLiveLimits':
+        this.setLiveLimits(msg.on === true);
         return;
 
       case 'openSettings':

@@ -875,7 +875,12 @@ export function parseAutoOnceOutput(
     outcome = 'error';
   }
 
-  const errEnvelope = outcome === 'error' ? parseErrorEnvelope(stdout, stderr) : null;
+  let errEnvelope = outcome === 'error' ? parseErrorEnvelope(stdout, stderr) : null;
+  if (outcome === 'switched' && !events.some((e) => e.event === 'switch')) {
+    // It also exits with 0 when another auto-switch is running, and then it did nothing.
+    errEnvelope = parseErrorEnvelope(stdout, '');
+    if (errEnvelope) outcome = 'error';
+  }
   return {
     provider,
     dryRun,

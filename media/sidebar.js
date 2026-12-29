@@ -3614,6 +3614,41 @@
     return svg;
   }
 
+  /** Claude Code can report its own limits, which are newer than any check SwapDeck may make. */
+  function renderLiveLimits() {
+    const live = state.liveLimits;
+    if (!live) return null;
+    const age = live.lastAt ? Date.now() - Date.parse(live.lastAt) : null;
+    return el('div', { class: 'live-limits' }, [
+      el('div', { class: 'autoswitch-left' }, [
+        el('button', {
+          class: 'switch',
+          role: 'switch',
+          'aria-checked': live.on ? 'true' : 'false',
+          'aria-label': 'Live limits',
+          onClick: () => post({ type: 'setLiveLimits', on: !live.on }),
+        }),
+        el('div', { class: 'autoswitch-meta' }, [
+          el('span', { class: 'account-name', text: 'Live limits' }),
+          el('span', {
+            class: 'autoswitch-sub',
+            text: !live.on
+              ? 'Off · checks every few minutes'
+              : age === null
+                ? 'On · waiting for the next Claude reply'
+                : `On · last reply ${age < 60_000 ? 'just now' : `${Math.round(age / 60_000)} min ago`}`,
+          }),
+        ]),
+      ]),
+      el('div', {
+        class: 'account-sub wrap',
+        text: live.on
+          ? 'Claude Code tells SwapDeck your usage after every reply. Chats that were open before you turned this on join after you reload VS Code.'
+          : 'Several chats at once can use up a limit between two checks. Turn this on and Claude Code tells SwapDeck your usage after every reply. It adds a small add-on to Claude Code that saves only the percentages, on this computer.',
+      }),
+    ]);
+  }
+
   function renderAutoTab() {
     if (state.binaryMissing) return renderBinaryMissing();
     const caps = state.compatibility?.capabilities || {};
@@ -3666,6 +3701,7 @@
         class: 'account-sub wrap',
         text: 'Watches your active account in the background and switches automatically before hitting a rate limit.',
       }),
+      provider === 'claude' ? renderLiveLimits() : null,
     ]);
 
     // 1b. Live Switch Order / Next-Up Queue
@@ -3782,7 +3818,7 @@
               ...(auto.events || []).slice(0, 3).map((ev) =>
                 el('div', {
                   class: 'account-sub wrap',
-                  text: `${ev.event}: ${ev.reason || ev.message || (ev.to ? `-> #${ev.to}` : ev.ts || 'ok')}`,
+                  text: `${ev.event}: ${ev.reason || ev.message || (ev.to ? `-> #${ev.to.number ?? ev.to}` : ev.ts || 'ok')}`,
                 }),
               ),
             ]),

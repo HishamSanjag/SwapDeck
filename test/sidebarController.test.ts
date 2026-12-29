@@ -2067,3 +2067,102 @@ test('devices can be connected only with a ccswap that keeps renewed logins', as
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('Auto-Switch acts at once on the limits Claude Code reports', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-livectl-'));
+  const store = { platform: 'linux' as const, homeDir: home, env: {} };
+  const inHours = (hours: number) => new Date(Date.now() + hours * 3600_000).toISOString();
+  const account = (number: number, active: boolean, pct: number, reset: number) => ({
+    number, email: `a${number}@x.dev`, active, usageStatus: 'ok', usageFetchedAt: inHours(-0.05),
+    usage: { fiveHour: { pct, resetsAt: inHours(reset) }, sevenDay: { pct: 20, resetsAt: inHours(reset * 20) } },
+  });
+  const runner = new MockRunner();
+  runner.nextUpgradeVersion = 'ccswap 1.15.0';
+  const run = runner.run.bind(runner);
+  runner.run = async (bin, args, options) => {
+    const answer = (stdout: string): CliExecResult => ({ exitCode: 0, stdout, stderr: '', timedOut: false });
+    if (args[0] === '--help') return answer(HELP_V1_10_CCSWAP);
+    const res = await run(bin, args, options);
+    if (args[0] === 'list') return answer(JSON.stringify({ schemaVersion: 1, activeAccountNumber: 1, accounts: [account(1, true, 80, 1), account(2, false, 5, 3)] }));
+    if (args[0] === 'config') return answer(JSON.stringify({ schemaVersion: 1, settings: [{ key: 'autoswitch.threshold', value: 98, isSet: true }] }));
+    return res;
+  };
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const host = new MockHost();
+  const controller = new SidebarController(client, host, {
+    platform: 'linux', storeEnv: store, liveTickMs: 10,
+    deviceSync: { bind: '127.0.0.1', broadcast: false, ports: [], pairPorts: [], name: 'Desk' },
+  });
+  const addOn = join(home, '.claude', 'skills', 'swapdeck-live', 'hooks', 'register.ts');
+  const until = async (what: string, ready: () => boolean) => {
+    for (let i = 0; i < 300 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(ready(), what);
+  };
+  const toggle = (enabled: boolean) => controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled });
+  try {
+    await controller.refresh();
+    assert.deepEqual(controller.getState().liveLimits, { on: false, lastAt: null });
+
+    host.confirmResult = false;
+    await toggle(true);
+    assert.equal(host.confirmCalls.length, 1);
+    assert.equal(existsSync(addOn), false);
+    await toggle(false);
+    host.confirmResult = true;
+    await toggle(true);
+    assert.equal(host.confirmCalls.length, 1, 'it asks only once');
+    await controller.handleMessage({ type: 'setLiveLimits', on: true });
+    assert.equal(existsSync(addOn), true);
+
+    const dir = /const FOLDER = "(.+)"/.exec(readFileSync(addOn, 'utf8'))![1];
+    let at = Date.now();
+    const report = (pct: number, reset = 1) =>
+      writeFileSync(join(dir, `chat-${(at += 1)}.json`), JSON.stringify({ at, limits: [{ kind: 'five_hour', percentUsed: pct, resetsAt: inHours(reset) }] }));
+    const shown = (number: number) => controller.getState().snapshot?.providers[0].accounts.find((a) => a.number === number)?.windows[0].pct;
+    const fed = () => runner.calls.filter((c) => c.args[0] === 'statusline').map((c) => JSON.parse(c.stdin ?? '{}'));
+
+    report(97);
+    await until('the number is shown', () => shown(1) === 97);
+    report(99, 3);
+    await until('a number of the other account goes to that one', () => shown(2) === 99);
+    assert.deepEqual([fed().length, runner.streamStopped], [0, 1], 'nothing to do yet');
+
+    report(98);
+    await until('the loop starts again', () => runner.streamStopped === 2 && fed().length === 2);
+    assert.deepEqual(fed().map((line) => line.rate_limits.five_hour.used_percentage), [0, 98]);
+    assert.equal(fed()[0].session_id, fed()[1].session_id);
+    await until('Auto-Switch stays on', () => controller.getState().autoSwitch.running);
+    runner.streamCallbacks?.onStdoutLine(JSON.stringify({ event: 'switch', from: { number: 1 }, to: { number: 2, email: 'a2@x.dev' }, trigger: 'proactive' }));
+    assert.match(controller.getState().notices[0].message, /^#1 reached 98% of its 5-hour limit\. Auto-Switch moved to #2\.$/);
+
+    report(98.5);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(fed().length, 2, 'one check is enough for a while');
+    report(100);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(fed().length, 2, 'and gets its time even when the limit itself is reached');
+
+    await toggle(false);
+    await controller.handleMessage({ type: 'setLiveLimits', on: false });
+    assert.equal(existsSync(addOn), false);
+  } finally {
+    await controller.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a real check pauses the running loop, because ccswap refuses it otherwise', async () => {
+  const runner = new MockRunner();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, new MockHost(), ISOLATED);
+  await controller.refresh();
+  await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
+  await controller.handleMessage({ type: 'runAutoOnce', provider: 'claude', dryRun: true });
+  assert.equal(runner.streamStopped, 0, 'a preview runs beside it');
+  await controller.handleMessage({ type: 'runAutoOnce', provider: 'claude', dryRun: false });
+  assert.equal(runner.streamStopped, 1);
+  assert.equal(controller.getState().autoSwitch.running, true);
+  await controller.dispose();
+});

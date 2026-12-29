@@ -37,6 +37,7 @@ import {
   buildStandbyArgs,
   buildStatusArgs,
   buildSwitchArgs,
+  buildStatuslineArgs,
   buildThresholdArgs,
   buildToggleDisableArgs,
   buildTokensArgs,
@@ -60,6 +61,7 @@ import {
   parseTokensOutput,
   parseUnclaimedOutput,
 } from './parser.ts';
+import type { LiveReading, LiveWindow } from './liveLimits.ts';
 import { redactSecrets } from './redactor.ts';
 import type { SessionBundle, SessionStoreEnv } from './sessionTransfer.ts';
 import { importBundleIntoWsl, type WslImportResult } from './wslTransfer.ts';
@@ -499,6 +501,24 @@ export class CcswapClient {
       };
     }
     return parseAutoOnceOutput(res.stdout, res.stderr, res.exitCode, provider, dryRun);
+  }
+
+  /**
+   * Hands ccswap the limits Claude Code just reported for the account in use, which costs no
+   * request to Claude. ccswap takes a chat's first numbers only as a starting point, so a
+   * made-up first line goes ahead of the real one.
+   */
+  async reportClaudeUsage(binary: DetectedBinary, windows: LiveReading['windows']): Promise<void> {
+    const line = (pct: (value: number) => number): string => {
+      const limit = (w: LiveWindow | undefined): unknown =>
+        w && { used_percentage: pct(w.pct), ...(w.resetsAt ? { resets_at: Date.parse(w.resetsAt) / 1000 } : {}) };
+      return JSON.stringify({ session_id: chat, rate_limits: { five_hour: limit(windows['5h']), seven_day: limit(windows['7d']) } });
+    };
+    const chat = `swapdeck-${Date.now()}`;
+    for (const stdinText of [line(() => 0), line((value) => value)]) {
+      const res = await this.runner.run(binary.path, buildStatuslineArgs(), { stdinText });
+      if (res.exitCode !== 0) throw new Error('ccswap did not take the live usage.');
+    }
   }
 
   startAutoSwitchLoop(
