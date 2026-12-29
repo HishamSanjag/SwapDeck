@@ -73,7 +73,7 @@ const pictures = {
 const dir = mkdtempSync(join(tmpdir(), 'swapdeck-pictures-'));
 const url = (path) => pathToFileURL(join(root, path)).href;
 for (const [name, { _mode = 'full', _click = '', ...over }] of Object.entries(pages)) {
-  const scripts = ['icons', 'whats-new', 'sidebar'].map((file) => `<script src="${url(`media/${file}.js`)}"></script>`).join('');
+  const scripts = ['icons', 'whats-new', 'settings-text', 'sidebar'].map((file) => `<script src="${url(`media/${file}.js`)}"></script>`).join('');
   writeFileSync(join(dir, `${name}.html`), `<!DOCTYPE html><html style='${THEME};background:var(--vscode-sideBar-background)'><meta charset="utf8"><link rel="stylesheet" href="${url('media/sidebar.css')}">
 <style>body { overflow: hidden }</style><body class="vscode-dark" data-mode="${_mode}" data-icon="${url('resources/icon.png')}"><div id="app"></div>
 <script>window.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });</script>${scripts}

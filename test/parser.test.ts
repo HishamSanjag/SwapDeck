@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   UnsupportedSchemaError,
   parseAutoOnceOutput,
+  parseUnclaimedOutput,
   parseConfigListOutput,
   parseDesktopWindowsOutput,
   parseHistoryOutput,
@@ -180,4 +181,18 @@ test('a check that another running auto-switch refused did not switch, though it
   assert.match(refused.errorMessage ?? '', /already running/);
   const switched = parseAutoOnceOutput('{"event":"switch","to":{"number":2}}', 'a harmless warning', 0, 'claude', false);
   assert.deepEqual([switched.outcome, switched.errorMessage], ['switched', null]);
+});
+
+test('set-aside sign-ins say when they were kept, for which account, and whether they are needed', () => {
+  const entries = parseUnclaimedOutput(
+    '20261006T102044-a44b4bbb8ef6-495095  slot unmanaged  displaced-live-login\n' +
+      '20261201T080000-b1  slot 6  consume-gate-persist-failed\n20261201T080000-b2  slot 7  consume-gate-slot-removed\n' +
+      'old-entry  slot ?  orphaned (no manifest row)\nNo unclaimed credential entries\n',
+  );
+  assert.deepEqual(entries.map((e) => [e.slot, e.reason, e.savedAt, e.needed]), [
+    [undefined, 'displaced-live-login', '2026-10-06T10:20:44Z', false],
+    [6, 'consume-gate-persist-failed', '2026-12-01T08:00:00Z', true],
+    [7, 'consume-gate-slot-removed', '2026-12-01T08:00:00Z', false],
+    [undefined, 'orphaned (no manifest row)', null, false],
+  ]);
 });

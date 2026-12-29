@@ -320,11 +320,15 @@ export interface TrackedTerminalInstance {
   startedAt: string;
 }
 
+/** A Claude sign-in that ccswap set aside instead of throwing it away. */
 export interface UnclaimedEntry {
   id: string;
-  slot?: number | string;
-  reason?: string;
-  rawLine: string;
+  /** The saved account it belongs to, if ccswap knows. */
+  slot?: number;
+  reason: string;
+  savedAt: string | null;
+  /** Deleting it could sign that account out. */
+  needed: boolean;
 }
 
 export interface CliCapabilities {

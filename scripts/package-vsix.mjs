@@ -122,6 +122,7 @@ function main() {
     'media/sidebar.js',
     'media/icons.js',
     'media/whats-new.js',
+    'media/settings-text.js',
     'resources/ccswap-icon.svg',
   ];
   for (const rel of requiredFiles) {

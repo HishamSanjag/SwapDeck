@@ -69,6 +69,7 @@ with zipfile.ZipFile(vsix_path, 'r') as zf:
     'extension/media/sidebar.js',
     'extension/media/icons.js',
     'extension/media/whats-new.js',
+    'extension/media/settings-text.js',
     'extension/resources/ccswap-icon.svg',
     'extension/resources/icon.png',
     'extension/COMPATIBILITY.md',

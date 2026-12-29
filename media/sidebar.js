@@ -668,37 +668,7 @@
     return order.map((id) => byId[id]).filter((g) => g && g.items.length > 0);
   }
 
-  const CONFIG_DESCRIPTIONS = {
-    'autoswitch.threshold': 'Switch accounts when usage reaches this percentage (40–99.9%).',
-    'autoswitch.weeklyThreshold': 'Set a separate threshold for weekly and per-model limits.',
-    'autoswitch.threshold5h': 'Override switch-away % for the 5h session window.',
-    'autoswitch.threshold7d': 'Override switch-away % for the 7d/weekly window.',
-    'autoswitch.intervalSeconds': 'Check usage at least 15 seconds apart.',
-    'autoswitch.cooldownSeconds': 'Wait this long before switching again.',
-    'autoswitch.hysteresisPct': 'Only switch if the next account has at least this much more free quota.',
-    'autoswitch.strategy': 'Choose which available account to use next.',
-    'autoswitch.includeApiKeyAccounts': 'Allow switching onto pay-per-token API-key accounts.',
-    'autoswitch.unhealthyTicks': 'How many failed checks in a row before temporarily skipping an account.',
-    'autoswitch.model': 'Also switch when these model weekly limits fill (e.g. Fable, all).',
-    'autoswitch.modelThresholds': 'Per-model switch thresholds (e.g. Fable=40,Opus=60).',
-    'autoswitch.windows': 'Which windows trigger switching: both, 5h, or 7d.',
-    'claude.mod': 'Use the ccswap plugin in Claude Code.',
-    'claude.statusline': 'Show ccswap in Claude Code. Turn off to restore your previous status line.',
-    'autoswitch.refreshAheadMinutes': 'Refresh your Claude login before it expires. Reset to turn this off.',
-    'autoswitch.warmupFiveHour': 'Start idle 5-hour windows with a small Haiku request. This uses quota.',
-    'autoswitch.codexWarmup': 'Start idle 5-hour windows with a small Codex request. This uses quota.',
-    'claude.disableAccountDialog': 'Continue without a prompt. The new account may receive context from the open chat.',
-    'ui.theme': 'Terminal dashboard color theme (auto follows terminal background).',
-    'ui.orgTag': 'Show [org] tag beside accounts when emails overlap.',
-    'run.shareHistory': 'Share one chat history across accounts launched with run.',
-    'updates.check': 'Check PyPI once daily for newer CLI releases.',
-    'usage.headerProbe': 'Send a tiny 1-token Haiku message to check usage on setup-token accounts.',
-    'usage.fableProbe': 'Also check Fable weekly limits with a 1-token message (needs Header Probe on).',
-    'usage.resetGrants': 'Check all eligible Claude accounts for free resets and expiry dates up to once every 6 hours. Requires Claude Code. Never spends a reset.',
-    'usage.requestLog': 'Save a basic log line for each usage check (helpful for troubleshooting rate limits).',
-    'history.enabled': 'Record local quota history snapshots for projections.',
-    'history.retentionDays': 'Days to keep local usage history files.',
-  };
+  const settingText = window.swapdeckSettings.settings;
 
   const STRATEGY_LABELS = {
     best: 'Most quota left',
@@ -4220,32 +4190,10 @@
   const configDrafts = new Map();
   const expandedSettings = new Set();
   let modifiedOnly = false;
-  const sections = {
-    providers: 'Visible providers', quota: 'Quota display', autoswitch: 'Auto-switch',
-    claude: 'Claude Code', usage: 'Usage tracking', run: 'Sessions', history: 'Usage history',
-    ui: 'Terminal display', guard: 'Spending guard', notify: 'Notifications',
-    credentials: 'Credentials', updates: 'CLI updates', telemetry: 'Telemetry',
-    menubar: 'Menu bar', burn: 'Quota burn',
-  };
+  const groupText = window.swapdeckSettings.groups;
   const sectionIcons = {
     providers: 'accounts', quota: 'eye', autoswitch: 'swap', claude: 'star', usage: 'gauge', run: 'terminal', history: 'chart', ui: 'palette',
     guard: 'shield', notify: 'bell', credentials: 'key', updates: 'load', telemetry: 'live', menubar: 'window', burn: 'flame',
-  };
-  const names = {
-    'claude.disableAccountDialog': 'Continue chats after switching',
-    'claude.statusline': 'Claude Code status line',
-    'claude.mod': 'Claude Code plugin',
-    'usage.resetGrants': 'Track Claude limit resets',
-    'autoswitch.threshold': 'Usage threshold',
-    'autoswitch.weeklyThreshold': 'Weekly limit',
-    'autoswitch.intervalSeconds': 'Check every',
-    'autoswitch.cooldownSeconds': 'Switch cooldown',
-    'autoswitch.strategy': 'Next account',
-    'autoswitch.includeApiKeyAccounts': 'Include API key accounts',
-    'autoswitch.warmupFiveHour': 'Warm up Claude sessions',
-    'autoswitch.codexWarmup': 'Warm up Codex sessions',
-    'ui.mask': 'Hide emails and organizations',
-    'ui.orgTag': 'Organization tags',
   };
   const choices = {
     'autoswitch.strategy': Object.keys(STRATEGY_LABELS), 'autoswitch.windows': ['both', '5h', '7d'],
@@ -4253,7 +4201,7 @@
     'ui.quotaDisplay': ['used', 'remaining'], 'ui.quotaLabels': ['none', 'used', 'left', 'both'],
     'ui.view': ['combined', ...Object.keys(providerNames)], 'credentials.backend': ['auto', 'file'],
     'menubar.style': ['popover', 'classic'], 'menubar.titleProvider': ['auto', ...Object.keys(providerNames)],
-    'menubar.titlePct': ['off', '5h', '7d', 'both'],
+    'menubar.titlePct': ['off', '5h', '7d', 'both'], 'menubar.background': ['translucent', 'solid'],
   };
   const ranges = {
     'autoswitch.threshold': [40, 99.9, '%'], 'autoswitch.weeklyThreshold': [50, 99.9, '%'],
@@ -4261,10 +4209,18 @@
     'autoswitch.codexThreshold': [1, 99.9, '%'], 'autoswitch.hysteresisPct': [0, 50, '%'],
     'autoswitch.intervalSeconds': [15, 3600, 'sec'], 'autoswitch.cooldownSeconds': [0, 86400, 'sec'],
     'autoswitch.unhealthyTicks': [1, 100], 'autoswitch.refreshAheadMinutes': [10, 240, 'min'],
+    'usage.wasteWarningHours': [1, 168, 'hours'], 'usage.wasteWarningPct': [1, 100, '%'],
+    'run.reservePercent5h': [0, 50, '%'], 'run.reservePercent7d': [0, 50, '%'],
+    'history.retentionDays': [1, 3650, 'days'], 'guard.blockThreshold': [50, 100, '%'], 'guard.port': [1024, 65535],
+    'notify.spendStepUsd': [0.01, 10000], 'menubar.refreshInterval': [15, 3600, 'sec'],
+    'burn.minUnusedPct': [5, 95, '%'], 'burn.minUrgencyGain': [0, 100, '%'],
+    'burn.minHoldSeconds': [0, 86400, 'sec'], 'burn.manualOverrideCooldownSeconds': [0, 604800, 'sec'],
   };
+  const wholeNumbers = new Set(['autoswitch.unhealthyTicks', 'usage.wasteWarningHours', 'usage.wasteWarningPct', 'history.retentionDays', 'guard.port',
+    'menubar.refreshInterval', 'burn.minHoldSeconds', 'burn.manualOverrideCooldownSeconds']);
   function settingName(key) {
     const name = key.slice(key.indexOf('.') + 1).replace(/([a-z])([A-Z])/g, (_, a, b) => a + ' ' + b.toLowerCase());
-    return names[key] || name.charAt(0).toUpperCase() + name.slice(1);
+    return settingText[key]?.[0] || name.charAt(0).toUpperCase() + name.slice(1);
   }
   function isOn(entry) {
     return /^true$/i.test(entry.displayValue);
@@ -4338,7 +4294,7 @@
     const original = entry.value === null ? '' : displayValue;
     const input = el('input', {
       ...attrs, class: 'input', type: numeric ? 'number' : 'text', min, max, required: true,
-      step: key === 'autoswitch.unhealthyTicks' ? 1 : 'any',
+      step: wholeNumbers.has(key) ? 1 : 'any',
       value: configDrafts.get(key) ?? original, placeholder: 'Default',
       onInput: () => {
         if (input.value === original) configDrafts.delete(key);
@@ -4364,14 +4320,15 @@
   }
   function renderSettingRow(entry) {
     const { key, isSet } = entry;
-    const hint = CONFIG_DESCRIPTIONS[key];
+    // A newer ccswap may have settings that SwapDeck does not know yet.
+    const hint = settingText[key]?.[1] || `A setting of ccswap (${key}). SwapDeck has no description for it yet.`;
     return el('div', { class: 'setting-row', title: key }, [
       el('div', { class: 'setting-line' }, [
         el('label', { for: 'setting-' + key }, [settingName(key), recommendedKeys.has(key) && recommendedTag()]),
         isSet && resetSetting(key),
         settingControl(entry),
       ]),
-      hint && el('div', { class: 'setting-hint', text: hint }),
+      el('div', { class: 'setting-hint', text: hint }),
     ]);
   }
 
@@ -4399,25 +4356,29 @@
     function update() {
       const words = configFilter.trim().toLowerCase().split(/\s+/);
       const matches = text => words.every(word => text.toLowerCase().includes(word));
-      const groups = new Map(Object.keys(sections).map(group => [group, []]));
+      const groups = new Map(Object.keys(groupText).map(group => [group, []]));
       const nodes = [];
       for (const entry of cfg?.entries || []) {
         const { key, group } = entry;
         if (modifiedOnly && !entry.isSet) continue;
+        if (group === 'menubar' && state.platform !== 'darwin') continue;
         if (!providerEnabled('claude') && (key === 'usage.resetGrants' || group === 'claude' || key === 'autoswitch.warmupFiveHour' || key === 'autoswitch.refreshAheadMinutes')) continue;
         if (!providerEnabled('codex') && /[.]codex/i.test(key)) continue;
         if (!providerEnabled('agy') && /[.]antigravity/i.test(key)) continue;
         const recommended = recommendedKeys.has(key);
         const tags = recommended ? 'recommended important Claude Code' : '';
-        if (!matches([key, settingName(key), sections[group], CONFIG_DESCRIPTIONS[key], tags].join(' '))) continue;
+        if (!matches([key, settingName(key), groupText[group]?.[0], settingText[key]?.[1], tags].join(' '))) continue;
         if (!groups.has(group)) groups.set(group, []);
         if (recommended) groups.get(group).unshift(entry);
         else groups.get(group).push(entry);
       }
       function section(id, summary, build) {
         const details = el('details', { class: 'setting-group', open: Boolean(configFilter.trim()) || modifiedOnly || expandedSettings.has(id) }, [
-          el('summary', { icon: sectionIcons[id] || 'sliders' }, [el('strong', { text: sections[id] || settingName(id) }),
-            groups.get(id)?.some(entry => recommendedKeys.has(entry.key)) && recommendedTag(),
+          el('summary', { icon: sectionIcons[id] || 'sliders' }, [
+            el('span', { class: 'summary-text' }, [
+              el('span', { class: 'summary-title' }, [el('strong', { text: groupText[id]?.[0] || settingName(id) }), groups.get(id)?.some(entry => recommendedKeys.has(entry.key)) && recommendedTag()]),
+              groupText[id] && el('span', { class: 'summary-hint', text: groupText[id][1] }),
+            ]),
             el('span', { class: 'summary-note', text: summary })]),
         ]);
         const populate = () => {
@@ -4661,17 +4622,33 @@
     const unclaimedCard =
       state.unclaimed && state.unclaimed.length > 0
         ? el('div', { class: 'card' }, [
-            el('div', { class: 'account-name', text: 'Leftover Backup Logins' }),
-            ...state.unclaimed.map((u) =>
-              el('div', { class: 'kv-row' }, [
-                el('span', { class: 'kv-key', text: u.rawLine }),
-                el('button', {
-                  class: 'btn danger compact',
-                  text: 'Delete',
-                  onClick: () => post({ type: 'purgeUnclaimed', id: u.id }),
-                }),
-              ]),
-            ),
+            el('div', { class: 'account-name', text: 'Set-aside sign-ins' }),
+            el('div', { class: 'account-sub wrap', text: 'ccswap keeps a copy instead of throwing a Claude sign-in away.' }),
+            ...state.unclaimed.map((u) => {
+              const date = u.savedAt ? new Date(u.savedAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '';
+              return el('div', { class: 'kv-row' }, [
+                el('div', {}, [
+                  el('div', { text: `${u.slot ? `Account #${u.slot}` : 'A sign-in that was not saved'}${date ? `, ${date}` : ''}` }),
+                  el('div', {
+                    class: 'account-sub wrap',
+                    text: u.needed
+                      ? 'Keep it. It is the newest sign-in of this account, and ccswap puts it in place by itself.'
+                      : u.reason === 'displaced-live-login'
+                        ? 'It was replaced when you switched accounts. You can delete it if all your accounts work.'
+                        : `Kept by ccswap (${u.reason.replaceAll('-', ' ')}). You can delete it if all your accounts work.`,
+                  }),
+                ]),
+                el('div', { class: 'toolbar-group' }, [
+                  el('button', {
+                    class: `btn compact ${u.needed ? 'ghost' : 'danger'}`,
+                    icon: 'trash',
+                    text: 'Delete',
+                    disabled: Boolean(state.busyAction),
+                    onClick: () => post({ type: 'purgeUnclaimed', id: u.id }),
+                  }),
+                ]),
+              ]);
+            }),
           ])
         : null;
 

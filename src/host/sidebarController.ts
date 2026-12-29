@@ -3533,15 +3533,18 @@ export class SidebarController {
         return;
 
       case 'purgeUnclaimed': {
+        const entry = this.state.unclaimed.find((u) => u.id === msg.id);
         const confirmed = await this.host.confirmModal(
-          `Delete leftover backup login "${msg.id}"?`,
-          'Permanently deletes this old backup login entry. This cannot be undone.',
-          'Delete Entry',
+          'Delete this set-aside sign-in?',
+          entry?.needed
+            ? `It is the newest sign-in of account #${entry.slot ?? '?'}, and ccswap still tries to put it in place. Without it, that account may need a new sign-in. This cannot be undone.`
+            : 'Your saved accounts stay as they are. This cannot be undone.',
+          'Delete',
         );
         if (!confirmed) return;
-        await this.runBusyAction(`Dropping unclaimed ${msg.id}`, async (binary) => {
+        await this.runBusyAction('Deleting the set-aside sign-in', async (binary) => {
           await this.client.purgeUnclaimed(binary, msg.id);
-          this.addNotice('success', `Dropped unclaimed entry ${msg.id}.`);
+          this.addNotice('success', 'Deleted the set-aside sign-in.');
           await this.loadDiagnostics();
         });
         return;

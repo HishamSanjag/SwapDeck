@@ -9,6 +9,9 @@ All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapd
 - **What's new:** after an update, one line in the panel leads to a page with the main changes of every version since the one you had, even if you skipped some. Open it any time with the star in the header or `SwapDeck: What's New`.
 - **All** shows more: both limits of each account in use, your other accounts with a button to use or sign in to them, and each tool's Auto-Switch.
 - **Tags explain themselves:** point at a tag, a limit or a group to read what it means, and when a full account is ready again. Unclear words are gone: *stale* is now **Old reading**, *conflict* is **Sign-in conflict**.
+- **Settings** explains every setting and every group in plain words. Before, 45 of 75 settings had no description. Settings for the Mac menu bar show only on a Mac.
+- Set-aside sign-ins (System page) say what they are, and whether you can delete them. The text no longer runs past the edge and hides the **Delete** button.
+- The reset timeline fits narrow side bars again.
 - **About** at the end of the System page: who made SwapDeck, and links to the source, to report a problem and to rate it. The line at the bottom of each page leads there.
 - **New look:** a new logo, one set of icons, larger text, calmer account cards, and tabs like those of VS Code. **Config** is now called **Settings**. The panel follows light, dark and high-contrast themes.
 - An account change made in one window shows in the others at once.

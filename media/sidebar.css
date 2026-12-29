@@ -1391,7 +1391,7 @@ progress.quota-bar.exhausted::-webkit-progress-bar {
   border-bottom: 1px solid var(--border);
 }
 
-.kv-row > :first-child {
+.kv-row > * {
   min-width: 0;
 }
 
@@ -2224,7 +2224,7 @@ body[data-mode='wizard'] #app {
 
 .rt-grid {
   display: grid;
-  grid-template-columns: max-content minmax(86px, 1.4fr) minmax(58px, 1fr) max-content;
+  grid-template-columns: max-content minmax(48px, 1.4fr) minmax(36px, 1fr) max-content;
   column-gap: 8px;
   row-gap: 2px;
   align-items: center;
@@ -2234,7 +2234,7 @@ body[data-mode='wizard'] #app {
 .rt-row {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 56px minmax(86px, 1.4fr) minmax(58px, 1fr) 48px;
+  grid-template-columns: 56px minmax(48px, 1.4fr) minmax(36px, 1fr) 48px;
   column-gap: 8px;
   align-items: center;
 }
@@ -2396,9 +2396,9 @@ body[data-mode='wizard'] #app {
   font-weight: 600;
 }
 
-@media (max-width: 210px) {
+@media (max-width: 275px) {
   .rt-grid {
-    grid-template-columns: max-content minmax(68px, 1fr) minmax(50px, 1fr);
+    grid-template-columns: max-content minmax(40px, 1fr) minmax(36px, 1fr);
   }
   .rt-axis-row .rt-axis-spacer:last-child,
   .rt-pct {
@@ -2870,3 +2870,10 @@ a.badge[data-tip], button.badge[data-tip] { cursor: pointer; }
 .about-head .logo { width: 40px; height: 40px; border-radius: 10px; }
 .about-head > div { min-width: 0; }
 a.action-chip { text-decoration: none; }
+
+/* Groups of settings say what they are about */
+.summary-text { display: flex; flex-direction: column; min-width: 0; }
+.summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.summary-hint { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.setting-group summary > .icon { flex: none; }
+.setting-group summary .summary-note { flex: none; }

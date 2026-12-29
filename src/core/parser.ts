@@ -901,12 +901,16 @@ export function parseUnclaimedOutput(stdout: string): UnclaimedEntry[] {
     }
     const idMatch = /^([a-zA-Z0-9._:-]{4,})\s+(.*)$/.exec(clean);
     if (idMatch) {
-      const slotMatch = /slot\s+(\d+)/i.exec(idMatch[2]);
+      const [, slot, reason] = /^slot\s+(\S+)\s+(.+)$/i.exec(idMatch[2]) ?? [null, '', idMatch[2]];
+      // The id begins with the time in UTC, as in 20261006T102044.
+      const at = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)/.exec(idMatch[1]);
       entries.push({
         id: idMatch[1],
-        slot: slotMatch ? Number.parseInt(slotMatch[1], 10) : undefined,
-        reason: idMatch[2].trim(),
-        rawLine: clean,
+        slot: /^\d+$/.test(slot) ? Number(slot) : undefined,
+        reason: reason.trim(),
+        savedAt: at ? `${at[1]}-${at[2]}-${at[3]}T${at[4]}:${at[5]}:${at[6]}Z` : null,
+        // The newest sign-in of a saved account, which ccswap has yet to put in place.
+        needed: /^consume-gate-(?!slot-removed)/.test(reason.trim()),
       });
     }
   }

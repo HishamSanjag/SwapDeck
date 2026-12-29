@@ -14,9 +14,10 @@ interface News {
 interface PanelGlobals {
   swapdeckNews: News[];
   swapdeckIcon: { names: string[] };
+  swapdeckSettings: { groups: Record<string, string[]>; settings: Record<string, string[]> };
 }
 const panel = {} as PanelGlobals;
-for (const file of ['media/icons.js', 'media/whats-new.js']) new Function('window', 'document', read(file))(panel, {});
+for (const file of ['media/icons.js', 'media/whats-new.js', 'media/settings-text.js']) new Function('window', 'document', read(file))(panel, {});
 
 test('every release tells users what is new, in the panel, the changelog and the README', () => {
   const news = panel.swapdeckNews;
@@ -30,6 +31,20 @@ test('every release tells users what is new, in the panel, the changelog and the
     assert.ok(item.title && item.text.length < 190, `keep it short: ${item.title}`);
     assert.ok(item.tab === undefined || ['accounts', 'auto', 'config', 'system'].includes(item.tab), item.title);
   }
+});
+
+test('every setting of ccswap has a name and says what it does', () => {
+  const { groups, settings } = panel.swapdeckSettings;
+  // From `ccswap config list`. Add new ones here when a newer ccswap is checked.
+  const known = read('test/fixtures/config-keys-v1.15.txt').split(/\s+/).filter(Boolean);
+  assert.equal(known.length, 75);
+  assert.deepEqual(known.filter((key) => !settings[key]), []);
+  assert.deepEqual(known.filter((key) => !groups[key.split('.')[0]]), []);
+  for (const [key, [name, text]] of [...Object.entries(settings), ...Object.entries(groups)]) {
+    assert.ok(name && text && /[.]$/.test(text) && text.length < 150, `${key} needs one or two short sentences`);
+  }
+  const names = Object.keys(settings).map((key) => `${key.split('.')[0]}: ${settings[key][0]}`);
+  assert.equal(new Set(names).size, names.length, 'no two settings of a group share a name');
 });
 
 test('every icon that the panel uses exists', () => {
