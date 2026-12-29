@@ -898,6 +898,77 @@ test('exportSessionsFlow saves verified encrypted bundle and removes moved accou
   }
 });
 
+test('"Use on both" saves a second sign-in and never the one used here', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swapdeck-both-'));
+  const account = (number: number, email: string) => ({
+    number,
+    email,
+    organizationUuid: `org-${number}`,
+    credentials: { claudeAiOauth: { accessToken: 'used-here', refreshToken: `used-here-${number}` } },
+    config: {},
+  });
+  const calls: string[][] = [];
+  const runner: CliRunner = {
+    async run(_bin, args) {
+      calls.push(args);
+      const stdout =
+        args[0] === '--version' ? 'ccswap 1.15.0'
+        : args[0] === '--help' ? HELP_V1_10_CCSWAP
+        : args[0] === 'list' ? v19List
+        : args[0] === 'export' ? JSON.stringify({ version: 1, activeAccountNumber: 1, accounts: [account(1, 'one@x.dev'), account(2, 'two@x.dev')] })
+        : 'ok';
+      return { exitCode: 0, stdout, stderr: '', timedOut: false };
+    },
+  };
+  const host = new MockHost();
+  const client = new CcswapClient({ runner, platform: 'win32' });
+  client.discover = () => ({ path: 'ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  client.inspectAiTools = () => [{ id: 'claude', path: 'claude' }] as ReturnType<CcswapClient['inspectAiTools']>;
+  const controller = new SidebarController(client, host, { platform: 'win32', storeEnv: { platform: 'win32', homeDir: dir, env: {} } });
+  const folders: string[] = [];
+  // Which account the person picks in the browser each time; null closes the terminal.
+  let picks: Array<string | null> = [];
+  host.runInTerminal = (title, _command, _args, onClosed, env) => {
+    const folder = env?.CLAUDE_CONFIG_DIR ?? '';
+    folders.push(folder);
+    const email = picks.shift();
+    if (email) {
+      const number = email.startsWith('one') ? 1 : 2;
+      writeFileSync(join(folder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'n', refreshToken: `new-${number}` } }));
+      writeFileSync(join(folder, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: `org-${number}` } }));
+    }
+    setImmediate(() => onClosed?.(email ? 0 : undefined));
+    return title;
+  };
+  const save = async (name: string, choices: string[], browser: Array<string | null>) => {
+    host.pickedSaveFile = join(dir, name);
+    host.quickPickQueue = ['copy', 'plain', ...choices];
+    picks = browser;
+    await controller.exportSessionsFlow({ provider: 'claude' });
+    const text = existsSync(host.pickedSaveFile) ? readFileSync(host.pickedSaveFile, 'utf8') : '';
+    assert.equal(text.includes('used-here'), false, 'the sign-in used here stays here');
+    return text ? (JSON.parse(text) as { accounts: Array<{ credentials: { claudeAiOauth: { refreshToken: string } } }> }).accounts.map((a) => a.credentials.claudeAiOauth.refreshToken) : null;
+  };
+  try {
+    await controller.refresh();
+    assert.deepEqual(await save('ok.json', [], ['one@x.dev', 'two@x.dev']), ['new-1', 'new-2']);
+    assert.deepEqual(await save('retry.json', ['retry', 'skip'], ['two@x.dev', 'one@x.dev', null]), ['new-1'], 'wrong account, retried; second one left out');
+    host.pickQuickItem = async () => undefined;
+    const stopped = host.pickQuickItem;
+    let step = 0;
+    host.pickQuickItem = async () => (step++ < 2 ? ['copy', 'plain'][step - 1] : stopped.call(host, [], ''));
+    host.pickedSaveFile = join(dir, 'stopped.json');
+    picks = [null];
+    await controller.exportSessionsFlow({ provider: 'claude' });
+    assert.equal(existsSync(join(dir, 'stopped.json')), false, 'nothing is saved after stopping');
+    assert.ok(folders.length === 6 && folders.every((folder) => folder && !existsSync(folder)), 'no sign-in is left behind');
+    assert.equal(calls.some((args) => args[0] === 'remove'), false);
+  } finally {
+    controller.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('importSessionsFlow decrypts bundle, imports Claude via stdin, force-activates, writes Codex + onboarding', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'swapdeck-ctrl-import-'));
   try {
