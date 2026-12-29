@@ -2675,7 +2675,8 @@
         ),
       );
     }
-    if (canWarmupAccount(provider, account, caps)) {
+    // A window that is running cannot be started again; that would only use quota.
+    if (canWarmupAccount(provider, account, caps) && (isFiveHourWindowIdle(provider, account) || !account.windows?.length)) {
       sessionActions.push(
         actionChip(
           'Warm up 5h Window',

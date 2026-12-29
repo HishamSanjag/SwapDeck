@@ -1820,7 +1820,9 @@ test('a window reload returns to the AI tool that was open', async () => {
   }
 });
 
-test('a warm-up shows its timer at once and gives way to the next real reading', async () => {
+test('a warm-up shows its timer at once and gives way to the next real reading', async (t) => {
+  const started = Date.UTC(2026, 11, 29, 22, 52, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: started });
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
   const row = {
     number: 4,
@@ -1834,7 +1836,16 @@ test('a warm-up shows its timer at once and gives way to the next real reading',
     await s.controller.refresh();
     assert.equal(five()?.countdown, null);
     await s.controller.handleMessage({ type: 'warmupAccount', provider: 'claude', accountNumber: 4, label: 'idle' });
-    assert.match(five()?.countdown ?? '', /^~(5h 0m|4h 59m)$/);
+    // Claude counts from the last full ten minutes, so the estimate already shows the real time.
+    const left = () => Math.floor((Math.floor(started / 600_000) * 600_000 + 18_000_000 - Date.now()) / 60_000);
+    const estimate = () => `~${Math.floor(left() / 60)}h ${left() % 60}m`;
+    assert.equal(five()?.countdown, estimate());
+    assert.equal(Date.parse(five()?.resetsAt ?? '') % 600_000, 0);
+
+    const resetsAt = five()?.resetsAt;
+    t.mock.timers.tick(9 * 60_000);
+    await s.controller.handleMessage({ type: 'warmupAccount', provider: 'claude', accountNumber: 4, label: 'idle' });
+    assert.equal(five()?.resetsAt, resetsAt, 'a second warm-up does not push the timer back');
 
     row.usageFetchedAt = at(1_000);
     row.windows[0] = { id: '5h', label: '5h', pct: 1, resetsAt: at(17_000_000), countdown: '4h 43m' };

@@ -2,6 +2,11 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.4.1]
+
+- The timer after **Warm up** is right from the start. Claude counts a 5-hour window from the last full ten minutes, so the estimate was up to ten minutes too long and then jumped.
+- Warming up an account again no longer pushes its timer back, and **Warm up** is not offered while the window is already running.
+
 ## [1.4.0]
 
 - **Auto-Switch for each tool:** the Auto page lists your tools, each with its own switch, and Claude Code and Codex can both be on. Before, turning it on for one turned it off for the other without saying so. **All** marks the tools that switch by themselves.

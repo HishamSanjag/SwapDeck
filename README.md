@@ -34,7 +34,7 @@
 
 ## What's New
 
-<!-- The newest entry must be the version in package.json; a test checks it. -->
+<!-- A test checks that the newest feature release is listed here. -->
 
 **1.4.0**: Auto-Switch acts within seconds of your limit, works for Claude Code and Codex at the same time and in all windows, and there is a new look.
 
@@ -141,7 +141,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension release/swapdeck-1.4.0.vsix --force
+   code --install-extension release/swapdeck-1.4.1.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)

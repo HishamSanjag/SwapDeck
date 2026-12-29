@@ -183,15 +183,18 @@ function isLongerThanFiveHours(window: QuotaWindow, account: AccountRow): boolea
 const FIVE_HOURS_MS = 5 * 60 * 60_000;
 // Long enough for the CLI's slowest check of an account that is not in use.
 const WARMUP_ESTIMATE_MS = 20 * 60_000;
+/** Claude starts a 5-hour window on a full ten minutes: one opened at 1:52 began at 1:50. */
+const CLAUDE_WINDOW_STEP_MS = 10 * 60_000;
 
 /**
  * The CLI re-reads idle accounts only every ten minutes or so. Until it does, shows the
  * timer a warm-up just started as an estimate instead of the reading from before it.
  */
-export function showWarmedUpWindow(account: AccountRow, warmedAt: number | undefined, now: number): AccountRow {
+export function showWarmedUpWindow(account: AccountRow, warmedAt: number | undefined, now: number, stepMs = 1): AccountRow {
   const readAt = Date.parse(account.usageFetchedAt ?? account.lastGoodFetchedAt ?? '');
   if (warmedAt === undefined || readAt > warmedAt || now - warmedAt > WARMUP_ESTIMATE_MS) return account;
-  const minutes = Math.max(0, Math.floor((warmedAt + FIVE_HOURS_MS - now) / 60_000));
+  const resetsAt = Math.floor(warmedAt / stepMs) * stepMs + FIVE_HOURS_MS;
+  const minutes = Math.max(0, Math.floor((resetsAt - now) / 60_000));
   return {
     ...account,
     windows: account.windows.map((w) =>
@@ -199,7 +202,7 @@ export function showWarmedUpWindow(account: AccountRow, warmedAt: number | undef
         ? {
             ...w,
             elapsed: false,
-            resetsAt: new Date(warmedAt + FIVE_HOURS_MS).toISOString(),
+            resetsAt: new Date(resetsAt).toISOString(),
             countdown: `~${Math.floor(minutes / 60)}h ${minutes % 60}m`,
           }
         : w,
@@ -1432,6 +1435,7 @@ export class SidebarController {
           { ...row, windows: row.windows.map((w) => settleElapsedWindow(w, now)) },
           this.warmedAt.get(`${provider.id}:${row.email}`),
           now,
+          provider.id === 'claude' ? CLAUDE_WINDOW_STEP_MS : undefined,
         );
         if (provider.id === 'codex' && account.usageStatus === 'unavailable' && this.codexDeadLogins.has(account.number)) {
           return { ...account, usageStatus: 'relogin_required' };
@@ -3218,7 +3222,9 @@ export class SidebarController {
               const warmed = this.allProviders
                 .find((p) => p.id === msg.provider)
                 ?.accounts.find((a) => a.number === msg.accountNumber);
-              if (warmed) this.warmedAt.set(`${msg.provider}:${warmed.email}`, Date.now());
+              const key = warmed && `${msg.provider}:${warmed.email}`;
+              // A second warm-up does not start the running window again.
+              if (key && !(Date.now() - (this.warmedAt.get(key) ?? 0) < WARMUP_ESTIMATE_MS)) this.warmedAt.set(key, Date.now());
               if (msg.provider === 'codex') {
                 step('Fetching updated Codex usage...');
                 try {

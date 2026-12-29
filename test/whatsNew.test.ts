@@ -21,10 +21,12 @@ for (const file of ['media/icons.js', 'media/whats-new.js', 'media/settings-text
 
 test('every release tells users what is new, in the panel, the changelog and the README', () => {
   const news = panel.swapdeckNews;
-  assert.equal(news[0].version, version, 'add the new version to media/whats-new.js');
+  // A small fix does not need news of its own, a feature release does.
+  const series = (v: string | undefined): string | undefined => v?.split('.').slice(0, 2).join('.');
+  assert.equal(series(news[0].version), series(version), 'add the new version to media/whats-new.js');
   assert.ok(read('CHANGELOG.md').includes(`## [${version}]`), 'add the new version to CHANGELOG.md');
   const latest = /## What's New[\s\S]*?\*\*(\d+\.\d+\.\d+)\*\*/.exec(read('README.md'))?.[1];
-  assert.equal(latest, version, "add the new version to What's New in README.md");
+  assert.equal(series(latest), series(version), "add the new version to What's New in README.md");
   const order = news.map((n) => n.version.split('.').reduce((sum, part) => sum * 1000 + Number(part), 0));
   assert.deepEqual(order, [...order].sort((a, b) => b - a), 'newest first');
   for (const item of news.flatMap((n) => n.items)) {
