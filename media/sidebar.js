@@ -44,7 +44,8 @@
   let resetTimelineCollapsed = false;
   /** The tool that Check now is about. */
   let checkProviderId = null;
-  let showDevicesNext = false;
+  /** The card on the System page to scroll to once it is drawn. */
+  let showNext = '';
 
   function post(msg) {
     vscode.postMessage(msg);
@@ -2352,7 +2353,7 @@
             icon: 'devices',
             onClick: () => {
               addDrawerOpen = false;
-              showDevicesNext = true;
+              showNext = 'devices-card';
               post({ type: 'selectTab', tab: 'system' });
             },
           },
@@ -4462,6 +4463,37 @@
   }
 
 
+  function renderAboutCard() {
+    const link = (icon, text, href) => el('a', { class: 'action-chip', icon, text, href });
+    return el('div', { class: 'card', id: 'about-card' }, [
+      el('div', { class: 'about-head' }, [
+        logoUri ? el('img', { class: 'logo', src: logoUri, alt: '' }) : null,
+        el('div', {}, [
+          el('div', { class: 'account-name', text: `SwapDeck ${state.extensionVersion || ''}` }),
+          el('div', { class: 'account-sub wrap' }, [
+            'Made by ',
+            el('a', { class: 'link', href: 'https://www.hishamsanjag.com/', text: 'Hisham Sanjag' }),
+            ', AI engineer and software developer in Jordan.',
+          ]),
+        ]),
+      ]),
+      el('div', { class: 'action-grid' }, [
+        link('external', 'Website', 'https://www.hishamsanjag.com/'),
+        link('book', 'Source on GitHub', 'https://github.com/HishamSanjag/SwapDeck'),
+        link('alert', 'Report a problem', 'https://github.com/HishamSanjag/SwapDeck/issues'),
+        link('star', 'Rate SwapDeck', 'https://marketplace.visualstudio.com/items?itemName=hishamsanjag.swapdeck&ssr=false#review-details'),
+        el('button', { class: 'action-chip', icon: 'news', text: 'What’s new', onClick: openNews }),
+      ]),
+      el('div', { class: 'account-sub wrap' }, [
+        'Free and open source under the MIT License. Thanks to ',
+        el('a', { class: 'link', href: 'https://github.com/errhythm/ccswap', text: 'ccswap' }),
+        ' by Ehsanur Rahman Rhythm and ',
+        el('a', { class: 'link', href: 'https://github.com/realiti4/claude-swap', text: 'claude-swap' }),
+        ' by Onur Cetinkol, which do the switching.',
+      ]),
+    ]);
+  }
+
   function renderSystemTab() {
     const compat = state.compatibility;
     const plan = state.updatePlan;
@@ -4643,7 +4675,7 @@
           ])
         : null;
 
-    return el('div', { class: 'account-list' }, [versionCard, renderDevicesCard(), transferCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
+    return el('div', { class: 'account-list' }, [versionCard, renderDevicesCard(), transferCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard, renderAboutCard()]);
   }
 
   function renderCompactExplorerView() {
@@ -4901,12 +4933,19 @@
               ? renderNewsTab()
               : renderSystemTab();
 
-    const footer = state.lastRefreshedAt
-      ? el('div', {
-          class: 'footer-meta',
-          text: `Checked at ${new Date(state.lastRefreshedAt).toLocaleTimeString([], { timeStyle: 'short' })}`,
-        })
-      : null;
+    const footer = el('div', { class: 'footer-meta' }, [
+      state.lastRefreshedAt ? `Checked at ${new Date(state.lastRefreshedAt).toLocaleTimeString([], { timeStyle: 'short' })}` : null,
+      el('button', {
+        class: 'link',
+        text: 'SwapDeck by Hisham Sanjag',
+        title: 'About SwapDeck',
+        onClick: () => {
+          showNext = 'about-card';
+          if (state.activeTab === 'system') render();
+          else post({ type: 'selectTab', tab: 'system' });
+        },
+      }),
+    ]);
 
     const nodes =
       state.binaryMissing || stayInSidebarWizard
@@ -4915,9 +4954,9 @@
     for (const node of nodes) {
       if (node) root.appendChild(node);
     }
-    if (showDevicesNext && state.activeTab === 'system') {
-      showDevicesNext = false;
-      document.getElementById('devices-card')?.scrollIntoView({ block: 'start' });
+    if (showNext && state.activeTab === 'system') {
+      document.getElementById(showNext)?.scrollIntoView({ block: 'start' });
+      showNext = '';
     }
     if (restore) {
       const target = document.getElementById(restore.id);

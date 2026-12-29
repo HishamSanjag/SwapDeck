@@ -1713,11 +1713,17 @@ progress.quota-bar.exhausted::-webkit-progress-bar {
 }
 
 .footer-meta {
-  font-size: 11px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 12px;
+  padding-top: 4px;
   color: var(--muted);
-  text-align: center;
-  padding-top: 2px;
+  font-size: 11px;
 }
+.footer-meta .link, .account-sub .link { display: inline; font-size: inherit; }
+.footer-meta .link { color: inherit; }
+.footer-meta .link:hover { color: var(--fg); }
 
 .mono {
   font-family: var(--vscode-editor-font-family, monospace);
@@ -2858,3 +2864,9 @@ body[data-mode='compact'] .provider-pill { padding: 2px 7px; }
 }
 [data-tip].badge { cursor: help; }
 a.badge[data-tip], button.badge[data-tip] { cursor: pointer; }
+
+/* About */
+.about-head { display: flex; align-items: center; gap: 10px; }
+.about-head .logo { width: 40px; height: 40px; border-radius: 10px; }
+.about-head > div { min-width: 0; }
+a.action-chip { text-decoration: none; }
