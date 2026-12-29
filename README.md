@@ -96,7 +96,7 @@ Built to work seamlessly with both upstream projects:
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.2.0` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
+- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.2.1` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |

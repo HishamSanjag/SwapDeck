@@ -3740,7 +3740,7 @@ export class SidebarController {
           {
             label: '$(copy) Keep a Copy on Both Machines',
             description: 'Stays on this PC too',
-            detail: 'Claude and Codex logins work on one machine only: a few hours later one of the two is signed out. Sign in again on one of them to keep both.',
+            detail: 'Both machines would share one sign-in, and one of them is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],
@@ -4015,7 +4015,7 @@ export class SidebarController {
             ? 'Any matching accounts will be updated with the newer login and signed in right away.'
             : 'Accounts already on this machine will be skipped; only new accounts will be added.',
           ...(bundle.providers.claude || bundle.providers.codex
-            ? ['', 'Load this file on one machine only. If another machine still uses these Claude or Codex accounts, sign in again on one of them, or one is signed out within hours.']
+            ? ['', 'If another machine still uses the sign-ins in this file, one of the two is signed out later. To use an account on both, press Re-authenticate on this one after loading. Accounts you signed in to separately on each machine are not affected.']
             : []),
         ].join('\n'),
         'Load Accounts',
@@ -4203,7 +4203,7 @@ export class SidebarController {
           {
             label: `$(copy) Copy to "${targetDistro}" (Keep on Windows Too)`,
             description: 'Stays on Windows as well',
-            detail: 'Claude and Codex logins work on one side only: a few hours later Windows or WSL is signed out. Sign in again on one of them to keep both.',
+            detail: 'Windows and WSL would share one sign-in, and one is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],
