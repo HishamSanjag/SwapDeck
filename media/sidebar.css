@@ -1849,6 +1849,17 @@ body[data-mode='wizard'] #app {
   flex-shrink: 0;
 }
 
+.mini-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mini-foot .warmup-btn {
+  margin-left: auto;
+}
+
 .mini-quota {
   font-size: 10px;
   font-family: var(--vscode-editor-font-family, monospace);

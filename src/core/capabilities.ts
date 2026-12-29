@@ -7,7 +7,7 @@ import type {
   DetectedBinary,
   ProviderCapabilities,
 } from './types.ts';
-import { classifyCompatibilityTier, compatibilityTierLabel, parseVersionOutput } from './version.ts';
+import { classifyCompatibilityTier, compatibilityTierLabel, losesRenewedLogins, parseVersionOutput } from './version.ts';
 
 function hasWord(text: string, token: string): boolean {
   const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -203,7 +203,7 @@ export function buildCompatibilityGaps(
       severity: 'warning',
       title: 'Newer CLI version (unverified)',
       detail:
-        'This version is newer than the tested 1.8–1.11 range. Compatibility with unknown future releases is not guaranteed; new additive JSON fields are ignored safely, and new schema versions fail loudly.',
+        'This version is newer than the tested 1.8–1.15 range. Compatibility with unknown future releases is not guaranteed; new additive JSON fields are ignored safely, and new schema versions fail loudly.',
     });
   }
 
@@ -245,7 +245,7 @@ export async function probeCapabilities(
   }
   if (tier === 'forward-unverified') {
     notices.push(
-      `Version ${versionRaw} is newer than tested versions (1.8–1.11). Run compatibility checks after upgrading.`,
+      `Version ${versionRaw} is newer than tested versions (1.8–1.15). Run compatibility checks after upgrading.`,
     );
   }
 
@@ -255,6 +255,7 @@ export async function probeCapabilities(
     binary,
     versionRaw,
     parsedVersion: parsed,
+    losesRenewedLogins: losesRenewedLogins(parsed, binary.kind),
     schemaVersion,
     tier,
     tierLabel: compatibilityTierLabel(tier),

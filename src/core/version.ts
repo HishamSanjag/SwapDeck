@@ -92,7 +92,16 @@ function makeRelease(parts: number[]): ParsedVersion {
 
 const V1_6 = makeRelease([1, 6]);
 const V1_8 = makeRelease([1, 8]);
-const V1_12 = makeRelease([1, 12]);
+const V1_16 = makeRelease([1, 16]);
+const V1_15 = makeRelease([1, 15]);
+
+/**
+ * ccswap before 1.15.0 can take a login that Claude Code just renewed for an old copy when it
+ * switches away, and keep the used-up one instead. That account then needs a new sign-in.
+ */
+export function losesRenewedLogins(version: ParsedVersion | null, binaryKind: BinaryKind): boolean {
+  return binaryKind === 'ccswap' && version !== null && compareVersions(version, V1_15) < 0;
+}
 
 export function classifyCompatibilityTier(
   version: ParsedVersion | null,
@@ -105,7 +114,7 @@ export function classifyCompatibilityTier(
   if (!version) {
     return 'unknown';
   }
-  if (compareVersions(version, V1_12) >= 0) {
+  if (compareVersions(version, V1_16) >= 0) {
     return 'forward-unverified';
   }
   if (compareVersions(version, V1_8) >= 0) {
@@ -120,11 +129,11 @@ export function classifyCompatibilityTier(
 export function compatibilityTierLabel(tier: CompatibilityTier): string {
   switch (tier) {
     case 'tested':
-      return 'Tested (1.8–1.11)';
+      return 'Tested (1.8–1.15)';
     case 'legacy-compatible':
       return 'Legacy compatible (1.6–1.7)';
     case 'forward-unverified':
-      return 'Newer / unverified (1.12+)';
+      return 'Newer / unverified (1.16+)';
     case 'unsupported-schema':
       return 'Unsupported JSON schema';
     case 'unknown':

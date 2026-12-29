@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   classifyCompatibilityTier,
+  losesRenewedLogins,
   compareVersions,
   isNewerVersion,
   parseVersion,
@@ -42,8 +43,16 @@ test('classifyCompatibilityTier never guarantees unknown future versions', () =>
   assert.equal(classifyCompatibilityTier(parseVersion('1.9.1'), 'ccswap', 1), 'tested');
   assert.equal(classifyCompatibilityTier(parseVersion('1.10.0'), 'ccswap', 1), 'tested');
   assert.equal(classifyCompatibilityTier(parseVersion('1.11.1'), 'ccswap', 1), 'tested');
-  assert.equal(classifyCompatibilityTier(parseVersion('1.12.0'), 'ccswap', 1), 'forward-unverified');
+  assert.equal(classifyCompatibilityTier(parseVersion('1.15.0'), 'ccswap', 1), 'tested');
+  assert.equal(classifyCompatibilityTier(parseVersion('1.16.0'), 'ccswap', 1), 'forward-unverified');
   assert.equal(classifyCompatibilityTier(parseVersion('2.0.0'), 'ccswap', 2), 'unsupported-schema');
   assert.equal(classifyCompatibilityTier(parseVersion('1.9.1'), 'ccswap', 2), 'unsupported-schema');
   assert.equal(classifyCompatibilityTier(null, 'ccswap', null), 'unknown');
+});
+
+test('ccswap before 1.15.0 is known to lose renewed logins', () => {
+  assert.equal(losesRenewedLogins(parseVersion('1.14.0'), 'ccswap'), true);
+  assert.equal(losesRenewedLogins(parseVersion('1.15.0'), 'ccswap'), false);
+  assert.equal(losesRenewedLogins(parseVersion('1.7.0'), 'claude-swap'), false);
+  assert.equal(losesRenewedLogins(null, 'ccswap'), false);
 });

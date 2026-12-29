@@ -237,6 +237,23 @@
     ]);
   }
 
+  /** This ccswap can drop a Claude login while switching; 1.15.0 fixed it. */
+  function unsafeCliBanner(provider) {
+    if (provider.id !== 'claude' || !state.compatibility?.losesRenewedLogins) return null;
+    return el('div', { class: 'login-warning reload-note', role: 'status' }, [
+      el('span', {
+        class: 'login-help',
+        text: `${state.compatibility.versionRaw} can sign an account out when you switch away from it. Version 1.15.0 fixes this.`,
+      }),
+      el('button', {
+        class: 'btn primary compact',
+        text: 'Update ccswap',
+        disabled: Boolean(state.busyAction),
+        onClick: () => post({ type: 'checkAndUpgradeTool' }),
+      }),
+    ]);
+  }
+
   /** An open extension keeps the login it started with until the window reloads. */
   function reloadBanner(provider) {
     if (provider.id === 'agy' && state.agyIde) {
@@ -2606,6 +2623,22 @@
           ])
         : null;
 
+    const warmupButton =
+      canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(provider, account)
+        ? el('button', {
+            class: 'btn compact ghost warmup-btn',
+            text: 'Warm up',
+            title: "Start this account's idle 5-hour reset clock with a tiny request (uses a small amount of quota)",
+            disabled: busy,
+            onClick: () =>
+              post({
+                type: 'warmupAccount',
+                provider: provider.id,
+                accountNumber: account.number,
+                label: displayName,
+              }),
+          })
+        : null;
     const openButton =
       sessionOptions.length > 0
         ? el('button', {
@@ -2647,7 +2680,7 @@
           })
         : null;
 
-    return { openButton, menuButton, sessionStrip: sessionStripNode, actionMenu: actionMenuNode };
+    return { warmupButton, openButton, menuButton, sessionStrip: sessionStripNode, actionMenu: actionMenuNode };
   }
 
   function renderAccountCard(provider, account, caps, group) {
@@ -2756,21 +2789,7 @@
             el('span', { class: 'account-name', text: displayName }),
           ]),
           el('div', { class: 'card-top-actions' }, [
-            canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(provider, account)
-              ? el('button', {
-                  class: 'btn compact ghost warmup-btn',
-                  text: 'Warm up',
-                  title: "Start this account's idle 5-hour reset clock with a tiny request (uses a small amount of quota)",
-                  disabled: busy,
-                  onClick: () =>
-                    post({
-                      type: 'warmupAccount',
-                      provider: provider.id,
-                      accountNumber: account.number,
-                      label: displayName,
-                    }),
-                })
-              : null,
+            controls.warmupButton,
             controls.openButton,
             account.active
               ? el('span', { class: 'badge active', text: 'Active' })
@@ -3310,6 +3329,7 @@
       renderAutoSwitchBar(current, caps),
       providerBar,
       tips,
+      unsafeCliBanner(current),
       reloadBanner(current),
       current.error
         ? el('div', { class: 'banner warning' }, [
@@ -4527,7 +4547,7 @@
             ]),
             loginWarning(current, acc, caps),
             windowGrid,
-            usageStamp(acc),
+            controls.warmupButton ? el('div', { class: 'mini-foot' }, [usageStamp(acc), controls.warmupButton]) : usageStamp(acc),
             controls.sessionStrip,
             controls.actionMenu,
           ],
@@ -4535,7 +4555,7 @@
       }),
     );
 
-    return [topBar, providerChips, statusLine, reloadBanner(current), list];
+    return [topBar, providerChips, statusLine, unsafeCliBanner(current), reloadBanner(current), list];
   }
 
   function render() {

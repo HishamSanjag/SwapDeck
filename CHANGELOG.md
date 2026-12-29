@@ -2,8 +2,13 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
-## [Unreleased]
+## [1.2.1]
 
+- SwapDeck asks you to update `ccswap` when it is older than 1.15.0. Those versions could sign a Claude account out when you switched away from it soon after its login was renewed.
+- An account whose login was deleted now shows **Sign-in required** and **Re-authenticate**. Before, it only looked out of date until you switched away. The status bar shows it too, and a notification tells you once.
+- **Save** and **Load** explain that a Claude or Codex login works on one machine only, and how to keep both.
+- **Warm up** is in the small Explorer view too.
+- Checked with `ccswap` 1.15.0.
 - Changing an Auto-Switch rule, such as the limit, now applies to a running Auto-Switch at once. Before, it kept the old value until you turned it off and on.
 
 ## [1.2.0]

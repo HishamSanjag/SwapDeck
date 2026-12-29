@@ -268,6 +268,7 @@ export class SidebarController {
   private readonly dailyLimit = new Set<string>();
   private agyUsageRun: Promise<void> | null = null;
   private readonly agyChat: AgyChatKeeper;
+  private readonly announcedLogins = new Set<string>();
   private agyActiveEmail: string | null = null;
   private autoSwitchStopping: Promise<void> = Promise.resolve();
   /** Folders of Codex sign-ins still open, removed when the window closes. */
@@ -759,7 +760,10 @@ export class SidebarController {
     const primaryWin = activeAccount.windows[0];
     let pctText = '';
     let barState: StatusBarSummary['state'] = 'ok';
-    if (primaryWin && primaryWin.pct !== null) {
+    if (activeAccount.usageStatus === 'relogin_required') {
+      pctText = ' · sign-in required';
+      barState = 'error';
+    } else if (primaryWin && primaryWin.pct !== null) {
       const remaining = this.state.quotaDisplay === 'remaining' ||
         (this.state.quotaDisplay === 'provider' && activeProvider.id !== 'claude');
       const used = Math.max(0, Math.min(100, primaryWin.pct));
@@ -975,6 +979,7 @@ export class SidebarController {
       this.applyProviders(this.state.enabledProviders);
       this.updateIdeReload();
       this.keepAgyChat();
+      this.announceLostLogins();
       // Setup and Accounts need the Claude preference before the user opens Config.
       if (!usageOnly && !this.state.config && updatedReport.capabilities.config && this.state.enabledProviders.includes('claude')) {
         this.pushState();
@@ -1053,6 +1058,8 @@ export class SidebarController {
         if (provider.id === 'codex' && account.usageStatus === 'unavailable' && this.codexDeadLogins.has(account.number)) {
           return { ...account, usageStatus: 'relogin_required' };
         }
+        // Claude Code deletes a login the server refused, which leaves nothing to renew.
+        if (account.usageStatus === 'no_credentials') return { ...account, usageStatus: 'relogin_required' };
         if (account.usageStatus === 'token_expired') {
           const key = `${provider.id}:${account.number}:${account.email}`;
           const since = this.tokenExpiredSince.get(key) ?? now;
@@ -1152,6 +1159,23 @@ export class SidebarController {
       }
     }
     this.state = { ...this.state, ideReload: pending };
+  }
+
+  /** Says once that the account in use needs a new sign-in; the panel may not be open. */
+  private announceLostLogins(): void {
+    for (const provider of this.state.snapshot?.providers ?? []) {
+      const active = provider.accounts.find((a) => a.active);
+      if (!active) continue;
+      const key = `${provider.id}:${active.email}:${active.organizationName ?? ''}`;
+      if (active.usageStatus !== 'relogin_required') {
+        this.announcedLogins.delete(key);
+      } else if (!this.announcedLogins.has(key)) {
+        this.announcedLogins.add(key);
+        this.host.showWarning(
+          `${provider.label}: ${active.alias || active.email} was signed out. Press Re-authenticate in SwapDeck, or switch to another account.`,
+        );
+      }
+    }
   }
 
   /** Antigravity follows a switch by itself but opens an empty chat; this brings the old one back. */
@@ -3716,7 +3740,7 @@ export class SidebarController {
           {
             label: '$(copy) Keep a Copy on Both Machines',
             description: 'Stays on this PC too',
-            detail: 'Note: Using the same account on two machines at the same time can log one of them out later.',
+            detail: 'Claude and Codex logins work on one machine only: a few hours later one of the two is signed out. Sign in again on one of them to keep both.',
             value: 'copy',
           },
         ],
@@ -3990,6 +4014,9 @@ export class SidebarController {
           force
             ? 'Any matching accounts will be updated with the newer login and signed in right away.'
             : 'Accounts already on this machine will be skipped; only new accounts will be added.',
+          ...(bundle.providers.claude || bundle.providers.codex
+            ? ['', 'Load this file on one machine only. If another machine still uses these Claude or Codex accounts, sign in again on one of them, or one is signed out within hours.']
+            : []),
         ].join('\n'),
         'Load Accounts',
       );
@@ -4176,7 +4203,7 @@ export class SidebarController {
           {
             label: `$(copy) Copy to "${targetDistro}" (Keep on Windows Too)`,
             description: 'Stays on Windows as well',
-            detail: 'Note: Using the same account on Windows and WSL at the same time can cause one side to ask for sign-in.',
+            detail: 'Claude and Codex logins work on one side only: a few hours later Windows or WSL is signed out. Sign in again on one of them to keep both.',
             value: 'copy',
           },
         ],

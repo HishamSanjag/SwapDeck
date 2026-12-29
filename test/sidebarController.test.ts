@@ -1598,6 +1598,29 @@ test('Codex quota checks are throttled, not killed early, and expose dead logins
   }
 });
 
+test('an active login that Claude Code deleted asks for a sign-in, and says so once', async () => {
+  const rows: FakeRow[] = [{ number: 1, email: 'a@x.dev', active: true, usageStatus: 'no_credentials' }, { number: 2, email: 'b@x.dev' }];
+  const s = statefulSetup({ claude: rows });
+  const warnings: string[] = [];
+  s.host.showWarning = (message?: string) => void warnings.push(message ?? '');
+  try {
+    await s.controller.refresh();
+    await s.controller.refresh();
+    assert.equal(s.controller.getState().snapshot?.providers[0].accounts[0].usageStatus, 'relogin_required');
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /a@x\.dev was signed out/);
+    assert.match(s.host.lastStatusBar?.text ?? '', /sign-in required/);
+
+    rows[0].usageStatus = 'ok';
+    await s.controller.refresh();
+    rows[0].usageStatus = 'no_credentials';
+    await s.controller.refresh();
+    assert.equal(warnings.length, 2, 'a second loss is a new event');
+  } finally {
+    s.dispose();
+  }
+});
+
 test('a briefly expired token is not reported as a lost login', async (t) => {
   const s = statefulSetup({ claude: [{ number: 1, email: 'a@x.dev', active: true, usageStatus: 'token_expired' }] });
   try {

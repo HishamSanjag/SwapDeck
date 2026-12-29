@@ -378,6 +378,8 @@ export interface CompatibilityReport {
   binary: DetectedBinary;
   versionRaw: string;
   parsedVersion: ParsedVersion | null;
+  /** Switching with this version can drop a login that was just renewed. */
+  losesRenewedLogins?: boolean;
   schemaVersion: number | null;
   tier: CompatibilityTier;
   tierLabel: string;

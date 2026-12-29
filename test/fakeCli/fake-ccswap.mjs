@@ -24,7 +24,7 @@ process.stdin.on('end', () => {
 
   if (first === '--version') {
     if (mode === 'v1.7') console.log('claude-swap 1.7.0');
-    else if (mode === 'v1.12-forward') console.log('ccswap 1.12.0');
+    else if (mode === 'v1.12-forward') console.log('ccswap 1.16.0');
     else if (mode === 'v2.0-breaking') console.log('ccswap 2.0.0');
     else if (mode === 'win-upgrade') console.log('ccswap 1.9.0');
     else console.log('ccswap 1.9.1');
