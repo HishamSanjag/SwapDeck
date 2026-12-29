@@ -48,6 +48,7 @@ const base = { platform: 'win32', enabledProviders: ['claude', 'codex', 'agy'], 
 const THEME = 'color-scheme:dark;--vscode-foreground:#cccccc;--vscode-sideBar-background:#181818;--vscode-font-family:"Segoe WPC","Segoe UI",sans-serif;--vscode-font-size:13px;--vscode-button-background:#0078d4;--vscode-button-foreground:#ffffff;--vscode-button-hoverBackground:#026ec1;--vscode-button-secondaryBackground:#313131;--vscode-button-secondaryForeground:#cccccc;--vscode-button-secondaryHoverBackground:#3c3c3c;--vscode-panel-border:#2b2b2b;--vscode-widget-border:#313131;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-editorWidget-background:#202020;--vscode-focusBorder:#0078d4;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-input-border:#3c3c3c;--vscode-dropdown-background:#313131;--vscode-dropdown-foreground:#cccccc;--vscode-dropdown-border:#3c3c3c;--vscode-list-hoverBackground:#2a2d2e;--vscode-textLink-foreground:#4daafc;--vscode-charts-green:#89d185;--vscode-charts-yellow:#cca700;--vscode-charts-orange:#d18616;--vscode-charts-red:#f14c4c;--vscode-charts-blue:#3794ff;--vscode-editor-font-family:Consolas,monospace';
 
 const pages = {
+  all: { homeOpen: true },
   accounts: {},
   auto: { activeTab: 'auto' },
   options: { _click: 'Account options' },
@@ -59,14 +60,14 @@ const pages = {
 // width and height of a picture, and where each page sits in it: [page, x, y, width, height]
 const GROUND = 'radial-gradient(120% 140% at 15% 0%, #0f8a68 0%, #0a5f47 45%, #083b2e 100%)';
 const pictures = {
-  'hero-showcase': { w: 1180, h: 760, panels: [['accounts', 60, 56, 340, 720], ['auto', 430, 56, 340, 720], ['explorer', 800, 56, 320, 404]] },
+  'hero-showcase': { w: 1180, h: 760, panels: [['all', 50, 56, 340, 720], ['accounts', 420, 56, 340, 720], ['auto', 790, 56, 340, 720]] },
   'auto-and-instances': { w: 420, h: 700, panels: [['auto', 40, 36, 340, 680]] },
   'actions-and-system': { w: 420, h: 700, panels: [['options', 40, 36, 340, 680]] },
   'explorer-compact': { w: 420, h: 480, panels: [['explorer', 50, 38, 320, 404]] },
   'whats-new': { w: 420, h: 480, panels: [['news', 40, 36, 340, 460]] },
   'setup-guide': { w: 1080, h: 860, panels: [['setup', 60, 48, 960, 830]] },
   // For Settings → Social preview on GitHub.
-  social: { w: 1280, h: 640, panels: [['accounts', 700, 60, 340, 620], ['explorer', 1062, 130, 300, 420]], title: true },
+  social: { w: 1280, h: 640, panels: [['all', 700, 60, 340, 620], ['accounts', 1062, 130, 340, 560]], title: true },
 };
 
 const dir = mkdtempSync(join(tmpdir(), 'swapdeck-pictures-'));

@@ -7,6 +7,8 @@ window.swapdeckNews = [
     items: [
       { icon: 'live', title: 'Live limits', text: 'Claude Code tells SwapDeck your usage after every reply, so Auto-Switch acts within seconds of your limit and your chats keep working.', tab: 'auto' },
       { icon: 'swap', title: 'Auto-Switch for each tool, in every window', text: 'Claude Code and Codex have their own switch and can both be on. Every VS Code window shows it, and another one carries on if one closes.', tab: 'auto' },
+      { icon: 'eye', title: 'All accounts on one page', text: 'All shows both limits of each account in use, your other accounts, and a button to use any of them.', tab: 'accounts' },
+      { icon: 'info', title: 'Tags explain themselves', text: 'Point at a tag such as Use now or Waiting, at a limit or at a group to read what it means.' },
       { icon: 'palette', title: 'A new look', text: 'New logo and icons, larger text, calmer account cards and clearer settings.' },
       { icon: 'news', title: "What's new, all in one place", text: 'This page lists everything since the version you had before, even if you skipped a few updates.' },
     ],

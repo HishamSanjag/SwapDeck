@@ -70,6 +70,9 @@
         node.textContent = String(v);
       } else if (k === 'title') {
         node.title = String(v);
+      } else if (k === 'tip') {
+        node.dataset.tip = String(v);
+        node.setAttribute('aria-description', String(v));
       } else if (k.startsWith('on') && typeof v === 'function') {
         node.addEventListener(k.slice(2).toLowerCase(), v);
       } else if (v === true) {
@@ -90,6 +93,68 @@
     if (attrs.iconEnd) node.append(icon(attrs.iconEnd));
     return node;
   }
+
+  // Explanations on hover. Unlike a `title` they appear at once, and a refresh of the panel does not close them.
+  const tipBox = el('div', { class: 'tip', role: 'tooltip', hidden: true });
+  document.body?.appendChild(tipBox);
+  let tipText = '';
+  let tipTimer = 0;
+  let pointer = null;
+
+  function hideTip() {
+    window.clearTimeout(tipTimer);
+    tipText = '';
+    tipBox.hidden = true;
+  }
+
+  function showTip(node) {
+    tipBox.textContent = node.dataset.tip;
+    tipBox.hidden = false;
+    const at = node.getBoundingClientRect();
+    const box = tipBox.getBoundingClientRect();
+    const width = document.documentElement.clientWidth;
+    const below = at.bottom + 6;
+    tipBox.style.left = `${Math.max(6, Math.min(at.left, width - box.width - 6))}px`;
+    tipBox.style.top = `${below + box.height > window.innerHeight - 4 && at.top > box.height + 8 ? at.top - box.height - 6 : below}px`;
+  }
+
+  function tipUnderPointer() {
+    return pointer && document.elementFromPoint(pointer.x, pointer.y)?.closest('[data-tip]');
+  }
+
+  function followTip(node) {
+    if (!node) return hideTip();
+    if (node.dataset.tip === tipText) {
+      if (!tipBox.hidden) showTip(node);
+      return undefined;
+    }
+    const wasOpen = !tipBox.hidden;
+    hideTip();
+    tipText = node.dataset.tip;
+    // From one tag to the next there is nothing to wait for.
+    tipTimer = window.setTimeout(() => {
+      const now = tipUnderPointer();
+      if (now?.dataset.tip === tipText) showTip(now);
+    }, wasOpen ? 0 : 250);
+    return undefined;
+  }
+
+  document.addEventListener('pointermove', (e) => {
+    pointer = { x: e.clientX, y: e.clientY };
+    followTip(e.target instanceof Element ? e.target.closest('[data-tip]') : null);
+  });
+  document.documentElement.addEventListener('pointerleave', () => {
+    pointer = null;
+    hideTip();
+  });
+  document.addEventListener('scroll', hideTip, true);
+  document.addEventListener('pointerdown', hideTip);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
+  document.addEventListener('focusin', (e) => {
+    const node = e.target.matches(':focus-visible') ? e.target.closest('[data-tip]') : null;
+    if (node) showTip(node);
+  });
+  document.addEventListener('focusout', hideTip);
 
   function tierClass(tier) {
     if (tier === 'tested') return 'ok';
@@ -137,16 +202,25 @@
     return formatReset(win) || (win.pct === 0 ? '--:--' : '');
   }
 
-  /** Plain-English hover text: how much is used, and when the window resets. */
+  /** Plain-English hover text: which limit, how much is used, and when it resets. */
   function windowTooltip(win, provider) {
+    const name = win.scope?.model ? `${win.label} limit` : { '5h': '5-hour limit', '24h': '24-hour limit', '7d': 'Weekly limit', Weekly: 'Weekly limit' }[win.label] || `${win.label} limit`;
+    const parts = [`${name}: ${quotaReading(win.pct, provider).label}.`];
     const clock = formatResetClock(win);
-    const parts = [`${win.label}: ${quotaReading(win.pct, provider).label}`];
-    if (win.elapsed) return `${parts[0]} · reset at ${clock}, new timer not set yet`;
+    if (win.elapsed) return `${parts[0]} It reset at ${clock}. The next timer starts with your next message.`;
     const reset = formatReset(win);
-    if (reset) parts.push(`resets in ${reset}${clock ? ` (${clock})` : ''}`);
-    else if (win.pct === 0) parts.push('timer starts with your next message');
-    if (win.aheadOfPace) parts.push('ahead of pace');
-    return parts.join(' · ');
+    if (reset) parts.push(`Resets in ${reset}${clock ? ` (${clock})` : ''}.`);
+    else if (win.pct === 0) parts.push('The timer starts with your next message.');
+    if (win.aheadOfPace) parts.push('The ! means that you use it faster than the time passes, so it may run out before it resets.');
+    return parts.join(' ');
+  }
+
+  /** "2:00 AM" today, otherwise with the date. */
+  function formatMoment(iso) {
+    const at = new Date(iso || '');
+    if (Number.isNaN(at.getTime())) return '';
+    const today = at.toDateString() === new Date().toDateString();
+    return at.toLocaleString(undefined, { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
   }
 
   function formatResetClock(win) {
@@ -583,11 +657,11 @@
     }
 
     const byId = {
-      active: { id: 'active', label: 'Active', items: active },
-      'sign-in': { id: 'sign-in', label: 'Sign-in required', items: signIn },
-      ready: { id: 'ready', label: 'Ready', items: ready },
-      standby: { id: 'standby', label: 'Standby', items: standby },
-      attention: { id: 'attention', label: 'Paused & Attention', items: attention },
+      active: { id: 'active', label: 'Active', hint: 'The account that this computer uses now.', items: active },
+      'sign-in': { id: 'sign-in', label: 'Sign-in required', hint: 'The saved sign-in no longer works. Sign in again to use these accounts.', items: signIn },
+      ready: { id: 'ready', label: 'Ready', hint: 'You can switch to these accounts. Auto-Switch picks from here first.', items: ready },
+      standby: { id: 'standby', label: 'Standby', hint: 'Kept in reserve. Auto-Switch uses them only when no ready account is left.', items: standby },
+      attention: { id: 'attention', label: 'Paused & Attention', hint: 'Accounts that you paused, that are out of weekly quota, or that have a problem.', items: attention },
     };
     const order = normalizeGroupOrder(state?.groupOrder);
     return order.map((id) => byId[id]).filter((g) => g && g.items.length > 0);
@@ -2384,8 +2458,8 @@
     const name = account.alias || account.email;
     const help = 'Confirm the browser is signed in to ' + account.email + ' before using a reset. Choose Reset for free in Claude Settings → Usage.';
     const title = [expires, claude ? 'Claude may cache reset counts for 6 hours. ' + help : 'Use one Codex reset after confirmation'].filter(Boolean).join(' · ');
-    const action = compact ? { class: 'badge ok reset-chip', text: label, title, 'aria-label': label + ' for ' + name + (claude ? ', open Claude Usage' : caps.codexRedeemReset ? ', use a reset' : '') } : { title };
-    if (compact && !claude && !caps.codexRedeemReset) return el('span', { ...action, title: expires || label });
+    const action = compact ? { class: 'badge ok reset-chip', text: label, tip: `${claude ? 'Claude' : 'Codex'} gave this account ${count === 1 ? 'a free limit reset' : 'free limit resets'}: using one empties a full limit at once. ${expires ? `${expires}. ` : ''}${claude ? 'Click to open Claude and use it there.' : 'Click to use one.'}`, 'aria-label': label + ' for ' + name + (claude ? ', open Claude Usage' : caps.codexRedeemReset ? ', use a reset' : '') } : { title };
+    if (compact && !claude && !caps.codexRedeemReset) return el('span', { ...action, tip: expires || label });
     const control = claude
       ? el('a', { href: 'https://claude.ai/settings/usage', iconEnd: 'external', text: usable ? 'Use in Claude' : 'Check limits', ...action })
       : usable && caps.codexRedeemReset ? el('button', {
@@ -2411,7 +2485,7 @@
     if (reset) rightParts.push(reset);
     if (win.aheadOfPace) rightParts.push('!');
 
-    return el('div', { class: 'win-cell', title: windowTooltip(win, provider) }, [
+    return el('div', { class: 'win-cell', tip: windowTooltip(win, provider) }, [
       el('div', { class: 'win-meta' }, [
         el('span', { class: 'win-label', text: win.label }),
         el('span', { class: `win-right${isExhausted ? ' exhausted' : ''}`, text: rightParts.join(' · ') }),
@@ -2919,6 +2993,60 @@
     return { warmupButton, openButton, menuButton, sessionStrip: sessionStripNode, actionMenu: actionMenuNode };
   }
 
+  function tag(text, tone, tip) {
+    return el('span', { class: `badge ${tone}`.trim(), text, tip });
+  }
+
+  const STANDBY_TIP = 'Kept in reserve. Auto-Switch uses it only when no other account is ready.';
+
+  function nextTag(provider, account) {
+    const item = autoState(provider.id).on ? queueMapFor(provider.id).get(account.number) : null;
+    if (!item) return null;
+    return item.rank === 1
+      ? tag('Next', 'ok', `Auto-Switch moves here when the account in use reaches your limit (${item.reason}).`)
+      : tag(`Next ${item.rank}`, 'info', `Number ${item.rank} in line for Auto-Switch (${item.reason}).`);
+  }
+
+  /** ccswap's advice: which account to use, and which to leave alone for now. */
+  function planTag(account) {
+    const plan = account.usePlan;
+    const until = formatMoment(plan?.until);
+    const ready = until ? ` Ready again ${until}.` : '';
+    if (plan?.state === 'use-now') {
+      return tag('Use now', 'ok', findWeeklyWindow(account)?.resetsAt
+        ? 'The best account to use now. Its weekly limit resets first, so quota you leave unused here is lost soonest.'
+        : 'The best account to use now. It has the most left.');
+    }
+    if (plan?.state === 'blocked') return tag('Blocked', 'danger', `A weekly limit is used up.${ready}`);
+    if (plan?.state === 'waiting') {
+      const five = (account.windows || []).find((w) => w.id === '5h');
+      const why = typeof five?.pct !== 'number' ? 'A limit is reached.'
+        : five.pct >= 100 ? 'The 5-hour limit is used up.'
+        : `The 5-hour limit is at ${Math.round(five.pct)}%, so it needs a break.`;
+      return tag('Waiting', 'warn', `${why}${ready}`);
+    }
+    return null;
+  }
+
+  /** What is unusual about the sign-in or the numbers. */
+  function conditionTag(account) {
+    if (account.usageStatus === 'pilot_expired') return tag('Expired', 'danger', 'OpenCode Ultra no longer accepts this account.');
+    if (account.usageStatus === 'refresh_conflict') return tag('Sign-in conflict', 'warn', 'The saved sign-in is out of step with the one in use. Sign in to this account again.');
+    if (account.usageStatus === 'token_expired') return tag('Renewing', 'info', 'The sign-in is being renewed. This usually takes a moment.');
+    if (!needsLogin(account) && account.windowsSource === 'lastGood') {
+      const at = formatMoment(account.lastGoodFetchedAt);
+      return tag('Old reading', 'warn', `The usage could not be checked just now. These numbers are ${at ? `from ${at}` : 'the last known ones'}.`);
+    }
+    return null;
+  }
+
+  function sessionTag(account) {
+    const session = account.session?.state;
+    if (session === 'live') return tag('Running', 'info', 'A Codex session of this account is open.');
+    if (!session || session === 'absent' || session === 'idle') return null;
+    return tag('Session unclear', 'warn', 'A Codex session of this account may still be open, or did not end cleanly.');
+  }
+
   function renderAccountCard(provider, account, caps, group) {
     const displayName = account.alias || account.email;
     const busy = Boolean(state.busyAction);
@@ -2937,54 +3065,20 @@
     const microBadges = [];
     const resetChip = resetBalance(provider, account, caps, true);
     if (resetChip) microBadges.push(resetChip);
-    if (autoState(provider.id).on) {
-      const qItem = queueMapFor(provider.id).get(account.number);
-      if (qItem) {
-        microBadges.push(
-          el('span', {
-            class: `badge ${qItem.rank === 1 ? 'ok' : 'info'}`,
-            text: qItem.rank === 1 ? 'Next' : `Next ${qItem.rank}`,
-            title: `Auto-Switch tries this account ${qItem.rank === 1 ? 'first' : `as number ${qItem.rank}`} (${qItem.reason})`,
-          }),
-        );
-      }
-    }
-    if (account.usePlan?.state === 'use-now') {
-      microBadges.push(el('span', { class: 'badge ok', text: 'use now' }));
-    } else if (account.usePlan?.state === 'blocked') {
-      microBadges.push(el('span', { class: 'badge danger', text: 'blocked' }));
-    } else if (account.usePlan?.state === 'waiting') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'waiting' }));
-    }
+    microBadges.push(nextTag(provider, account), planTag(account));
     if (account.planLabel) {
-      microBadges.push(
-        el('span', { class: `badge ${account.planExpired ? 'danger' : ''}`, text: account.planLabel }),
-      );
+      microBadges.push(tag(account.planLabel, account.planExpired ? 'danger' : '', account.planExpired ? 'This subscription has ended.' : 'The subscription of this account.'));
     }
     if (typeof account.threshold === 'number') {
-      microBadges.push(el('span', { class: 'badge', text: `limit ${account.threshold}%` }));
+      microBadges.push(tag(`Limit ${account.threshold}%`, '', `Auto-Switch leaves this account at ${account.threshold}% instead of your general limit.`));
     }
-    if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
-    if (account.usageStatus === 'pilot_expired') {
-      microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
-    } else if (account.usageStatus === 'refresh_conflict') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'conflict' }));
-    } else if (account.usageStatus === 'token_expired') {
-      microBadges.push(el('span', { class: 'badge info', text: 'renewing', title: 'The CLI is renewing this sign-in' }));
-    } else if (!needsLogin(account) && account.windowsSource === 'lastGood') {
-      microBadges.push(el('span', { class: 'badge warn', text: 'stale' }));
-    }
-    if (account.session && account.session.state !== 'absent') {
-      microBadges.push(el('span', { class: 'badge info', text: account.session.state }));
-    }
+    if (account.disabled) microBadges.push(tag('Paused', 'danger', 'Auto-Switch skips this account. Choose Resume Rotation in its options to include it.'));
+    microBadges.push(conditionTag(account), sessionTag(account));
     if (account.spend && account.spend.used !== null && account.spend.used !== undefined) {
-      const cap = account.spend.limit ? `/${account.spend.limit}` : '';
-      microBadges.push(
-        el('span', {
-          class: `badge ${account.spend.limitReached ? 'danger' : ''}`,
-          text: `${account.spend.currency || '$'}${account.spend.used}${cap}`,
-        }),
-      );
+      const { used, limit, limitReached } = account.spend;
+      const unit = account.spend.currency || '$';
+      microBadges.push(tag(`${unit}${used}${limit ? `/${limit}` : ''}`, limitReached ? 'danger' : '',
+        `Paid extra usage on top of the plan: ${unit}${used}${limit ? ` of ${unit}${limit}` : ''}.${limitReached ? ' The spending limit is reached.' : ''}`));
     }
 
     const subParts = [];
@@ -3025,7 +3119,7 @@
           el('div', { class: 'card-top-actions' }, [
             controls.openButton,
             account.active
-              ? el('span', { class: 'badge active', text: 'Active' })
+              ? tag('Active', 'active', 'The account that this computer uses now.')
               : pCaps.switch && caps.switch
                 ? el('button', {
                     class: 'btn tonal compact',
@@ -3044,7 +3138,7 @@
             controls.menuButton,
           ]),
         ]),
-        subParts.length > 0 || microBadges.length > 0 || controls.warmupButton
+        subParts.length > 0 || microBadges.some(Boolean) || controls.warmupButton
           ? el('div', { class: 'badge-row' }, [
               ...microBadges,
               subParts.length > 0
@@ -3364,52 +3458,80 @@
     return null;
   }
 
+  /** The limits that count for everything, such as 5h and 7d. Per-model ones are on the tool's own page. */
+  function mainWindows(account) {
+    const windows = account.windows || [];
+    const shared = windows.filter((w) => !w.scope?.model);
+    return (shared.length ? shared : windows).slice(0, 2);
+  }
+
+  /** Another account of a tool, in one line: how full it is, and a button to use it. */
+  function homeAccount(provider, account, caps) {
+    const name = account.alias || account.email;
+    const win = tightestWindow(account);
+    const full = win && win.pct >= 100;
+    const signIn = needsLogin(account);
+    const back = full ? formatReset(win) : '';
+    return el('div', { class: `home-other${account.disabled ? ' muted' : ''}` }, [
+      el('span', { class: 'slot-num', text: account.number, title: `Account #${account.number}` }),
+      el('span', { class: 'home-name', text: name, title: account.email }),
+      nextTag(provider, account)?.textContent === 'Next' ? nextTag(provider, account) : null,
+      el('span', { class: `home-state${full || signIn ? ' out' : ''}`, tip: win && !signIn ? windowTooltip(win, provider.id) : undefined,
+        text: signIn ? 'Sign-in required' : full ? (back ? `back in ${back}` : 'used up') : win ? quotaReading(win.pct, provider.id).label : '' }),
+      signIn
+        ? canRenew(provider, account, caps)
+          ? el('button', { class: 'btn tonal compact', text: 'Sign in', disabled: Boolean(state.busyAction), onClick: () => renewAccount(provider, account) })
+          : null
+        : provider.capabilities?.switch && caps.switch
+          ? el('button', {
+              class: `btn compact ${full || account.disabled ? 'ghost' : 'tonal'}`,
+              text: 'Use',
+              title: `Switch ${provider.label} to ${name}`,
+              disabled: Boolean(state.busyAction),
+              onClick: () => post({ type: 'switchAccount', provider: provider.id, accountNumber: account.number, label: name }),
+            })
+          : null,
+    ]);
+  }
+
   function renderHome(caps) {
     const rows = homeProviders().map((provider) => ({ provider, action: homeAction(provider, caps) }));
     const todo = rows.filter((r) => r.action);
-    const low = rows
-      .filter(({ provider }) => (tightestWindow(provider.accounts.find((a) => a.active) || {})?.pct ?? 0) >= 90)
-      .map(({ provider }) => provider.label);
+    const accounts = rows.flatMap(({ provider }) => provider.accounts);
+    const ready = accounts.filter((a) => !isAttentionAccount(a) && (tightestWindow(a)?.pct ?? 0) < 100).length;
     return el('div', { class: 'home' }, [
-      el('div', { class: `home-status${todo.length || low.length ? ' attention' : ''}`, role: 'status', icon: todo.length || low.length ? 'alert' : 'check' }, [
-        todo.length === 0
-          ? low.length ? `Nothing to do · running low: ${low.join(', ')}` : 'Everything is ready'
-          : todo.length === 1
-            ? `${todo[0].provider.label} needs you`
-            : `${todo.length} tools need you`,
+      el('div', { class: `home-status${todo.length ? ' attention' : ''}`, role: 'status', icon: todo.length ? 'alert' : 'check' }, [
+        todo.length === 0 ? 'Nothing to do' : todo.length === 1 ? `${todo[0].provider.label} needs you` : `${todo.length} tools need you`,
+        el('span', { class: 'home-count', text: `${ready} of ${accounts.length} accounts ready` }),
       ]),
       ...rows.map(({ provider, action }) => {
         const active = provider.accounts.find((a) => a.active);
-        const win = active ? tightestWindow(active) : null;
-        const reading = win ? quotaReading(win.pct, provider.id) : null;
-        const reset = win ? resetLabel(win) : '';
-        return el('div', { class: `home-row${action ? ' attention' : ''}` }, [
-          el('button', {
-            class: 'home-open',
-            title: win ? windowTooltip(win, provider.id) : `Open ${provider.label}`,
-            onClick: () => post({ type: 'selectProvider', providerId: provider.id }),
-          }, [
-            el('span', { class: 'home-line' }, [
-              el('strong', { text: provider.label }),
-              autoState(provider.id).on ? el('span', { class: 'badge ok', text: 'Auto', title: `Auto-Switch is on for ${provider.label}` }) : null,
-              el('span', { class: 'home-account', text: active ? active.alias || active.email : '' }),
-            ]),
-            win
-              ? el('span', { class: 'home-line home-limit' }, [
-                  el('span', { text: win.label }),
-                  el('span', { text: `${reading.label}${reset ? ` · ${reset}` : ''}` }),
-                ])
-              : null,
-            win
-              ? el('progress', {
-                  class: `quota-bar ${win.pct >= 100 ? 'exhausted' : barLevel(win.pct)}`,
-                  max: 100,
-                  value: reading.value,
-                  'aria-label': `${provider.label} ${win.label} quota`,
-                  'aria-valuetext': reading.label,
-                })
+        const queue = queueMapFor(provider.id);
+        // The next one first, those that cannot be used last.
+        const order = (a) => queue.get(a.number)?.rank ?? (needsLogin(a) || a.disabled ? 900 : 500) + (tightestWindow(a)?.pct ?? 0) / 10;
+        const others = provider.accounts.filter((a) => !a.active).sort((a, b) => order(a) - order(b));
+        const shown = others.slice(0, others.length === 4 ? 4 : 3);
+        const open = () => post({ type: 'selectProvider', providerId: provider.id });
+        return el('section', { class: `home-row${action ? ' attention' : ''}` }, [
+          el('div', { class: 'home-head' }, [
+            el('button', { class: 'home-open', iconEnd: 'right', title: `Show all ${provider.label} accounts`, onClick: open }, [el('strong', { text: provider.label })]),
+            canAutoSwitch(provider)
+              ? el('label', { class: 'home-auto', tip: `Auto-Switch for ${provider.label}: ${autoStatus(provider)}` }, ['Auto', autoToggle(provider)])
               : null,
           ]),
+          active
+            ? el('div', { class: 'home-active' }, [
+                el('div', { class: 'home-other' }, [
+                  el('span', { class: 'slot-num', text: active.number, title: `Account #${active.number}` }),
+                  el('span', { class: 'home-name', text: active.alias || active.email, title: active.email }),
+                  conditionTag(active),
+                  tag('Active', 'active', 'The account that this computer uses now.'),
+                ]),
+                mainWindows(active).length > 0
+                  ? el('div', { class: 'window-grid' }, mainWindows(active).map((w) => renderCompactWindow(w, provider.id)))
+                  : el('div', { class: 'account-sub', text: noUsageText(provider, active) }),
+              ])
+            : null,
           action
             ? el('div', { class: 'home-action' }, [
                 el('span', { text: action.text }),
@@ -3420,6 +3542,12 @@
                   disabled: Boolean(state.busyAction),
                   onClick: action.run,
                 }),
+              ])
+            : null,
+          shown.length > 0
+            ? el('div', { class: 'home-others' }, [
+                ...shown.map((account) => homeAccount(provider, account, caps)),
+                others.length > shown.length ? el('button', { class: 'link', iconEnd: 'right', text: `${others.length - shown.length} more`, onClick: open }) : null,
               ])
             : null,
         ]);
@@ -3517,7 +3645,7 @@
         withResets.length > 0 && el('button', {
           class: 'badge ok reset-filter', iconEnd: filtering && 'close', text: filtering ? 'Show all' : 'Resets · ' + withResets.length,
           'aria-pressed': String(filtering),
-          title: filtering ? 'Show all accounts' : 'Show only accounts with available limit resets',
+          tip: filtering ? 'Show all accounts.' : 'Accounts that can empty a full limit at once with a free reset. Click to show only those.',
           onClick: () => {
             resetFilterProvider = filtering ? null : current.id;
             render();
@@ -3528,7 +3656,7 @@
           ? el('button', {
               class: 'badge ok',
               text: `${liveCount} running`,
-              title: 'Show what is running on the Auto page',
+              tip: 'Open sessions and windows. Click to see them on the Auto page.',
               onClick: () => post({ type: 'selectTab', tab: 'auto' }),
             })
           : null,
@@ -3613,7 +3741,7 @@
                   role: 'button',
                   tabindex: '0',
                   'aria-expanded': String(!isCollapsed),
-                  title: canReorder ? 'Click to collapse · Drag up or down to reorder' : 'Click to collapse',
+                  tip: `${group.hint} Click to ${isCollapsed ? 'open' : 'close'} the group${canReorder ? ', drag to move it' : ''}.`,
                   onClick: () => {
                     if (suppressNextGroupClick) {
                       suppressNextGroupClick = false;
@@ -3636,7 +3764,7 @@
                           class: 'group-drag-grip',
                           'aria-hidden': 'true',
                           icon: 'grip',
-                          title: 'Drag up or down to reorder groups',
+                          
                         })
                       : null,
                     icon(isCollapsed ? 'right' : 'down'),
@@ -3797,7 +3925,7 @@
                 el('div', { class: 'queue-left' }, [
                   el('span', { class: `queue-rank${item.rank === 1 ? ' is-next' : ''}`, text: item.rank }),
                   el('span', { class: 'account-name', text: item.label }),
-                  item.standby ? el('span', { class: 'badge info', text: 'standby' }) : null,
+                  item.standby ? tag('Standby', 'info', STANDBY_TIP) : null,
                 ]),
                 el('span', { class: 'kv-val', text: item.reason }),
               ]),
@@ -4637,16 +4765,8 @@
                 ? 'warn'
                 : 'ok';
         const stateTag = acc.disabled
-          ? 'paused'
-          : acc.usageStatus === 'pilot_expired'
-            ? 'expired'
-            : acc.usageStatus === 'token_expired'
-            ? 'renewing'
-            : acc.standby
-              ? 'standby'
-              : !needsLogin(acc) && acc.windowsSource === 'lastGood'
-                ? 'stale'
-                : null;
+          ? tag('Paused', 'warn', 'Auto-Switch skips this account.')
+          : conditionTag(acc) || (acc.standby ? tag('Standby', 'info', STANDBY_TIP) : null);
 
         const windowGrid =
           windows.length > 0
@@ -4662,7 +4782,7 @@
 
                   return el(
                     'div',
-                    { class: 'mini-win-cell', title: windowTooltip(win, current.id) },
+                    { class: 'mini-win-cell', tip: windowTooltip(win, current.id) },
                     [
                       el('div', { class: 'mini-win-meta' }, [
                         el('span', { class: 'mini-win-label', text: win.label }),
@@ -4707,24 +4827,13 @@
                 el('span', { class: 'slot-num', text: acc.number, title: `Account #${acc.number}` }),
                 el('span', { class: 'mini-name', text: displayName }),
                 resetBalance(current, acc, caps, true),
-                queueMap.get(acc.number)?.rank === 1
-                  ? el('span', {
-                      class: 'badge ok',
-                      text: 'Next',
-                      title: `Auto-switch next up (${queueMap.get(acc.number).reason})`,
-                    })
-                  : null,
-                stateTag
-                  ? el('span', {
-                      class: `badge ${stateTag === 'standby' ? 'info' : 'warn'}`,
-                      text: stateTag,
-                    })
-                  : null,
+                queueMap.get(acc.number)?.rank === 1 ? nextTag(current, acc) : null,
+                stateTag,
               ]),
               el('div', { class: 'mini-right' }, [
                 controls.openButton,
                 acc.active
-                  ? el('span', { class: 'badge active', text: 'Active' })
+                  ? tag('Active', 'active', 'The account that this computer uses now.')
                   : current.capabilities?.switch && caps.switch
                     ? el('button', {
                         class: 'btn tonal compact',
@@ -4763,6 +4872,8 @@
       id: focused.id, start: focused.selectionStart, end: focused.selectionEnd,
     };
     root.replaceChildren();
+    // The tag under the pointer is a new element now.
+    queueMicrotask(() => { if (tipText) followTip(tipUnderPointer()); });
 
     if (viewMode === 'compact') {
       for (const node of renderCompactExplorerView()) {

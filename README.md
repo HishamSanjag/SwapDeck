@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/hero-showcase.png" width="920" alt="The Accounts page, the Auto page and the small Explorer view of SwapDeck" />
+  <img src="assets/screenshots/hero-showcase.png" width="920" alt="SwapDeck: all tools at a glance, the accounts of one tool, and the Auto page" />
 </p>
 
 ---

@@ -38,7 +38,27 @@ When an account shows **Sign-in required**, click **Re-authenticate** and finish
 
 ### All Tools at a Glance
 
-With accounts for two or more tools, click **All** next to the tool names. Each tool shows the account in use and the limit that will stop it first. A button appears only when there is something to do, such as signing in again or switching to an account with room. Click a tool to see all its accounts.
+With accounts for two or more tools, click **All** next to the tool names. Each tool shows the account in use with its limits, its Auto-Switch, and your other accounts with a button to use them. A message appears when something needs you, such as signing in again. Click a tool's name to see everything about its accounts.
+
+### What the Tags Mean
+
+Point at a tag in SwapDeck to read this there.
+
+| Tag | Meaning |
+| --- | --- |
+| **Active** | The account that this computer uses now. |
+| **Next**, **Next 2** | The order in which Auto-Switch takes your accounts. |
+| **Use now** | The best account to use now. Its weekly limit resets first, so unused quota there is lost soonest. |
+| **Waiting** | The 5-hour limit is reached. The tag says when the account is ready again. |
+| **Blocked** | A weekly limit is used up. The tag says when the account is ready again. |
+| **Standby** | Kept in reserve. Auto-Switch uses it only when no other account is ready. |
+| **Paused** | Auto-Switch skips this account. |
+| **Limit 80%** | Auto-Switch leaves this account at its own limit. |
+| **1 reset** | A free limit reset that you can use. |
+| **Old reading** | The usage could not be checked just now. The numbers are the last known ones. |
+| **Renewing** | The sign-in is being renewed. |
+| **Sign-in conflict** | The saved sign-in is out of step with the one in use. Sign in again. |
+| **!** after a limit | You use it faster than the time passes, so it may run out before it resets. |
 
 ### Organizing Accounts (`⋯` Menu)
 
