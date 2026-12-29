@@ -475,9 +475,9 @@ export interface SidebarNotice {
   quiet?: boolean;
 }
 
+/** Auto-Switch of one tool in this window. */
 export interface AutoSwitchLiveState {
   running: boolean;
-  provider: string | null;
   startedAt: string | null;
   lastEvent: AutoEvent | null;
   lastMessage: string | null;
@@ -546,9 +546,11 @@ export interface SidebarState {
   binaryMissing: boolean;
   lastError: string | null;
   notices: SidebarNotice[];
-  autoSwitch: AutoSwitchLiveState;
+  /** By provider. Each has its own switch, and they run beside each other. */
+  autoSwitch: Record<string, AutoSwitchLiveState>;
   autoElsewhere: AutoElsewhere[];
-  autoQueue: AutoSwitchQueue | null;
+  /** The order in which each provider's accounts come next. */
+  autoQueues: AutoSwitchQueue[];
   compatibility: CompatibilityReport | null;
   snapshot: ListSnapshot | null;
   history: HistorySnapshot | null;

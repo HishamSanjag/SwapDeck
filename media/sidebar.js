@@ -42,6 +42,8 @@
   /** @type {Set<string>} */
   const collapsedGroups = new Set();
   let resetTimelineCollapsed = false;
+  /** The tool that Check now is about. */
+  let checkProviderId = null;
   let showDevicesNext = false;
 
   function post(msg) {
@@ -633,13 +635,13 @@
     return entry || null;
   }
 
+  function queueOf(providerId) {
+    return (state.autoQueues || []).find((q) => q.provider === providerId) || null;
+  }
+
   function queueMapFor(providerId) {
     const map = new Map();
-    if (state.autoQueue && state.autoQueue.provider === providerId) {
-      for (const item of state.autoQueue.items || []) {
-        map.set(item.accountNumber, item);
-      }
-    }
+    for (const item of queueOf(providerId)?.items || []) map.set(item.accountNumber, item);
     return map;
   }
 
@@ -661,16 +663,42 @@
     return { cls: 'danger', text: auto.errorMessage || 'Check failed. See details below.' };
   }
 
-  /** Auto-Switch is one switch for the computer, though a single window runs it. */
+  /** Each tool has its own Auto-Switch. It counts for the whole computer, though a single window runs it. */
   function autoState(providerId) {
-    const here = state.autoSwitch || {};
-    if (here.running && here.provider === providerId) return { on: true, elsewhere: null, message: here.lastMessage };
+    const here = state.autoSwitch?.[providerId];
+    if (here?.running) return { on: true, elsewhere: null, message: here.lastMessage };
     const other = (state.autoElsewhere || []).find((a) => a.provider === providerId) || null;
-    return { on: Boolean(other), elsewhere: other, message: other ? other.message : here.lastMessage };
+    return { on: Boolean(other), elsewhere: other, message: other ? other.message : null };
   }
 
-  function anyAutoOn() {
-    return Boolean(state.autoSwitch?.running) || (state.autoElsewhere || []).length > 0;
+  function canAutoSwitch(provider) {
+    return Boolean(state.compatibility?.capabilities.auto && provider.capabilities?.autoSwitch);
+  }
+
+  /** What Auto-Switch does for a tool right now, in one line. */
+  function autoStatus(provider) {
+    const { on, message } = autoState(provider.id);
+    if (!canAutoSwitch(provider)) return 'Not available. You switch accounts yourself.';
+    if (provider.accounts.length < 2) return 'Needs a second account to switch to';
+    if (!on) return 'Off';
+    const next = (queueOf(provider.id)?.items || [])[0];
+    if (!next) return 'On · no other account is ready';
+    // Only what the user may have to act on is worth more than the next account.
+    if (['no-active-account', 'unmanaged-active-account', 'active-api-key'].includes(message)) return autoText(message);
+    return `On · next: ${next.label} (${next.reason})`;
+  }
+
+  function autoToggle(provider) {
+    const { on } = autoState(provider.id);
+    return el('button', {
+      class: 'switch',
+      role: 'switch',
+      'aria-checked': String(on),
+      'aria-label': `Auto-Switch for ${provider.label}`,
+      title: !canAutoSwitch(provider) ? `Not available for ${provider.label}` : on ? `Turn off for ${provider.label}` : `Turn on for ${provider.label}`,
+      disabled: !canAutoSwitch(provider) || Boolean(state.busyAction),
+      onClick: () => post({ type: 'toggleAutoSwitch', provider: provider.id, enabled: !on }),
+    });
   }
 
   function autoWhere(elsewhere) {
@@ -2300,32 +2328,13 @@
 
   function renderAutoSwitchBar(current, caps) {
     const { on, elsewhere } = autoState(current.id);
-    const canAuto = Boolean(caps.auto && (current.capabilities?.autoSwitch ?? true));
-    const nextItem = on && state.autoQueue?.provider === current.id ? (state.autoQueue.items || [])[0] || null : null;
-    const next = nextItem ? `Next: ${nextItem.label}, ${nextItem.reason}` : 'No other account is ready';
-    const statusText = on ? next : 'Off. You switch accounts yourself.';
+    const statusText = autoStatus(current);
 
     const primaryStrategy = (current.capabilities?.strategies || [])[0];
 
     return el('div', { class: `autoswitch-bar${on ? ' is-on' : ''}` }, [
       el('div', { class: 'autoswitch-left' }, [
-        el('button', {
-          class: 'switch',
-          role: 'switch',
-          'aria-checked': on ? 'true' : 'false',
-          title: canAuto
-            ? on
-              ? `Stop auto-switch for ${current.label}`
-              : `Start auto-switch for ${current.label}`
-            : 'Auto-switch is not supported for this provider/CLI',
-          disabled: !canAuto || Boolean(state.busyAction),
-          onClick: () =>
-            post({
-              type: 'toggleAutoSwitch',
-              provider: current.id,
-              enabled: !on,
-            }),
-        }),
+        autoToggle(current),
         el('div', { class: 'autoswitch-meta' }, [
           el('span', { class: 'autoswitch-title', text: 'Auto-Switch' }),
           el('span', { class: 'autoswitch-sub', text: statusText, title: elsewhere ? `${statusText}. ${autoWhere(elsewhere)}.` : statusText }),
@@ -3382,6 +3391,7 @@
           }, [
             el('span', { class: 'home-line' }, [
               el('strong', { text: provider.label }),
+              autoState(provider.id).on ? el('span', { class: 'badge ok', text: 'Auto', title: `Auto-Switch is on for ${provider.label}` }) : null,
               el('span', { class: 'home-account', text: active ? active.alias || active.email : '' }),
             ]),
             win
@@ -3710,34 +3720,25 @@
   /** Claude Code can report its own limits, which are newer than any check SwapDeck may make. */
   function renderLiveLimits() {
     const live = state.liveLimits;
-    if (!live) return null;
+    if (!live || !providerEnabled('claude')) return null;
     const age = live.lastAt ? Date.now() - Date.parse(live.lastAt) : null;
-    return el('div', { class: 'live-limits' }, [
-      el('div', { class: 'autoswitch-left' }, [
+    const heard = age === null ? 'Waiting for the next reply.' : `Last reply ${age < 60_000 ? 'just now' : `${Math.round(age / 60_000)} min ago`}.`;
+    return el('div', { class: 'setting-row' }, [
+      el('div', { class: 'setting-line' }, [
+        el('label', { for: 'setting-live-limits', text: 'Live limits for Claude Code' }),
         el('button', {
           class: 'switch',
+          id: 'setting-live-limits',
           role: 'switch',
-          'aria-checked': live.on ? 'true' : 'false',
-          'aria-label': 'Live limits',
+          'aria-checked': String(live.on),
           onClick: () => post({ type: 'setLiveLimits', on: !live.on }),
         }),
-        el('div', { class: 'autoswitch-meta' }, [
-          el('span', { class: 'account-name', text: 'Live limits' }),
-          el('span', {
-            class: 'autoswitch-sub',
-            text: !live.on
-              ? 'Off · checks every few minutes'
-              : age === null
-                ? 'On · waiting for the next Claude reply'
-                : `On · last reply ${age < 60_000 ? 'just now' : `${Math.round(age / 60_000)} min ago`}`,
-          }),
-        ]),
       ]),
       el('div', {
-        class: 'account-sub wrap',
+        class: 'setting-hint',
         text: live.on
-          ? 'Claude Code tells SwapDeck your usage after every reply. Chats that were open before you turned this on join after you reload VS Code.'
-          : 'Several chats at once can use up a limit between two checks. Turn this on and Claude Code tells SwapDeck your usage after every reply. It adds a small add-on to Claude Code that saves only the percentages, on this computer.',
+          ? `Claude Code reports your usage after every reply. ${heard} Chats that were open before you turned this on join after you reload VS Code.`
+          : 'Usage is checked every few minutes, and several chats at once can hit the limit in between. With this on, Claude Code reports it after every reply. It adds a small add-on to Claude Code that saves only the percentages, on this computer.',
       }),
     ]);
   }
@@ -3751,74 +3752,59 @@
       projections: state.history.projections.filter((item) => providerEnabled(item.provider)),
     };
     const tokenStats = state.tokenStats;
-    const provider = state.selectedProvider || 'claude';
-    const live = autoState(provider);
-    const label = providerNames[provider] || provider;
     const busy = Boolean(state.busyAction);
-    const isRunningHere = live.on;
-    const canAuto = Boolean(caps.auto);
+    const providers = (state.snapshot?.providers || []).filter((p) => p.accounts.length > 0);
+    const switching = providers.filter(canAutoSwitch);
+    const provider = switching.some((p) => p.id === checkProviderId) ? checkProviderId
+      : switching.some((p) => p.id === state.selectedProvider) ? state.selectedProvider : switching[0]?.id || 'claude';
+    const canAuto = switching.length > 0;
+    const limit = configValueOf('autoswitch.threshold')?.displayValue;
 
-    // 1. Live Auto-Switch Toggle
-    const liveCard = el('div', { class: `card${isRunningHere ? ' active-card' : ''}` }, [
-      el('div', { class: 'toolbar' }, [
-        el('div', { class: 'autoswitch-left' }, [
-          el('button', {
-            class: 'switch',
-            role: 'switch',
-            'aria-checked': isRunningHere ? 'true' : 'false',
-            disabled: !canAuto || busy,
-            onClick: () =>
-              post({
-                type: 'toggleAutoSwitch',
-                provider,
-                enabled: !isRunningHere,
-              }),
-          }),
-          el('div', { class: 'autoswitch-meta' }, [
-            el('span', { class: 'account-name', text: `Auto-Switch for ${label}` }),
-            el('span', {
-              class: 'autoswitch-sub',
-              text: isRunningHere ? `On · ${autoText(live.message)}` : 'Off · you switch accounts yourself',
-            }),
-          ]),
-        ]),
-      ]),
+    // 1. One switch per tool
+    const liveCard = el('div', { class: 'card' }, [
+      el('span', { class: 'account-name', text: 'Auto-Switch' }),
       el('div', {
         class: 'account-sub wrap',
-        text: live.elsewhere
-          ? `${autoWhere(live.elsewhere)}. You can turn it off here, and if that window closes, this one carries on.`
-          : 'Moves you to the next account when the one in use reaches your limit. The switch counts for all VS Code windows on this computer.',
+        text: `When the account in use reaches ${/^\d/.test(limit || '') ? `${Number(limit)}% of a limit` : 'your limit'}, SwapDeck moves to the next one by itself. Turn it on for each tool you want.`,
       }),
-      provider === 'claude' ? renderLiveLimits() : null,
+      ...(providers.length > 0
+        ? providers.map((p) => {
+            const { on, elsewhere } = autoState(p.id);
+            return el('div', { class: `auto-row${on ? ' is-on' : ''}` }, [
+              el('div', { class: 'autoswitch-meta' }, [
+                el('span', { class: 'account-name', text: p.label }),
+                el('span', { class: 'account-sub wrap', text: autoStatus(p) }),
+                elsewhere ? el('span', { class: 'account-sub wrap', text: autoWhere(elsewhere) }) : null,
+              ]),
+              canAutoSwitch(p) ? autoToggle(p) : null,
+            ]);
+          })
+        : [el('div', { class: 'account-sub wrap', text: 'Add an account first.' })]),
     ]);
 
-    // 1b. Live Switch Order / Next-Up Queue
-    const queue = state.autoQueue && state.autoQueue.provider === provider ? state.autoQueue : null;
-    const queueItems = queue?.items || [];
-    const queueCard = el('div', { class: 'card' }, [
+    // 1b. Who comes next, for each tool that switches by itself
+    const queues = switching.filter((p) => autoState(p.id).on).map((p) => ({ label: p.label, ...queueOf(p.id) })).filter((q) => q.items);
+    const queueCard = queues.length === 0 ? null : el('div', { class: 'card' }, [
       el('div', { class: 'toolbar' }, [
         el('span', { class: 'account-name', text: 'Next accounts' }),
-        el('span', { class: 'account-sub', text: STRATEGY_LABELS[queue?.strategy || 'best'] || queue?.strategy }),
+        el('span', { class: 'account-sub', text: STRATEGY_LABELS[queues[0].strategy] || queues[0].strategy }),
       ]),
-      ...(queueItems.length > 0
-        ? queueItems.map((item) =>
-            el('div', { class: 'kv-row' }, [
-              el('div', { class: 'queue-left' }, [
-                el('span', {
-                  class: `queue-rank${item.rank === 1 ? ' is-next' : ''}`,
-                  text: item.rank,
-                }),
-                el('span', { class: 'account-name', text: item.label }),
-                item.standby ? el('span', { class: 'badge info', text: 'standby' }) : null,
+      ...queues.flatMap((queue) => [
+        queues.length > 1 ? el('div', { class: 'queue-tool', text: queue.label }) : null,
+        ...(queue.items.length > 0
+          ? queue.items.map((item) =>
+              el('div', { class: 'kv-row' }, [
+                el('div', { class: 'queue-left' }, [
+                  el('span', { class: `queue-rank${item.rank === 1 ? ' is-next' : ''}`, text: item.rank }),
+                  el('span', { class: 'account-name', text: item.label }),
+                  item.standby ? el('span', { class: 'badge info', text: 'standby' }) : null,
+                ]),
+                el('span', { class: 'kv-val', text: item.reason }),
               ]),
-              el('span', { class: 'kv-val', text: item.reason }),
-            ]),
-          )
-        : [el('div', { class: 'account-sub wrap', text: 'No eligible backup accounts right now.' })]),
-      el('div', {
-        class: 'account-sub wrap',
-        text: 'Accounts are tried from top to bottom. Standby accounts are saved as a last resort.',
-      }),
+            )
+          : [el('div', { class: 'account-sub wrap', text: 'No other account is ready.' })]),
+      ]),
+      el('div', { class: 'account-sub wrap', text: 'Tried from top to bottom. Standby accounts are a last resort.' }),
     ]);
 
     // 2. Editable Auto-Switch Rules
@@ -3835,7 +3821,10 @@
     const rulesCard = caps.config
       ? el('div', { class: 'card' }, [
           el('div', { class: 'toolbar' }, [
-            el('span', { class: 'account-name', text: 'Rules' }),
+            el('div', { class: 'autoswitch-meta' }, [
+              el('span', { class: 'account-name', text: 'Rules' }),
+              switching.length > 1 ? el('span', { class: 'account-sub', text: `For ${switching.map((p) => p.label).join(' and ')}` }) : null,
+            ]),
             el('button', {
               class: 'btn compact ghost',
               text: state.config ? 'Reload' : 'Load Rules',
@@ -3843,6 +3832,7 @@
               onClick: () => post({ type: 'loadConfig' }),
             }),
           ]),
+          renderLiveLimits(),
           ...(rulesRows.length > 0
             ? rulesRows
             : [
@@ -3867,14 +3857,20 @@
     // 3. Plain-English One-Time Check (replaces cryptic Dry Run / Run Once)
     const outcomeSummary = auto ? formatAutoOutcome(auto) : null;
     const checkCard = el('div', { class: 'card' }, [
-      el('div', { class: 'account-name', text: 'Check now' }),
+      el('div', { class: 'toolbar' }, [
+        el('span', { class: 'account-name', text: 'Check now' }),
+        switching.length > 1
+          ? el('select', { class: 'select', 'aria-label': 'Tool to check', onChange: (e) => { checkProviderId = e.target.value; } },
+              switching.map((p) => el('option', { value: p.id, text: p.label, selected: p.id === provider })))
+          : null,
+      ]),
       el(
         'button',
         {
           class: 'option-card',
           disabled: busy || !canAuto,
           icon: 'eye',
-          onClick: () => post({ type: 'runAutoOnce', provider, dryRun: true }),
+          onClick: () => post({ type: 'runAutoOnce', provider: checkProviderId || provider, dryRun: true }),
         },
         [
           el('span', { class: 'option-title', text: 'Preview' }),
@@ -3890,7 +3886,7 @@
           class: 'option-card',
           disabled: busy || !canAuto,
           icon: 'swap',
-          onClick: () => post({ type: 'runAutoOnce', provider, dryRun: false }),
+          onClick: () => post({ type: 'runAutoOnce', provider: checkProviderId || provider, dryRun: false }),
         },
         [
           el('span', { class: 'option-title', text: 'Check and switch' }),
@@ -3915,29 +3911,8 @@
         : null,
     ]);
 
-    // 4. Running Instances (terminals, desktop windows, Codex/OpenCode live sessions, Auto-Switch loop)
+    // 4. Running sessions: terminals, desktop windows, Codex and OpenCode
     const instanceRows = [];
-    const loops = [
-      ...(state.autoSwitch?.running ? [{ provider: state.autoSwitch.provider, message: state.autoSwitch.lastMessage, where: 'This window' }] : []),
-      ...(state.autoElsewhere || []).map((a) => ({ provider: a.provider, message: a.message, where: a.window ? `Window “${a.window}”` : 'Another window' })),
-    ];
-    for (const loop of loops) {
-      instanceRows.push(
-        el('div', { class: 'kv-row' }, [
-          el('div', {}, [
-            el('div', { class: 'account-name', text: `Auto-Switch for ${providerNames[loop.provider] || loop.provider}` }),
-            el('div', { class: 'account-sub', text: `${loop.where} · ${autoText(loop.message)}` }),
-          ]),
-          el('div', { class: 'toolbar-group' }, [
-            el('button', {
-              class: 'btn compact ghost',
-              text: 'Stop',
-              onClick: () => post({ type: 'toggleAutoSwitch', provider: loop.provider, enabled: false }),
-            }),
-          ]),
-        ]),
-      );
-    }
     for (const inst of state.trackedInstances || []) {
       if (!providerEnabled(inst.provider)) continue;
       instanceRows.push(
@@ -4025,7 +4000,7 @@
       ]),
       ...(instanceRows.length > 0
         ? instanceRows
-        : [el('div', { class: 'account-sub wrap', text: 'No active sessions or desktop windows detected.' })]),
+        : [el('div', { class: 'account-sub wrap', text: 'No open sessions or desktop windows.' })]),
     ]);
 
     // 5. Usage History (v1.9+) or Local Prompt Tokens (v1.7+)
@@ -4571,27 +4546,12 @@
     const current = providers.find((p) => p.id === state.selectedProvider) || providers[0];
     const autoHere = current ? autoState(current.id) : { on: false, elsewhere: null };
     const isRunningHere = autoHere.on;
-    const canAuto = Boolean(current && caps.auto && (current.capabilities?.autoSwitch ?? true));
     const primaryStrategy = current ? (current.capabilities?.strategies || [])[0] : null;
     const busy = Boolean(state.busyAction);
     const queueMap = current && isRunningHere ? queueMapFor(current.id) : new Map();
     const topBar = el('div', { class: 'mini-bar' }, [
-      el('div', { class: 'mini-auto' }, [
-        el('button', {
-          class: 'switch',
-          role: 'switch',
-          'aria-checked': isRunningHere ? 'true' : 'false',
-          'aria-label': 'Auto-Switch',
-          title: !canAuto ? 'Auto-Switch is not supported here' : autoHere.elsewhere ? `Auto-Switch is on. ${autoWhere(autoHere.elsewhere)}.` : isRunningHere ? 'Turn Auto-Switch off' : 'Turn Auto-Switch on',
-          disabled: !canAuto || busy || !current,
-          onClick: () =>
-            current &&
-            post({
-              type: 'toggleAutoSwitch',
-              provider: current.id,
-              enabled: !isRunningHere,
-            }),
-        }),
+      el('div', { class: 'mini-auto', title: current ? `Auto-Switch for ${current.label}: ${autoStatus(current)}${autoHere.elsewhere ? `. ${autoWhere(autoHere.elsewhere)}` : ''}` : '' }, [
+        current ? autoToggle(current) : null,
         el('span', { text: 'Auto' }),
       ]),
       el('div', { class: 'mini-actions' }, [

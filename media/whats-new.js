@@ -6,7 +6,7 @@ window.swapdeckNews = [
     date: 'December 2026',
     items: [
       { icon: 'live', title: 'Live limits', text: 'Claude Code tells SwapDeck your usage after every reply, so Auto-Switch acts within seconds of your limit and your chats keep working.', tab: 'auto' },
-      { icon: 'swap', title: 'One Auto-Switch for all windows', text: 'Turn it on or off in any VS Code window and every window shows it. If the window that runs it closes, another one carries on.', tab: 'auto' },
+      { icon: 'swap', title: 'Auto-Switch for each tool, in every window', text: 'Claude Code and Codex have their own switch and can both be on. Every VS Code window shows it, and another one carries on if one closes.', tab: 'auto' },
       { icon: 'palette', title: 'A new look', text: 'New logo and icons, larger text, calmer account cards and clearer settings.' },
       { icon: 'news', title: "What's new, all in one place", text: 'This page lists everything since the version you had before, even if you skipped a few updates.' },
     ],

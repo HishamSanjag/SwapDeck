@@ -4,7 +4,8 @@ All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapd
 
 ## [1.4.0]
 
-- **One Auto-Switch for all windows:** turning Auto-Switch on or off in one VS Code window now shows in every window on the computer, and any window can change it. One window does the work. If it closes or crashes, another open window carries on within a few seconds. Auto-Switch stays on when you reopen VS Code until you turn it off. A rule changed in one window reaches the loop in another.
+- **Auto-Switch for each tool:** the Auto page lists your tools, each with its own switch, and Claude Code and Codex can both be on. Before, turning it on for one turned it off for the other without saying so. **All** marks the tools that switch by themselves.
+- **The same in all windows:** turning Auto-Switch on or off in one VS Code window now shows in every window on the computer, and any window can change it. One window does the work. If it closes or crashes, another open window carries on within a few seconds. Auto-Switch stays on when you reopen VS Code until you turn it off. A rule changed in one window reaches the loop in another.
 - **What's new:** after an update, one line in the panel leads to a page with the main changes of every version since the one you had, even if you skipped some. Open it any time with the star in the header or `SwapDeck: What's New`.
 - **New look:** a new logo, one set of icons, larger text, calmer account cards, and tabs like those of VS Code. **Config** is now called **Settings**. The panel follows light, dark and high-contrast themes.
 - An account change made in one window shows in the others at once.

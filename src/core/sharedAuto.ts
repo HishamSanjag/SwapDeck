@@ -22,8 +22,8 @@ interface Owner {
 }
 
 export interface SharedAutoHooks {
-  /** The loop of this window, if it runs one. */
-  running(): { provider: string; startedAt: string | null; message: string | null } | null;
+  /** The loop of this window for that provider, if it runs one. */
+  running(provider: string): { startedAt: string | null; message: string | null } | null;
   /** Whether this window could start the loop now. */
   canStart(provider: string): boolean;
   start(provider: string): void;
@@ -51,7 +51,7 @@ function isAlive(pid: number): boolean {
 }
 
 /**
- * Auto-Switch is one switch for the whole computer, though one window runs it. Each window
+ * Each tool's Auto-Switch is one switch for the whole computer, though one window runs it. Each window
  * reads the same few files: the user's choice, and a sign of life from the window at work.
  */
 export class SharedAuto {
@@ -62,9 +62,9 @@ export class SharedAuto {
   private readonly tickMs: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Taken over a moment ago; it counts if no other window did the same. */
-  private claimed: string | null = null;
+  private readonly claimed = new Set<string>();
   private readonly revs = new Map<string, number>();
-  private lastBeat = { at: 0, text: '' };
+  private readonly lastBeat = new Map<string, { at: number; text: string }>();
   private silent = new Map<string, number>();
   private busy = false;
 
@@ -98,7 +98,7 @@ export class SharedAuto {
   set(provider: string, on: boolean): void {
     const rev = this.wish(provider).rev;
     this.write(provider, { on, rev } satisfies Wish);
-    this.claimed = null;
+    this.claimed.delete(provider);
     if (on) {
       this.revs.set(provider, rev);
       this.beat(provider, true);
@@ -132,10 +132,9 @@ export class SharedAuto {
   /** Stops the loop in every window while logins are being moved or ccswap is replaced. */
   async hold(): Promise<() => void> {
     if (this.tickMs <= 0) return () => {};
-    this.claimed = null;
+    this.claimed.clear();
     this.write('hold', { by: this.id, pid: process.pid, until: Date.now() + HOLD_MS });
-    const own = this.hooks.running()?.provider;
-    if (own) this.release(own);
+    for (const provider of this.providers()) this.release(provider);
     const deadline = Date.now() + HOLD_WAIT_MS;
     while (this.elsewhere().length > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, Math.min(100, this.tickMs)));
     return () => {
@@ -157,7 +156,7 @@ export class SharedAuto {
   private async look(provider: string): Promise<void> {
     const wish = this.wish(provider);
     const owner = this.owner(provider);
-    const mine = this.hooks.running()?.provider === provider;
+    const mine = this.hooks.running(provider) !== null;
     if (mine) {
       if (!wish.on || this.isHeld() || (owner && owner.id !== this.id && this.isLive(provider, owner))) {
         await this.hooks.stop(provider);
@@ -171,26 +170,27 @@ export class SharedAuto {
       return;
     }
     if (!wish.on || this.isHeld() || (owner && owner.id !== this.id && this.isLive(provider, owner))) {
-      if (this.claimed === provider) this.claimed = null;
+      this.claimed.delete(provider);
       return;
     }
-    if (this.hooks.running() || !this.hooks.canStart(provider)) return;
-    if (this.claimed === provider && owner?.id === this.id) {
-      this.claimed = null;
+    if (!this.hooks.canStart(provider)) return;
+    if (this.claimed.has(provider) && owner?.id === this.id) {
+      this.claimed.delete(provider);
       this.revs.set(provider, wish.rev);
       this.hooks.start(provider);
       return;
     }
-    this.claimed = provider;
+    this.claimed.add(provider);
     this.beat(provider, true);
   }
 
   private beat(provider: string, force = false): void {
-    const own = this.hooks.running();
+    const own = this.hooks.running(provider);
     const about = { startedAt: own?.startedAt ?? null, message: own?.message ?? null, window: this.windowName() };
     const text = JSON.stringify(about);
-    if (!force && text === this.lastBeat.text && Date.now() - this.lastBeat.at < BEAT_MS) return;
-    this.lastBeat = { at: Date.now(), text };
+    const last = this.lastBeat.get(provider);
+    if (!force && text === last?.text && Date.now() - last.at < BEAT_MS) return;
+    this.lastBeat.set(provider, { at: Date.now(), text });
     this.write(`${provider}.owner`, { id: this.id, pid: process.pid, beat: Date.now(), ...about } satisfies Owner);
   }
 

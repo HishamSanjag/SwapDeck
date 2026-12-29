@@ -310,7 +310,7 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
   const controller = new SidebarController(client, host, ISOLATED);
   await controller.handleMessage({ type: 'ready' });
   assert.equal(controller.getState().extensionVersion, '1.0.0');
-  assert.equal(controller.getState().autoSwitch.running, false);
+  assert.ok(!controller.getState().autoSwitch.claude?.running);
   assert.deepEqual(controller.getState().snapshot?.providers.map((p) => p.id), ['claude', 'codex']);
   assert.ok(host.lastStatusBar?.text.includes('#1 primary'));
 
@@ -345,14 +345,14 @@ test('SidebarController refreshes, switches, gates destructive actions, and upda
 
   // Auto-switch live toggle ON starts stream, processes switch event, OFF stops it cleanly.
   await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
-  assert.equal(controller.getState().autoSwitch.running, true);
+  assert.equal(controller.getState().autoSwitch.claude?.running, true);
   assert.deepEqual(runner.streamArgs, ['auto', '--json']);
   runner.streamCallbacks?.onStdoutLine(
     JSON.stringify({ schemaVersion: 1, event: 'switch', to: 2, reason: 'threshold' }),
   );
-  assert.equal(controller.getState().autoSwitch.lastEvent?.event, 'switch');
+  assert.equal(controller.getState().autoSwitch.claude?.lastEvent?.event, 'switch');
   await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: false });
-  assert.equal(controller.getState().autoSwitch.running, false);
+  assert.ok(!controller.getState().autoSwitch.claude?.running);
   assert.equal(runner.streamStopped, 1);
 
   // Clear notices empties toast queue.
@@ -1221,13 +1221,13 @@ test('checkAndUpgradeTool pauses running Auto-Switch during upgrade and resumes 
   const controller = new SidebarController(client, host, { ...ISOLATED, platform: 'linux' });
   await controller.refresh();
   await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
-  assert.equal(controller.getState().autoSwitch.running, true);
+  assert.equal(controller.getState().autoSwitch.claude?.running, true);
 
   host.confirmResult = true;
   await controller.checkAndUpgradeTool();
 
   assert.equal(stoppedBeforeUpgrade, true, 'Auto-Switch should stop before running upgrade');
-  assert.equal(controller.getState().autoSwitch.running, true, 'Auto-Switch should resume after upgrade');
+  assert.equal(controller.getState().autoSwitch.claude?.running, true, 'Auto-Switch should resume after upgrade');
   controller.dispose();
 });
 
@@ -1257,7 +1257,7 @@ test('a changed Auto-Switch rule restarts the running loop, which reads its rule
   assert.deepEqual([starts, runner.streamStopped], [1, 0], 'other settings leave it alone');
   await change('autoswitch.threshold', '99');
   assert.deepEqual([starts, runner.streamStopped, savedAtStart], [2, 1, true]);
-  assert.equal(controller.getState().autoSwitch.running, true);
+  assert.equal(controller.getState().autoSwitch.claude?.running, true);
   controller.dispose();
 });
 
@@ -2141,7 +2141,7 @@ test('Auto-Switch acts at once on the limits Claude Code reports', async () => {
     await until('the loop starts again', () => runner.streamStopped === 2 && fed().length === 2);
     assert.deepEqual(fed().map((line) => line.rate_limits.five_hour.used_percentage), [0, 98]);
     assert.equal(fed()[0].session_id, fed()[1].session_id);
-    await until('Auto-Switch stays on', () => controller.getState().autoSwitch.running);
+    await until('Auto-Switch stays on', () => controller.getState().autoSwitch.claude?.running);
     runner.streamCallbacks?.onStdoutLine(JSON.stringify({ event: 'switch', from: { number: 1 }, to: { number: 2, email: 'a2@x.dev' }, trigger: 'proactive' }));
     assert.match(controller.getState().notices[0].message, /^#1 reached 98% of its 5-hour limit\. Auto-Switch moved to #2\.$/);
 
@@ -2172,7 +2172,7 @@ test('a real check pauses the running loop, because ccswap refuses it otherwise'
   assert.equal(runner.streamStopped, 0, 'a preview runs beside it');
   await controller.handleMessage({ type: 'runAutoOnce', provider: 'claude', dryRun: false });
   assert.equal(runner.streamStopped, 1);
-  assert.equal(controller.getState().autoSwitch.running, true);
+  assert.equal(controller.getState().autoSwitch.claude?.running, true);
   await controller.dispose();
 });
 
@@ -2203,7 +2203,7 @@ test('Auto-Switch is one switch for all windows of a computer', async () => {
     await Promise.all([a, b, c].map((w) => w.controller.refresh()));
     await a.toggle(true);
     await until('the others show it', () => b.state().autoElsewhere[0]?.window === 'app' && c.state().autoElsewhere.length === 1);
-    assert.equal(b.state().autoSwitch.running, false);
+    assert.ok(!b.state().autoSwitch.claude?.running);
     assert.match(b.host.lastStatusBar?.text ?? '', /\$\(sync\)/);
     assert.deepEqual([a.loops(), b.loops(), c.loops()], [1, 0, 0], 'one window does the work');
 
@@ -2213,13 +2213,13 @@ test('Auto-Switch is one switch for all windows of a computer', async () => {
 
     await b.toggle(false);
     assert.deepEqual(b.state().autoElsewhere, []);
-    await until('any window can turn it off', () => !a.state().autoSwitch.running && a.stops() === 2);
+    await until('any window can turn it off', () => !a.state().autoSwitch.claude?.running && a.stops() === 2);
     await until('for all', () => c.state().autoElsewhere.length === 0);
 
     await b.toggle(true);
     await until('any window can turn it on', () => a.state().autoElsewhere[0]?.window === 'website');
     await b.controller.dispose();
-    const working = () => [a, c].filter((w) => w.state().autoSwitch.running);
+    const working = () => [a, c].filter((w) => w.state().autoSwitch.claude?.running);
     await until('another window carries on when that one closes', () => working().length === 1);
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(working().length, 1);
@@ -2251,7 +2251,7 @@ test('Auto-Switch waits for a loop that a closing window left behind', async () 
     await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
     runner.streamCallbacks?.onStdoutLine('{"schemaVersion":1,"error":{"type":"LockError","message":"Another Claude auto-switch is already running (process 12). Stop it before starting this one."}}');
     runner.streamCallbacks?.onExit(0, null);
-    assert.equal(controller.getState().autoSwitch.running, false);
+    assert.ok(!controller.getState().autoSwitch.claude?.running);
     assert.equal(wish(), true, 'it tries again soon');
     assert.equal(controller.getState().notices.some((n) => n.severity === 'error'), false);
 
@@ -2273,4 +2273,41 @@ test('news counts as seen on every start once it was opened', async () => {
   assert.equal(controller.getState().newsSeen, '1.0.0');
   assert.equal(new SidebarController(client, host, ISOLATED).getState().newsSeen, '1.0.0');
   await controller.dispose();
+});
+
+test('Claude Code and Codex switch by themselves side by side', async () => {
+  const runner = new MockRunner();
+  const loops: Array<{ provider: string; callbacks: CliStreamCallbacks; stopped: boolean }> = [];
+  runner.spawnLineStream = (_binary, args, callbacks) => {
+    const loop = { provider: args[0] === 'codex' ? 'codex' : 'claude', callbacks, stopped: false };
+    loops.push(loop);
+    return { pid: 1, stop: () => { loop.stopped = true; } };
+  };
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, new MockHost(), ISOLATED);
+  const toggle = (provider: string, enabled: boolean) => controller.handleMessage({ type: 'toggleAutoSwitch', provider, enabled });
+  const on = () => Object.entries(controller.getState().autoSwitch).filter(([, loop]) => loop.running).map(([id]) => id).sort();
+  const open = () => loops.filter((l) => !l.stopped).map((l) => l.provider).sort();
+  await controller.refresh();
+  assert.ok(['claude', 'codex'].every((id) => controller.getState().autoQueues.some((q) => q.provider === id)));
+
+  await toggle('claude', true);
+  await toggle('codex', true);
+  assert.deepEqual([on(), open()], [['claude', 'codex'], ['claude', 'codex']], 'turning on one leaves the other on');
+
+  loops.find((l) => l.provider === 'codex')!.callbacks.onStdoutLine('{"event":"switch","to":{"number":2},"trigger":"proactive"}');
+  assert.match(controller.getState().notices[0].message, /^Auto-Switch moved Codex to #2/);
+  assert.equal(controller.getState().autoSwitch.claude.lastEvent, null, 'news of one tool is not shown for the other');
+
+  await controller.handleMessage({ type: 'setConfigDirect', key: 'autoswitch.threshold', value: '95' });
+  assert.deepEqual([on(), open(), loops.length], [['claude', 'codex'], ['claude', 'codex'], 4], 'both read a changed rule');
+
+  await toggle('claude', false);
+  assert.deepEqual([on(), open()], [['codex'], ['codex']]);
+  await toggle('agy', true);
+  assert.deepEqual(on(), ['codex'], 'a tool that ccswap cannot switch stays off');
+  assert.match(controller.getState().notices[0].message, /not available for Antigravity/);
+  await controller.dispose();
+  assert.deepEqual(open(), []);
 });

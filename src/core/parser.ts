@@ -68,7 +68,7 @@ function defaultCapabilitiesFor(id: string): ProviderCapabilities {
     strategies: isClaude ? ['best', 'next-available', 'consume-first'] : isCodex ? ['best'] : [],
     disable: !isOpencode,
     standby: isClaude || isCodex || id === 'agy',
-    autoSwitch: isClaude || isCodex || id === 'agy',
+    autoSwitch: isClaude || isCodex,
     restartAfterSwitch: isCodex || id === 'agy',
     sessionMode: isClaude || isCodex || isOpencode,
   };
@@ -419,7 +419,8 @@ function normalizeProviderCapabilities(
     strategies,
     disable: asBoolean(rawCaps.disable) ?? defaults.disable,
     standby: asBoolean(rawCaps.standby) ?? defaults.standby,
-    autoSwitch: asBoolean(rawCaps.autoSwitch) ?? defaults.autoSwitch,
+    // ccswap has no loop for Antigravity alone, whatever an older one says about it.
+    autoSwitch: id !== 'agy' && (asBoolean(rawCaps.autoSwitch) ?? defaults.autoSwitch),
     restartAfterSwitch: asBoolean(rawCaps.restartAfterSwitch) ?? defaults.restartAfterSwitch,
     sessionMode: asBoolean(rawCaps.sessionMode) ?? defaults.sessionMode,
   };

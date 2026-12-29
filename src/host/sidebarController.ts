@@ -128,6 +128,9 @@ function eventAccountNumber(account: unknown): string {
 
 const isLockedOut = (message: string | null | undefined): boolean => /auto-switch is already running/i.test(message ?? '');
 
+const TOOL_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', 'opencode-ultra': 'OpenCode Ultra' };
+const toolName = (provider: string): string => TOOL_NAMES[provider] ?? provider;
+
 const liveKey = (account: AccountRow): string => `${account.number}:${account.email}`;
 
 /** Runs a CLI in a VS Code terminal. npm installs `.cmd`/`.ps1` shims a terminal cannot start. */
@@ -240,7 +243,6 @@ function enabledProviders(value: unknown): string[] {
 
 const IDLE_AUTO_SWITCH: AutoSwitchLiveState = {
   running: false,
-  provider: null,
   startedAt: null,
   lastEvent: null,
   lastMessage: null,
@@ -321,7 +323,7 @@ export class SidebarController {
   private readonly shared: SharedAuto;
   private seenSwitchAt: number | null = null;
   /** Another loop still held ccswap's lock, such as one that a closing window leaves behind. */
-  private autoLocked = { since: 0, until: 0 };
+  private readonly autoLocked = new Map<string, { since: number; until: number }>();
   private readonly liveReadings = new Map<string, LiveReading>();
   /** Chats that hit the limit since the last switch. */
   private readonly stoppedChats = new Set<string>();
@@ -338,7 +340,8 @@ export class SidebarController {
   private state: SidebarState;
   private binary: DetectedBinary | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private autoSwitchHandle: CliProcessHandle | null = null;
+  /** The running Auto-Switch loops, by provider. */
+  private readonly autoSwitchHandles = new Map<string, CliProcessHandle>();
   private activeRefreshPromise: Promise<void> | null = null;
   private queuedForegroundRefresh: { forceProbe: boolean; background: boolean } | null = null;
   /** Grows with every switch, so a listing that began before one is not shown after it. */
@@ -387,9 +390,9 @@ export class SidebarController {
       binaryMissing: false,
       lastError: null,
       notices: [],
-      autoSwitch: { ...IDLE_AUTO_SWITCH },
+      autoSwitch: {},
       autoElsewhere: [],
-      autoQueue: null,
+      autoQueues: [],
       compatibility: null,
       snapshot: null,
       history: null,
@@ -440,23 +443,25 @@ export class SidebarController {
       this.storeEnv,
       () => host.getWorkspaceFolder()?.split(/[\\/]/).pop() || null,
       {
-        running: () => {
-          const { running, provider, startedAt, lastMessage } = this.state.autoSwitch;
-          return running && provider ? { provider, startedAt, message: lastMessage } : null;
+        running: (provider) => {
+          const { running, startedAt, lastMessage } = this.autoSwitchOf(provider);
+          return running ? { startedAt, message: lastMessage } : null;
         },
         canStart: (provider) =>
           Boolean(
             this.binary && this.state.compatibility?.capabilities.auto && this.state.snapshot &&
-              !this.state.busyAction && !this.autoSwitchHandle && Date.now() >= this.autoLocked.until && this.state.enabledProviders.includes(provider),
+              !this.state.busyAction && !this.autoSwitchHandles.has(provider) &&
+              Date.now() >= (this.autoLocked.get(provider)?.until ?? 0) && this.state.enabledProviders.includes(provider) && this.canAutoSwitch(provider),
           ),
         start: (provider) => this.toggleAutoSwitch(provider, true, true),
-        stop: async () => {
-          this.stopAutoSwitchProcess(true);
+        stop: async (provider) => {
+          this.stopAutoSwitchProcess(provider, true);
           this.updateStatusBar();
           this.pushState();
           await this.autoSwitchStopping;
         },
-        restart: () => void this.reloadAutoSwitchRules(),
+        // Another window changed a rule.
+        restart: (provider) => void this.loadConfig().then(() => this.restartAutoSwitch(provider)),
         looked: (elsewhere) => this.showSharedAuto(elsewhere),
       },
       options?.autoTickMs,
@@ -515,15 +520,35 @@ export class SidebarController {
     this.pushState();
   }
 
-  /** Another window changed a rule. The loop reads them only when it starts. */
-  private async reloadAutoSwitchRules(): Promise<void> {
-    await this.loadConfig();
-    const resume = await this.pauseAutoSwitch();
-    resume();
+  private autoSwitchOf(provider: string): AutoSwitchLiveState {
+    return this.state.autoSwitch[provider] ?? IDLE_AUTO_SWITCH;
+  }
+
+  private setAutoSwitch(provider: string, change: Partial<AutoSwitchLiveState>): void {
+    this.state = {
+      ...this.state,
+      autoSwitch: { ...this.state.autoSwitch, [provider]: { ...this.autoSwitchOf(provider), ...change } },
+    };
+  }
+
+  private get autoSwitching(): string[] {
+    return Object.keys(this.state.autoSwitch).filter((provider) => this.state.autoSwitch[provider].running);
+  }
+
+  private canAutoSwitch(provider: string): boolean {
+    return Boolean(this.allProviders.find((p) => p.id === provider)?.capabilities.autoSwitch);
+  }
+
+  /** A loop reads its rules, and looks at the accounts, when it starts. */
+  private async restartAutoSwitch(provider: string): Promise<void> {
+    this.endAutoSwitchProcess(provider);
+    await this.autoSwitchStopping;
+    // Turned off or paused meanwhile.
+    if (this.binary && this.autoSwitchOf(provider).running && !this.autoSwitchHandles.has(provider)) this.startAutoSwitchProcess(this.binary, provider);
   }
 
   private get autoSwitchesClaude(): boolean {
-    return this.state.autoSwitch.running && this.state.autoSwitch.provider === 'claude';
+    return this.autoSwitchOf('claude').running;
   }
 
   /** ccswap takes live numbers since 1.15.0, the version that also keeps renewed logins. */
@@ -651,24 +676,22 @@ export class SidebarController {
       text: `#${account.number} reached ${Math.floor(reached.pct)}% of its ${reached.id === '5h' ? '5-hour' : 'weekly'} limit`,
       at: Date.now(),
     };
-    this.endAutoSwitchProcess();
-    await this.autoSwitchStopping;
-    // Turned off or paused meanwhile.
-    if (this.autoSwitchesClaude && !this.autoSwitchHandle) this.startAutoSwitchProcess(binary, 'claude');
+    await this.restartAutoSwitch('claude');
   }
 
   private autoSwitchEnded(provider: string): void {
-    if (!isLockedOut(this.state.autoSwitch.lastMessage)) {
+    if (!isLockedOut(this.autoSwitchOf(provider).lastMessage)) {
       this.shared.ended(provider);
       return;
     }
     const now = Date.now();
-    if (now - this.autoLocked.until > AUTO_LOCK_RETRY_MS) this.autoLocked.since = now;
-    this.autoLocked.until = now + AUTO_LOCK_RETRY_MS;
-    if (now - this.autoLocked.since < AUTO_LOCK_WAIT_MS) return;
-    this.autoLocked = { since: 0, until: 0 };
+    const lock = this.autoLocked.get(provider);
+    const since = lock && now - lock.until <= AUTO_LOCK_RETRY_MS ? lock.since : now;
+    this.autoLocked.set(provider, { since, until: now + AUTO_LOCK_RETRY_MS });
+    if (now - since < AUTO_LOCK_WAIT_MS) return;
+    this.autoLocked.delete(provider);
     this.shared.ended(provider);
-    this.addNotice('warning', 'Another program on this computer already runs Auto-Switch, such as "ccswap auto" in a terminal. Stop it there to use the switch here.');
+    this.addNotice('warning', `Another program on this computer already runs Auto-Switch for ${toolName(provider)}, such as ccswap in a terminal. Stop it there to use the switch here.`);
   }
 
   private announceAutoSwitch(provider: string, event: AutoEvent): void {
@@ -676,12 +699,14 @@ export class SidebarController {
     const stopped = provider === 'claude' ? this.stoppedChats.size : 0;
     // A later switch has a reason of its own.
     const why = provider === 'claude' && this.liveReason && Date.now() - this.liveReason.at < LIVE_RETRY_MS ? this.liveReason.text : null;
-    this.liveReason = null;
-    this.stoppedChats.clear();
+    if (provider === 'claude') {
+      this.liveReason = null;
+      this.stoppedChats.clear();
+    }
     this.addNotice(
       'success',
       [
-        why ? `${why}. Auto-Switch moved to #${to}.` : `Auto-switched ${provider} to #${to}${event.reason ? ` (${event.reason})` : ''}.`,
+        why ? `${why}. Auto-Switch moved to #${to}.` : `Auto-Switch moved ${toolName(provider)} to #${to}${event.reason ? ` (${event.reason})` : ''}.`,
         ...(stopped > 0 ? [`${stopped === 1 ? 'One chat' : `${stopped} chats`} had stopped already. Send "continue" there.`] : []),
       ].join(' '),
       stopped > 0 ? { quiet: false } : undefined,
@@ -761,11 +786,11 @@ export class SidebarController {
   }
 
   private applyProviders(ids: string[]): void {
-    const { snapshot, selectedProvider, autoSwitch } = this.state;
+    const { snapshot, selectedProvider } = this.state;
     const providers = this.allProviders.filter((p) => ids.includes(p.id));
-    if (autoSwitch.running && autoSwitch.provider && !ids.includes(autoSwitch.provider)) {
-      this.stopAutoSwitchProcess(true);
-      this.shared.set(autoSwitch.provider, false);
+    for (const provider of this.autoSwitching.filter((id) => !ids.includes(id))) {
+      this.stopAutoSwitchProcess(provider, true);
+      this.shared.set(provider, false);
     }
     this.state = {
       ...this.state,
@@ -801,7 +826,7 @@ export class SidebarController {
     this.devices.dispose();
     this.live.stop();
     if (this.liveTimer) clearTimeout(this.liveTimer);
-    this.stopAutoSwitchProcess(false);
+    this.stopAutoSwitches();
     // Another window may carry on, but only once this loop is gone.
     this.autoSwitchStopping = this.autoSwitchStopping.finally(() => this.shared.stop());
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
@@ -809,62 +834,47 @@ export class SidebarController {
     return this.autoSwitchStopping;
   }
 
-  private endAutoSwitchProcess(): void {
-    if (this.autoSwitchHandle) {
-      const handle = this.autoSwitchHandle;
-      this.autoSwitchHandle = null;
-      const renewal = this.platform === 'win32' ? waitForLoginRenewal(this.storeEnv) : null;
-      if (renewal) {
-        this.autoSwitchStopping = renewal.then(() => {
-          handle.stop();
-          return handle.exited;
-        });
-      } else {
+  private endAutoSwitchProcess(provider: string): void {
+    const handle = this.autoSwitchHandles.get(provider);
+    if (!handle) return;
+    this.autoSwitchHandles.delete(provider);
+    const renewal = this.platform === 'win32' ? waitForLoginRenewal(this.storeEnv) : null;
+    let exited: Promise<void> | undefined;
+    if (renewal) {
+      exited = renewal.then(() => {
         handle.stop();
-        this.autoSwitchStopping = Promise.resolve(handle.exited);
-      }
+        return handle.exited;
+      });
+    } else {
+      handle.stop();
+      exited = handle.exited;
     }
+    this.autoSwitchStopping = Promise.all([this.autoSwitchStopping, exited]).then(() => {});
   }
 
-  private stopAutoSwitchProcess(updateMessage: boolean): void {
-    this.endAutoSwitchProcess();
-    if (this.state.autoSwitch.running || updateMessage) {
-      this.state = {
-        ...this.state,
-        autoSwitch: {
-          ...this.state.autoSwitch,
-          running: false,
-          pid: null,
-          lastMessage: updateMessage ? 'Stopped' : this.state.autoSwitch.lastMessage,
-        },
-      };
-    }
+  private stopAutoSwitchProcess(provider: string, byChoice: boolean): void {
+    this.endAutoSwitchProcess(provider);
+    if (!this.autoSwitchOf(provider).running && !byChoice) return;
+    this.setAutoSwitch(provider, { running: false, pid: null, ...(byChoice ? { lastMessage: 'Stopped' } : {}) });
+  }
+
+  private stopAutoSwitches(): void {
+    for (const provider of this.autoSwitching) this.stopAutoSwitchProcess(provider, false);
   }
 
   private recomputeAutoQueue(): void {
-    const providers = this.state.snapshot?.providers ?? [];
-    const provider =
-      providers.find((p) => p.id === this.state.selectedProvider) ?? providers[0];
-    if (!provider) {
-      this.state = { ...this.state, autoQueue: null };
-      return;
-    }
-    const strategy =
-      this.state.config?.entries.find((e) => e.key === 'autoswitch.strategy')?.displayValue ||
-      'best';
-    this.state = {
-      ...this.state,
-      autoQueue: computeAutoSwitchQueue(provider, strategy),
-    };
+    const strategy = this.state.config?.entries.find((e) => e.key === 'autoswitch.strategy')?.displayValue || 'best';
+    const providers = (this.state.snapshot?.providers ?? []).filter((p) => p.capabilities.autoSwitch);
+    this.state = { ...this.state, autoQueues: providers.map((p) => computeAutoSwitchQueue(p, strategy)) };
   }
 
   private toggleAutoSwitch(provider: string, enabled: boolean, quiet = false): void {
     if (!enabled) {
-      if (this.state.autoSwitch.running && this.state.autoSwitch.provider === provider) this.stopAutoSwitchProcess(true);
+      if (this.autoSwitchOf(provider).running) this.stopAutoSwitchProcess(provider, true);
       this.shared.set(provider, false);
       this.state = { ...this.state, autoElsewhere: this.shared.elsewhere() };
       this.recomputeAutoQueue();
-      this.addNotice('info', `Auto-switch stopped for ${provider}.`);
+      this.addNotice('info', `Auto-Switch is off for ${toolName(provider)}.`);
       this.updateStatusBar();
       this.pushState();
       return;
@@ -880,25 +890,18 @@ export class SidebarController {
       return;
     }
 
-    // One window runs one loop.
-    const before = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
-    this.stopAutoSwitchProcess(false);
-    if (before && before !== provider) this.shared.set(before, false);
+    if (!this.canAutoSwitch(provider)) {
+      this.addNotice('warning', `Auto-Switch is not available for ${toolName(provider)}.`);
+      this.pushState();
+      return;
+    }
+
+    this.stopAutoSwitchProcess(provider, false);
     if (this.shared.elsewhere().some((a) => a.provider === provider)) return;
-    this.state = {
-      ...this.state,
-      autoSwitch: {
-        running: true,
-        provider,
-        startedAt: new Date().toISOString(),
-        lastEvent: null,
-        lastMessage: 'Monitoring quota...',
-        pid: null,
-      },
-    };
+    this.setAutoSwitch(provider, { running: true, startedAt: new Date().toISOString(), lastEvent: null, lastMessage: null, pid: null });
     if (!this.startAutoSwitchProcess(binary, provider)) return;
     this.shared.set(provider, true);
-    if (!quiet) this.addNotice('success', `Auto-switch enabled for ${provider}.`);
+    if (!quiet) this.addNotice('success', `Auto-Switch is on for ${toolName(provider)}.`);
     this.recomputeAutoQueue();
     this.updateStatusBar();
     this.pushState();
@@ -911,64 +914,38 @@ export class SidebarController {
     try {
       const handle = this.client.startAutoSwitchLoop(binary, provider, {
         onEvent: (event) => {
-          this.state = {
-            ...this.state,
-            autoSwitch: {
-              ...this.state.autoSwitch,
-              lastEvent: event,
-              lastMessage: event.reason || event.message || event.event,
-            },
-          };
+          this.setAutoSwitch(provider, { lastEvent: event, lastMessage: event.reason || event.message || event.event });
           if (event.event === 'switch') {
             this.announceAutoSwitch(provider, event);
             void this.refresh();
           } else if (event.event === 'all-exhausted') {
-            this.addNotice('warning', `Auto-switch: all ${provider} accounts exhausted.`);
+            this.addNotice('warning', `No ${toolName(provider)} account has quota left.`);
           } else if (event.event === 'error' && !isLockedOut(event.message)) {
-            this.addNotice('error', event.message || `Auto-switch error on ${provider}.`);
+            this.addNotice('error', event.message || `Auto-Switch had a problem with ${toolName(provider)}.`);
           }
           this.pushState();
         },
         onMessage: (message) => {
           this.host.log('info', `[auto] ${message}`);
-          this.state = {
-            ...this.state,
-            autoSwitch: {
-              ...this.state.autoSwitch,
-              lastMessage: message,
-            },
-          };
+          this.setAutoSwitch(provider, { lastMessage: message });
           this.pushState();
         },
         onExit: (code) => {
-          if (this.autoSwitchHandle !== handle) {
-            return;
-          }
-          this.autoSwitchHandle = null;
-          const exitNote =
-            this.state.autoSwitch.lastMessage && code === 0
-              ? this.state.autoSwitch.lastMessage
-              : `Exited (code ${code ?? 'signal'})`;
-          this.state = {
-            ...this.state,
-            autoSwitch: {
-              ...this.state.autoSwitch,
-              running: false,
-              pid: null,
-              lastMessage: exitNote,
-            },
-          };
+          if (this.autoSwitchHandles.get(provider) !== handle) return;
+          this.autoSwitchHandles.delete(provider);
+          const last = this.autoSwitchOf(provider).lastMessage;
+          this.setAutoSwitch(provider, { running: false, pid: null, lastMessage: last && code === 0 ? last : `Exited (code ${code ?? 'signal'})` });
           this.autoSwitchEnded(provider);
           this.updateStatusBar();
           this.pushState();
         },
       });
-      this.autoSwitchHandle = handle;
-      this.state = { ...this.state, autoSwitch: { ...this.state.autoSwitch, pid: handle.pid } };
+      this.autoSwitchHandles.set(provider, handle);
+      this.setAutoSwitch(provider, { pid: handle.pid });
       return true;
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
-      this.state = { ...this.state, autoSwitch: { ...this.state.autoSwitch, running: false, pid: null, lastMessage: message } };
+      this.setAutoSwitch(provider, { running: false, pid: null, lastMessage: message });
       this.addNotice('error', `Failed to start auto-switch: ${message}`);
       this.updateStatusBar();
       this.pushState();
@@ -1168,7 +1145,7 @@ export class SidebarController {
       }
     }
 
-    const autoOn = this.state.autoSwitch.running || this.state.autoElsewhere.length > 0;
+    const autoOn = this.autoSwitchOf(activeProvider.id).running || this.state.autoElsewhere.some((a) => a.provider === activeProvider.id);
     const autoTag = autoOn ? ' $(sync)' : '';
     this.host.updateStatusBar({
       text: `$(arrow-swap) #${activeAccount.number} ${label}${pctText}${autoTag}`,
@@ -1694,26 +1671,24 @@ export class SidebarController {
     return this.client.switchAccount(binary, provider, { accountNumber });
   }
 
-  /** Stops the auto-switch loop while logins are being moved; it renews tokens on its own. */
+  /** Stops the auto-switch loops while logins are being moved; they renew tokens on their own. */
   private async pauseAutoSwitch(): Promise<() => void> {
-    const provider = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
+    const providers = this.autoSwitching;
     const release = this.shared.hold();
-    if (provider) this.stopAutoSwitchProcess(false);
+    this.stopAutoSwitches();
     await Promise.all([release, this.autoSwitchStopping, this.liveCheck.running, this.activeRefreshPromise, this.agyUsageRun]);
     const carryOn = await release;
     return () => {
       carryOn();
-      if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true, true);
+      for (const provider of providers) if (!this.autoSwitchOf(provider).running) this.toggleAutoSwitch(provider, true, true);
     };
   }
 
-  /** The running loop reads its rules only when it starts, so a changed rule needs a restart. */
+  /** A running loop reads its rules only when it starts, so a changed rule needs a restart. */
   private async applyAutoSwitchRule(key: string): Promise<void> {
     if (!key.startsWith('autoswitch.')) return;
     this.shared.rulesChanged();
-    if (!this.state.autoSwitch.running) return;
-    const resume = await this.pauseAutoSwitch();
-    resume();
+    await Promise.all(this.autoSwitching.map((provider) => this.restartAutoSwitch(provider)));
   }
 
   private discardSignInDir(dir: string): void {
@@ -2997,7 +2972,7 @@ export class SidebarController {
 
       case 'toggleAutoSwitch':
         this.toggleAutoSwitch(msg.provider, msg.enabled);
-        if (this.autoSwitchesClaude) await this.offerLiveLimits();
+        if (msg.provider === 'claude' && msg.enabled && this.autoSwitchesClaude) await this.offerLiveLimits();
         return;
 
       case 'switchAccount': {
@@ -3578,7 +3553,7 @@ export class SidebarController {
 
       case 'selectCliBackend': {
         if (msg.backend === 'auto') {
-          this.stopAutoSwitchProcess(false);
+          this.stopAutoSwitches();
           await this.host.setExecutablePath('');
           this.client.invalidateCache();
           this.state = { ...this.state, config: null, history: null, tokenStats: null };
@@ -3592,7 +3567,7 @@ export class SidebarController {
           this.pushState();
           return;
         }
-        this.stopAutoSwitchProcess(false);
+        this.stopAutoSwitches();
         await this.host.setExecutablePath(backend.path);
         this.client.invalidateCache();
         this.state = { ...this.state, config: null, history: null, tokenStats: null };

@@ -36,7 +36,7 @@
 
 <!-- The newest entry must be the version in package.json; a test checks it. -->
 
-**1.4.0**: Auto-Switch acts within seconds of your limit, one switch counts for all windows, and there is a new look.
+**1.4.0**: Auto-Switch acts within seconds of your limit, works for Claude Code and Codex at the same time and in all windows, and there is a new look.
 
 **1.3.0**: Use the same Claude accounts on several devices without being signed out.
 
@@ -108,7 +108,7 @@ Built to work seamlessly with both upstream projects:
 - **`Open` a session anywhere** — Launch **VS Code Tabs** (Claude Code / Codex / Antigravity), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Live Limits for Claude** — Claude Code reports its limits after every reply, so Auto-Switch moves on within seconds of your limit and working chats carry on. Optional, and nothing leaves your computer.
-- **Auto-Switch** — Off by default. Moves you to the next account before a limit stops you, shows which account comes next, and can preview its decision. One switch counts for all VS Code windows on the computer, and another window carries on if one closes.
+- **Auto-Switch** — Off by default. Moves you to the next account before a limit stops you, shows which account comes next, and can preview its decision. Claude Code and Codex each have a switch. It counts for all VS Code windows on the computer, and another window carries on if one closes.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Your Devices** — Use the same Claude accounts on several devices without being signed out. Connected devices send each other renewed logins directly and encrypted; nothing is stored online
