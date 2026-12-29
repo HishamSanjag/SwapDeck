@@ -3,7 +3,7 @@ export type SortOrder = 'default' | 'usable-first' | 'reset' | 'custom';
 /** Hand-made account order per provider, as keys from `accountOrderKey`. */
 export type AccountOrder = Record<string, string[]>;
 export type AccountGroupId = 'active' | 'sign-in' | 'ready' | 'standby' | 'attention';
-export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system';
+export type SidebarTab = 'accounts' | 'auto' | 'config' | 'system' | 'news';
 export type SessionLaunchTarget = 'vscode-chat' | 'terminal-run' | 'terminal-rc' | 'desktop-app' | 'agy-ide';
 export type DesktopAppProvider = 'claude' | 'codex' | 'agy';
 
@@ -484,6 +484,15 @@ export interface AutoSwitchLiveState {
   pid: number | null;
 }
 
+/** Auto-Switch that another VS Code window on this computer runs. */
+export interface AutoElsewhere {
+  provider: string;
+  /** The folder open there. */
+  window: string | null;
+  since: string | null;
+  message: string | null;
+}
+
 export interface AutoSwitchQueueItem {
   rank: number;
   accountNumber: number;
@@ -538,6 +547,7 @@ export interface SidebarState {
   lastError: string | null;
   notices: SidebarNotice[];
   autoSwitch: AutoSwitchLiveState;
+  autoElsewhere: AutoElsewhere[];
   autoQueue: AutoSwitchQueue | null;
   compatibility: CompatibilityReport | null;
   snapshot: ListSnapshot | null;
@@ -569,6 +579,10 @@ export interface SidebarState {
   devices: DevicesState | null;
   /** Limits read from Claude Code itself. Null when this CLI cannot use them. */
   liveLimits: { on: boolean; lastAt: string | null } | null;
+  /** The newest SwapDeck version whose news the user has seen, or null when that is not known. */
+  newsSeen: string | null;
+  /** The same when this window opened, to mark what is new on the page itself. */
+  newsBefore: string | null;
 }
 
 export type WebviewToHostMessage =
@@ -641,6 +655,7 @@ export type WebviewToHostMessage =
   | { type: 'removeDevice'; id: string }
   | { type: 'shareAccount'; key: string; shared: boolean }
   | { type: 'setLiveLimits'; on: boolean }
+  | { type: 'newsSeen' }
   | { type: 'openSettings' }
   | { type: 'openOutput' };
 

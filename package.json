@@ -18,6 +18,10 @@
     "url": "https://github.com/HishamSanjag/SwapDeck/issues"
   },
   "homepage": "https://github.com/HishamSanjag/SwapDeck#readme",
+  "galleryBanner": {
+    "color": "#0a5f47",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -136,6 +140,12 @@
         "icon": "$(vm-connect)"
       },
       {
+        "command": "ccswap.whatsNew",
+        "title": "SwapDeck: What's New",
+        "category": "SwapDeck",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "ccswap.checkUpdate",
         "title": "SwapDeck: Check / Update CLI Tool",
         "category": "SwapDeck",
@@ -225,7 +235,7 @@
             "claude",
             "codex"
           ],
-          "description": "AI providers shown in SwapDeck. Change these in SwapDeck → Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop."
+          "description": "AI providers shown in SwapDeck. Change these in SwapDeck → Settings. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop."
         },
         "ccswap.executablePath": {
           "type": "string",
@@ -282,7 +292,7 @@
             "Match each provider. Claude Code shows used. Codex, Antigravity and OpenCode Ultra show remaining."
           ],
           "default": "used",
-          "description": "Choose what the quota bars and percentages measure. Preview the options in SwapDeck Config."
+          "description": "Choose what the quota bars and percentages measure. Preview the options in SwapDeck → Settings."
         },
         "ccswap.sortOrder": {
           "type": "string",

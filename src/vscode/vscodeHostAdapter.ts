@@ -24,6 +24,7 @@ import type { StatusBarController } from './statusBar.ts';
 
 const ACCOUNT_ORDER_KEY = 'swapdeck.accountOrder';
 const LAST_VIEW_KEY = 'swapdeck.lastView';
+export const NEWS_SEEN_KEY = 'swapdeck.newsSeen';
 const RELOAD_BOUND_EXTENSIONS: Record<ReloadBoundProvider, string> = {
   codex: 'openai.chatgpt',
   agy: 'google.google-antigravity',
@@ -160,6 +161,14 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
 
   async setLastView(view: LastView): Promise<void> {
     await this.memory?.update(LAST_VIEW_KEY, view);
+  }
+
+  getNewsSeen(): string | null {
+    return this.memory?.get<string>(NEWS_SEEN_KEY) ?? null;
+  }
+
+  async setNewsSeen(version: string): Promise<void> {
+    await this.memory?.update(NEWS_SEEN_KEY, version);
   }
 
   async setEnabledProviders(providers: string[]): Promise<void> {

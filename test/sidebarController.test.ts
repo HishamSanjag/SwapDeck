@@ -32,6 +32,8 @@ process.on('exit', () => rmSync(isolatedHome, { recursive: true, force: true }))
 const ISOLATED: SidebarControllerOptions = {
   platform: 'linux',
   storeEnv: { platform: 'linux', homeDir: isolatedHome, env: {} },
+  // Tests share the folder above, and Auto-Switch belongs to all windows of a computer.
+  autoTickMs: 0,
 };
 
 class MockRunner implements CliRunner {
@@ -135,6 +137,13 @@ class MockHost implements HostAdapter {
   }
   async setLastView(view: { provider: string; home: boolean }): Promise<void> {
     this.lastView = view;
+  }
+  newsSeen: string | null = null;
+  getNewsSeen(): string | null {
+    return this.newsSeen;
+  }
+  async setNewsSeen(version: string): Promise<void> {
+    this.newsSeen = version;
   }
   accountOrder: Record<string, string[]> = {};
   getAccountOrder(): Record<string, string[]> {
@@ -2164,5 +2173,104 @@ test('a real check pauses the running loop, because ccswap refuses it otherwise'
   await controller.handleMessage({ type: 'runAutoOnce', provider: 'claude', dryRun: false });
   assert.equal(runner.streamStopped, 1);
   assert.equal(controller.getState().autoSwitch.running, true);
+  await controller.dispose();
+});
+
+test('Auto-Switch is one switch for all windows of a computer', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-windows-'));
+  const make = (folder: string) => {
+    const runner = new MockRunner();
+    const client = new CcswapClient({ runner, platform: 'linux' });
+    client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    let loops = 0;
+    const start = client.startAutoSwitchLoop.bind(client);
+    client.startAutoSwitchLoop = (...args) => {
+      loops += 1;
+      return start(...args);
+    };
+    const host = new MockHost();
+    host.getWorkspaceFolder = () => `C:\\code\\${folder}`;
+    const controller = new SidebarController(client, host, { platform: 'linux', storeEnv: { platform: 'linux', homeDir: home, env: {} }, autoTickMs: 10 });
+    const toggle = (enabled: boolean) => controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled });
+    return { runner, host, controller, toggle, state: () => controller.getState(), loops: () => loops, stops: () => runner.streamStopped };
+  };
+  const until = async (what: string, ready: () => boolean) => {
+    for (let i = 0; i < 300 && !ready(); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(ready(), what);
+  };
+  const a = make('app'), b = make('website'), c = make('docs');
+  try {
+    await Promise.all([a, b, c].map((w) => w.controller.refresh()));
+    await a.toggle(true);
+    await until('the others show it', () => b.state().autoElsewhere[0]?.window === 'app' && c.state().autoElsewhere.length === 1);
+    assert.equal(b.state().autoSwitch.running, false);
+    assert.match(b.host.lastStatusBar?.text ?? '', /\$\(sync\)/);
+    assert.deepEqual([a.loops(), b.loops(), c.loops()], [1, 0, 0], 'one window does the work');
+
+    await b.controller.handleMessage({ type: 'setConfigDirect', key: 'autoswitch.threshold', value: '95' });
+    await until('a rule changed in one window reaches the loop in another', () => a.loops() === 2 && a.stops() === 1);
+    await until('and it is still on', () => b.state().autoElsewhere.length === 1);
+
+    await b.toggle(false);
+    assert.deepEqual(b.state().autoElsewhere, []);
+    await until('any window can turn it off', () => !a.state().autoSwitch.running && a.stops() === 2);
+    await until('for all', () => c.state().autoElsewhere.length === 0);
+
+    await b.toggle(true);
+    await until('any window can turn it on', () => a.state().autoElsewhere[0]?.window === 'website');
+    await b.controller.dispose();
+    const working = () => [a, c].filter((w) => w.state().autoSwitch.running);
+    await until('another window carries on when that one closes', () => working().length === 1);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(working().length, 1);
+    assert.equal(b.stops(), 1);
+
+    const [busy] = working();
+    const idle = busy === a ? c : a;
+    await until('it is seen', () => idle.state().autoElsewhere.length === 1);
+    const stopsBefore = busy.stops(), loopsBefore = busy.loops() + idle.loops();
+    await idle.controller.handleMessage({ type: 'runAutoOnce', provider: 'claude', dryRun: false });
+    assert.equal(busy.stops(), stopsBefore + 1, 'work on the logins in one window pauses the loop in another');
+    await until('then it goes on', () => working().length === 1 && busy.loops() + idle.loops() === loopsBefore + 1);
+  } finally {
+    await Promise.all([a, b, c].map((w) => w.controller.dispose()));
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('Auto-Switch waits for a loop that a closing window left behind', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-lock-'));
+  const runner = new MockRunner();
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/mock/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, new MockHost(), { platform: 'linux', storeEnv: { platform: 'linux', homeDir: home, env: {} }, autoTickMs: 10 });
+  const wish = () => JSON.parse(readFileSync(join(home, '.claude-swap-backup', 'swapdeck', 'auto', 'claude.json'), 'utf8')).on;
+  try {
+    mkdirSync(join(home, '.claude-swap-backup'), { recursive: true });
+    await controller.refresh();
+    await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
+    runner.streamCallbacks?.onStdoutLine('{"schemaVersion":1,"error":{"type":"LockError","message":"Another Claude auto-switch is already running (process 12). Stop it before starting this one."}}');
+    runner.streamCallbacks?.onExit(0, null);
+    assert.equal(controller.getState().autoSwitch.running, false);
+    assert.equal(wish(), true, 'it tries again soon');
+    assert.equal(controller.getState().notices.some((n) => n.severity === 'error'), false);
+
+    await controller.handleMessage({ type: 'toggleAutoSwitch', provider: 'claude', enabled: true });
+    runner.streamCallbacks?.onExit(1, null);
+    assert.equal(wish(), false, 'a loop that failed stays off');
+  } finally {
+    await controller.dispose();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('news counts as seen on every start once it was opened', async () => {
+  const host = new MockHost();
+  const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
+  const controller = new SidebarController(client, host, ISOLATED);
+  assert.equal(controller.getState().newsSeen, null);
+  await controller.handleMessage({ type: 'newsSeen' });
+  assert.equal(controller.getState().newsSeen, '1.0.0');
+  assert.equal(new SidebarController(client, host, ISOLATED).getState().newsSeen, '1.0.0');
   await controller.dispose();
 });

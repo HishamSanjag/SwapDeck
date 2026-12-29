@@ -9,7 +9,7 @@ export type WebviewDisplayMode = 'full' | 'compact' | 'wizard';
 export function buildWebviewHtml(
   cspSource: string,
   styleUri: vscode.Uri,
-  scriptUri: vscode.Uri,
+  scriptUris: vscode.Uri[],
   nonce: string,
   mode: WebviewDisplayMode,
   iconUri?: vscode.Uri,
@@ -29,9 +29,14 @@ export function buildWebviewHtml(
 </head>
 <body data-mode="${mode}"${iconAttr}>
   <div id="app"></div>
-  <script nonce="${nonce}" src="${scriptUri.toString()}"></script>
+${scriptUris.map((uri) => `  <script nonce="${nonce}" src="${uri.toString()}"></script>`).join('\n')}
 </body>
 </html>`;
+}
+
+/** The panel script comes last; it uses the other two. */
+function panelScripts(webview: vscode.Webview, extensionUri: vscode.Uri): vscode.Uri[] {
+  return ['icons.js', 'whats-new.js', 'sidebar.js'].map((name) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', name)));
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -69,9 +74,6 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'media', 'sidebar.css'),
     );
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', 'sidebar.js'),
-    );
     const iconUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'resources', 'icon.png'),
     );
@@ -80,7 +82,7 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     webview.html = buildWebviewHtml(
       webview.cspSource,
       styleUri,
-      scriptUri,
+      panelScripts(webview, this.extensionUri),
       nonce,
       this.mode,
       iconUri,
@@ -147,9 +149,6 @@ export class SetupWizardPanel implements vscode.Disposable {
     const styleUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'media', 'sidebar.css'),
     );
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, 'media', 'sidebar.js'),
-    );
     const iconUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'resources', 'icon.png'),
     );
@@ -157,7 +156,7 @@ export class SetupWizardPanel implements vscode.Disposable {
     webview.html = buildWebviewHtml(
       webview.cspSource,
       styleUri,
-      scriptUri,
+      panelScripts(webview, this.extensionUri),
       nonce,
       'wizard',
       iconUri,

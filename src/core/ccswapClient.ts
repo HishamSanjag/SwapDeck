@@ -539,6 +539,12 @@ export class CcswapClient {
         if (line.startsWith('{')) {
           try {
             const parsed = JSON.parse(line) as Record<string, unknown>;
+            // A refusal to start comes as an error envelope instead of an event.
+            const refusal = parsed.error as { message?: unknown } | undefined;
+            if (typeof refusal?.message === 'string') {
+              callbacks.onEvent({ schemaVersion: 1, event: 'error', message: redactSecrets(refusal.message) });
+              return;
+            }
             const event: AutoEvent = {
               ...parsed,
               schemaVersion: typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1,

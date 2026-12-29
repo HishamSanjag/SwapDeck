@@ -120,6 +120,8 @@ function main() {
     'dist/extension.js',
     'media/sidebar.css',
     'media/sidebar.js',
+    'media/icons.js',
+    'media/whats-new.js',
     'resources/ccswap-icon.svg',
   ];
   for (const rel of requiredFiles) {

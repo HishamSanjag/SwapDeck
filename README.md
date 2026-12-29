@@ -1,35 +1,48 @@
 <p align="center">
-  <img src="resources/icon.png" width="104" alt="SwapDeck logo" />
+  <img src="resources/icon.png" width="112" alt="SwapDeck logo: a deck of cards with a swap on the top one" />
 </p>
 
-<h1 align="center">SwapDeck — AI Account Switcher</h1>
+<h1 align="center">SwapDeck</h1>
 
 <p align="center">
-  <strong>Native VS Code sidebar GUI for managing multiple AI coding accounts, usage limits, 7-day weekly reset timelines, auto-switching, and running instances — without leaving your editor.</strong>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Extension-v1.0.4-4FA67B?labelColor=173F33" alt="Extension v1.0.4" />
-  <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-007ACC?labelColor=1E293B" alt="VS Code ^1.95.0" />
-  <img src="https://img.shields.io/badge/CLI-ccswap%20%7C%20cswap-4EA1D8?labelColor=1E293B" alt="Supports ccswap and claude-swap" />
-  <img src="https://img.shields.io/badge/Credentials-Zero%20Access-2D8A68?labelColor=173F33" alt="Zero credential access" />
-  <img src="https://img.shields.io/badge/License-MIT-94A3B8?labelColor=1E293B" alt="MIT License" />
+  <strong>All your AI coding accounts in one VS Code panel.</strong><br />
+  See what is left of every limit, switch with one click, or let Auto-Switch do it before you run out.
 </p>
 
 <p align="center">
-  <a href="#what-is-swapdeck">About</a> ·
+  <a href="https://marketplace.visualstudio.com/items?itemName=hishamsanjag.swapdeck"><img src="https://img.shields.io/github/v/tag/HishamSanjag/SwapDeck?label=version&color=0c9470&labelColor=173F33" alt="Latest version" /></a>
+  <img src="https://img.shields.io/badge/VS%20Code-%5E1.95.0-0c9470?labelColor=173F33" alt="VS Code 1.95 or newer" />
+  <a href="https://open-vsx.org/extension/hishamsanjag/swapdeck"><img src="https://img.shields.io/badge/Open%20VSX-available-0c9470?labelColor=173F33" alt="Available on Open VSX" /></a>
+  <img src="https://img.shields.io/badge/License-MIT-0c9470?labelColor=173F33" alt="MIT License" />
+</p>
+
+<p align="center">
+  <a href="#whats-new">What's new</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="./GUIDE.md">Full Guide</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="./GUIDE.md">Full guide</a> ·
   <a href="#configuration">Settings</a> ·
-  <a href="./CHANGELOG.md">Changelog</a> ·
-  <a href="./COMPATIBILITY.md">Compatibility</a>
+  <a href="./CHANGELOG.md">All changes</a>
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/hero-showcase.png" width="920" alt="SwapDeck showing the compact Explorer switcher alongside the full 4-tab Activity Bar panel and 7-day weekly reset timeline" />
+  <img src="assets/screenshots/hero-showcase.png" width="920" alt="The Accounts page, the Auto page and the small Explorer view of SwapDeck" />
 </p>
+
+---
+
+## What's New
+
+<!-- The newest entry must be the version in package.json; a test checks it. -->
+
+**1.4.0**: Auto-Switch acts within seconds of your limit, one switch counts for all windows, and there is a new look.
+
+**1.3.0**: Use the same Claude accounts on several devices without being signed out.
+
+**1.2.0**: The open Codex tab and Antigravity panel follow an account switch by themselves.
+
+After an update, SwapDeck shows the main changes of every version since the one you had. See the [changelog](./CHANGELOG.md) for the rest.
 
 ---
 
@@ -52,36 +65,38 @@ Built to work seamlessly with both upstream projects:
 
 ## Screenshots
 
-<p align="center">
-  <img src="assets/screenshots/setup-guide.png" width="880" alt="SwapDeck Setup interactive welcome page and 5-step interview with live sidebar preview" />
-  <br />
-  <sub><strong>Interactive Setup &amp; 5-Step Interview</strong> — Auto-opens once on first install (or click <code>?</code> anytime). Pick your AI tools, quota display style, switching engines, and CLIs with a live preview.</sub>
-</p>
-
-<br />
-
-<p align="center">
-  <img src="assets/screenshots/explorer-compact.png" width="400" alt="Compact Explorer SwapDeck switcher" />
-  <br />
-  <sub><strong>Explorer Compact View</strong> — Sits right alongside <em>Folders</em> and <em>Claude Code: Sessions</em> with Auto-Switch, <code>→ #2</code> next-up indicator, 5h &amp; 7d quota bars, reset timers, and 1-click Swap / Open.</sub>
-</p>
-
-<br />
-
 <table>
   <tr>
-    <td width="44%" align="center" valign="top">
-      <img src="assets/screenshots/auto-and-instances.png" width="380" alt="Auto-Switch rules, switch order queue, safe preview check, and running instances tracker" />
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/auto-and-instances.png" width="400" alt="The Auto page with Auto-Switch, Live limits, the next accounts and the rules" />
       <br />
-      <sub><strong>Auto-Switch, Queue &amp; Running Instances</strong> — Switch order queue, plain-English rules, safe <em>Preview Decision</em> check, live terminals, and Desktop windows.</sub>
+      <sub><strong>Auto-Switch</strong>: which account comes next, what runs now, and the rules in plain words.</sub>
     </td>
-    <td width="56%" align="center" valign="top">
-      <img src="assets/screenshots/actions-and-system.png" width="500" alt="Account options menu and System diagnostics tab" />
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/actions-and-system.png" width="400" alt="All options of an account" />
       <br />
-      <sub><strong>Clear Options &amp; Diagnostics</strong> — Organized <code>⋯</code> menu (Session, Rotation, Account) plus dual versions, backend switcher, capability matrix, and compatibility gaps.</sub>
+      <sub><strong>Account options</strong>: open a session, warm up, reorder, rename or move an account.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/explorer-compact.png" width="400" alt="The small SwapDeck view in the Explorer" />
+      <br />
+      <sub><strong>Explorer view</strong>: the same accounts beside your files.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/whats-new.png" width="400" alt="The What's new page" />
+      <br />
+      <sub><strong>What's new</strong>: everything since the version you had, even if you skipped a few.</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="assets/screenshots/setup-guide.png" width="880" alt="The setup guide with a live preview" />
+  <br />
+  <sub><strong>Setup guide</strong>: opens once after the first install. Open it again with the question mark in the header.</sub>
+</p>
 
 ---
 
@@ -89,16 +104,16 @@ Built to work seamlessly with both upstream projects:
 
 - **Two Synchronized Views** — Compact **SwapDeck** switcher in **Explorer** + full 4-tab **SwapDeck** panel in the **Activity Bar**, always in sync with the status bar.
 - **Quota presets and weekly resets** — Show usage everywhere, show remaining quota everywhere, or match each provider. The number and bar always agree. The seven-day timeline shows when each account resets.
-- **Interactive Setup & Quick Guide** — First-run **SwapDeck Setup** 5-step interview tab (reopen anytime via header **`?`** button or **System → Setup Guide**).
-- **Universal `Open ▾` Session Launcher** — Launch **VS Code Tabs** (Claude Code / Codex / Antigravity), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
+- **Interactive Setup & Quick Guide** — First-run **SwapDeck Setup** 5-step interview tab (reopen anytime via question mark in the header or **System → Setup Guide**).
+- **`Open` a session anywhere** — Launch **VS Code Tabs** (Claude Code / Codex / Antigravity), **Isolated Terminal CLI** sessions (`run`), **Remote Control (`rc`)**, **Claude Desktop**, **Codex / ChatGPT Desktop** (MSIX-safe isolated profiles + searchable Start Menu app picker), or **Antigravity IDE** from any account.
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Live Limits for Claude** — Claude Code reports its limits after every reply, so Auto-Switch moves on within seconds of your limit and working chats carry on. Optional, and nothing leaves your computer.
-- **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
+- **Auto-Switch** — Off by default. Moves you to the next account before a limit stops you, shows which account comes next, and can preview its decision. One switch counts for all VS Code windows on the computer, and another window carries on if one closes.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Your Devices** — Use the same Claude accounts on several devices without being signed out. Connected devices send each other renewed logins directly and encrypted; nothing is stored online
-- **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
-- **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.2.1` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
+- **Multi-Provider `+ Add` Flow** — Choose provider first, then sign in with the browser, save the current sign-in, or paste a setup token or API key (masked `stdin` only).
+- **Quiet by default** — Routine actions are listed under **System → Recent activity** (turn on banners with `ccswap.showActionToasts`). After an update, one line leads to the main changes.
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
 
 | Capability | Explorer (`SwapDeck`) | Activity Bar (`SwapDeck`) |
@@ -106,10 +121,10 @@ Built to work seamlessly with both upstream projects:
 | 1-click Swap, `Best` switch & `Open` | ✅ | ✅ |
 | `5h` / `7d` / `Weekly` quota bars + timers | ✅ | ✅ |
 | `Used` / `Left` toggle & multi-provider chips | ✅ | ✅ |
-| Auto-Switch toggle & `→ #N` next-up pill | ✅ | ✅ |
+| Auto-Switch toggle & `Next` account | ✅ | ✅ |
 | **Resets in the next 7 days** timeline | — | ✅ |
 | Running Instances tracker & Focus buttons | — | ✅ |
-| Auto-Switch Order, Rules & Preview | — | ✅ |
+| Next accounts, rules & preview | — | ✅ |
 | Collapsible groups & full `⋯` options menu | — | ✅ |
 | Guided `+ Add` account drawer | Title bar action | ✅ |
 | Usage History sparklines / Token stats | — | ✅ |
@@ -120,13 +135,13 @@ Built to work seamlessly with both upstream projects:
 
 ## Quick Start
 
-**Choose providers** in Setup or **Config → Visible providers**. Your choice applies to the full panel, compact Explorer view and both Add Account menus. Older versions did not save this preference, so the initial selection is Claude Code and Codex.
+**Choose providers** in Setup or **Settings → Visible providers**. Your choice applies to the full panel, compact Explorer view and both Add Account menus. Older versions did not save this preference, so the initial selection is Claude Code and Codex.
 
 If a saved Claude account expires, choose **Re-authenticate** on its card. Confirm the terminal prompt and complete sign-in. For the active account, use `/login` in Claude Code and then `ccswap add`. Last known usage stays labeled until fresh data is available.
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension release/swapdeck-1.3.0.vsix --force
+   code --install-extension release/swapdeck-1.4.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -154,6 +169,7 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | `ccswap.importSessions` | SwapDeck: Load Accounts from File... |
 | `ccswap.sendToWsl` | SwapDeck: Move / Copy Accounts to WSL... |
 | `ccswap.connectDevice` | SwapDeck: Connect a Device... |
+| `ccswap.whatsNew` | SwapDeck: What's New |
 | `ccswap.checkUpdate` | SwapDeck: Check / Update CLI Tool |
 | `ccswap.showDiagnostics` | SwapDeck: Show Compatibility Diagnostics |
 | `ccswap.showOutput` | SwapDeck: Show Output Log |
@@ -162,11 +178,11 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 
 ## Configuration
 
-**Free limit resets** are separate from scheduled quota resets. In Setup or Config, enable **Track Claude limit resets** (`usage.resetGrants`) to check eligible accounts up to once every six hours. This requires Claude Code. To restore the Accounts recommendation, enable `ccswap.showClaudeResetTip` in VS Code Settings.
+**Free limit resets** are separate from scheduled quota resets. In Setup or Settings, enable **Track Claude limit resets** (`usage.resetGrants`) to check eligible accounts up to once every six hours. This requires Claude Code. To restore the Accounts recommendation, enable `ccswap.showClaudeResetTip` in VS Code Settings.
 
-Click **Has resets** to show accounts with available resets. Its count is the number of matching accounts. Each account’s badge shows its own reset count. Open an account’s **⋯** menu for its balance and earliest known expiry. **Use in Claude** opens [Claude Usage](https://claude.ai/settings/usage). Verify the browser account before redeeming a reset. Cached balances can lag. **Not reported** means no balance was returned. Codex asks for confirmation before spending a reset.
+Click **Resets** to show accounts with available resets. Its count is the number of matching accounts. Each account’s badge shows its own reset count. Open an account’s **⋯** menu for its balance and earliest known expiry. **Use in Claude** opens [Claude Usage](https://claude.ai/settings/usage). Verify the browser account before redeeming a reset. Cached balances can lag. **Not reported** means no balance was returned. Codex asks for confirmation before spending a reset.
 
-Open **Config** to search by name, description or CLI key. Search for **recommended** or **important** to find the starred Claude settings. **Modified** shows explicitly set CLI options. Switches and dropdowns save immediately. For numbers and text, press Enter or click **Save**. Press Escape to discard an edit.
+Open **Settings** in the panel to search by name, description or CLI key. Search for **recommended** or **important** to find the starred Claude settings. **Modified** shows explicitly set CLI options. Switches and dropdowns save immediately. For numbers and text, press Enter or click **Save**. Press Escape to discard an edit.
 
 **Claude Code** users who switch between their own accounts can enable **Continue chats after switching** (`claude.disableAccountDialog`) when the CLI supports it. This skips the account prompt. Leave it off if you need to keep conversation context separate across accounts.
 
@@ -179,8 +195,8 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 | `ccswap.codexDesktopPath` | `""` | machine-overridable | Optional path to OpenAI Codex / ChatGPT Desktop executable. |
 | `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
 | `ccswap.autoRefreshSeconds` | `15` | window | Seconds between CLI checks (minimum 15, `0` disables). Usage timestamps reflect the last available reading, which may be cached. |
-| `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Config. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
-| `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Config. |
+| `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Settings. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
+| `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Settings. |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
 | `ccswap.groupOrder` | `["active", "sign-in", "ready", "standby", "attention"]` | application | Order of account groups on the Accounts page and Explorer view (drag group headers to reorder). |
 | `ccswap.confirmBeforeSwitch` | `false` | window | Show a modal confirmation dialog before switching accounts. |

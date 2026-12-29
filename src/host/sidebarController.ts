@@ -41,6 +41,7 @@ import {
 import type { LiveReading } from '../core/liveLimits.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
+import { SharedAuto } from '../core/sharedAuto.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
 import type { SignInReport } from '../core/signInReport.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
@@ -75,6 +76,7 @@ import type {
 import { listWslDistros } from '../core/wslTransfer.ts';
 import type { WslImportResult } from '../core/wslTransfer.ts';
 import type {
+  AutoElsewhere,
   AutoEvent,
   AutoSwitchLiveState,
   AccountRow,
@@ -114,6 +116,8 @@ const LIVE_SETTLE_MS = 121_000;
 const LIVE_RETRY_MS = 60_000;
 // Reaching the limit itself is news sooner, but a check that is still under way gets its time.
 const LIVE_FULL_RETRY_MS = 15_000;
+const AUTO_LOCK_RETRY_MS = 10_000;
+const AUTO_LOCK_WAIT_MS = 60_000;
 const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
 
 /** ccswap names an account in its events as `{ number, email }`, older versions by number alone. */
@@ -121,6 +125,8 @@ function eventAccountNumber(account: unknown): string {
   const number = typeof account === 'object' && account !== null ? (account as { number?: unknown }).number : account;
   return typeof number === 'number' || typeof number === 'string' ? String(number) : '?';
 }
+
+const isLockedOut = (message: string | null | undefined): boolean => /auto-switch is already running/i.test(message ?? '');
 
 const liveKey = (account: AccountRow): string => `${account.number}:${account.email}`;
 
@@ -264,6 +270,8 @@ export interface SidebarControllerOptions {
   deviceSync?: DeviceSyncOptions;
   /** How often to look for new limits from Claude Code. */
   liveTickMs?: number;
+  /** How often to look what other windows do with Auto-Switch. 0 keeps this window to itself. */
+  autoTickMs?: number;
 }
 
 export class SidebarController {
@@ -310,6 +318,10 @@ export class SidebarController {
   private readonly claudeLogins: ClaudeLoginReader;
   private readonly devices: DeviceSync;
   private readonly live: LiveLimits;
+  private readonly shared: SharedAuto;
+  private seenSwitchAt: number | null = null;
+  /** Another loop still held ccswap's lock, such as one that a closing window leaves behind. */
+  private autoLocked = { since: 0, until: 0 };
   private readonly liveReadings = new Map<string, LiveReading>();
   /** Chats that hit the limit since the last switch. */
   private readonly stoppedChats = new Set<string>();
@@ -376,6 +388,7 @@ export class SidebarController {
       lastError: null,
       notices: [],
       autoSwitch: { ...IDLE_AUTO_SWITCH },
+      autoElsewhere: [],
       autoQueue: null,
       compatibility: null,
       snapshot: null,
@@ -412,6 +425,8 @@ export class SidebarController {
       checkingUsage: false,
       devices: null,
       liveLimits: null,
+      newsSeen: host.getNewsSeen(),
+      newsBefore: host.getNewsSeen(),
     };
     this.claudeLogins = new ClaudeLoginReader(client, this.storeEnv);
     this.devices = this.createDeviceSync(options?.deviceSync);
@@ -420,6 +435,31 @@ export class SidebarController {
       () => this.autoSwitchesClaude,
       (reading) => this.onLiveReading(reading),
       options?.liveTickMs,
+    );
+    this.shared = new SharedAuto(
+      this.storeEnv,
+      () => host.getWorkspaceFolder()?.split(/[\\/]/).pop() || null,
+      {
+        running: () => {
+          const { running, provider, startedAt, lastMessage } = this.state.autoSwitch;
+          return running && provider ? { provider, startedAt, message: lastMessage } : null;
+        },
+        canStart: (provider) =>
+          Boolean(
+            this.binary && this.state.compatibility?.capabilities.auto && this.state.snapshot &&
+              !this.state.busyAction && !this.autoSwitchHandle && Date.now() >= this.autoLocked.until && this.state.enabledProviders.includes(provider),
+          ),
+        start: (provider) => this.toggleAutoSwitch(provider, true, true),
+        stop: async () => {
+          this.stopAutoSwitchProcess(true);
+          this.updateStatusBar();
+          this.pushState();
+          await this.autoSwitchStopping;
+        },
+        restart: () => void this.reloadAutoSwitchRules(),
+        looked: (elsewhere) => this.showSharedAuto(elsewhere),
+      },
+      options?.autoTickMs,
     );
   }
 
@@ -459,6 +499,27 @@ export class SidebarController {
   private get devicesSupported(): boolean {
     const report = this.state.compatibility;
     return Boolean(report?.binary.kind === 'ccswap' && report.capabilities.exportImport && !report.losesRenewedLogins);
+  }
+
+  private showSharedAuto(elsewhere: AutoElsewhere[]): void {
+    const { autoElsewhere, liveLimits } = this.state;
+    // An account change made in another window is shown here without waiting for the next poll.
+    const switchedAt = lastClaudeSwitchAt(this.storeEnv);
+    if (this.seenSwitchAt !== null && switchedAt > this.seenSwitchAt && this.state.snapshot) void this.refresh(false, true);
+    this.seenSwitchAt = switchedAt;
+    const on = isLiveAddOnInstalled(this.storeEnv);
+    const liveChanged = liveLimits !== null && liveLimits.on !== on;
+    if (!liveChanged && JSON.stringify(elsewhere) === JSON.stringify(autoElsewhere)) return;
+    this.state = { ...this.state, autoElsewhere: elsewhere, liveLimits: liveChanged ? { on, lastAt: null } : liveLimits };
+    this.updateStatusBar();
+    this.pushState();
+  }
+
+  /** Another window changed a rule. The loop reads them only when it starts. */
+  private async reloadAutoSwitchRules(): Promise<void> {
+    await this.loadConfig();
+    const resume = await this.pauseAutoSwitch();
+    resume();
   }
 
   private get autoSwitchesClaude(): boolean {
@@ -596,6 +657,20 @@ export class SidebarController {
     if (this.autoSwitchesClaude && !this.autoSwitchHandle) this.startAutoSwitchProcess(binary, 'claude');
   }
 
+  private autoSwitchEnded(provider: string): void {
+    if (!isLockedOut(this.state.autoSwitch.lastMessage)) {
+      this.shared.ended(provider);
+      return;
+    }
+    const now = Date.now();
+    if (now - this.autoLocked.until > AUTO_LOCK_RETRY_MS) this.autoLocked.since = now;
+    this.autoLocked.until = now + AUTO_LOCK_RETRY_MS;
+    if (now - this.autoLocked.since < AUTO_LOCK_WAIT_MS) return;
+    this.autoLocked = { since: 0, until: 0 };
+    this.shared.ended(provider);
+    this.addNotice('warning', 'Another program on this computer already runs Auto-Switch, such as "ccswap auto" in a terminal. Stop it there to use the switch here.');
+  }
+
   private announceAutoSwitch(provider: string, event: AutoEvent): void {
     const to = eventAccountNumber(event.to);
     const stopped = provider === 'claude' ? this.stoppedChats.size : 0;
@@ -690,6 +765,7 @@ export class SidebarController {
     const providers = this.allProviders.filter((p) => ids.includes(p.id));
     if (autoSwitch.running && autoSwitch.provider && !ids.includes(autoSwitch.provider)) {
       this.stopAutoSwitchProcess(true);
+      this.shared.set(autoSwitch.provider, false);
     }
     this.state = {
       ...this.state,
@@ -726,6 +802,8 @@ export class SidebarController {
     this.live.stop();
     if (this.liveTimer) clearTimeout(this.liveTimer);
     this.stopAutoSwitchProcess(false);
+    // Another window may carry on, but only once this loop is gone.
+    this.autoSwitchStopping = this.autoSwitchStopping.finally(() => this.shared.stop());
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
     this.closeAgySignIn();
     return this.autoSwitchStopping;
@@ -782,7 +860,9 @@ export class SidebarController {
 
   private toggleAutoSwitch(provider: string, enabled: boolean, quiet = false): void {
     if (!enabled) {
-      this.stopAutoSwitchProcess(true);
+      if (this.state.autoSwitch.running && this.state.autoSwitch.provider === provider) this.stopAutoSwitchProcess(true);
+      this.shared.set(provider, false);
+      this.state = { ...this.state, autoElsewhere: this.shared.elsewhere() };
       this.recomputeAutoQueue();
       this.addNotice('info', `Auto-switch stopped for ${provider}.`);
       this.updateStatusBar();
@@ -800,7 +880,11 @@ export class SidebarController {
       return;
     }
 
+    // One window runs one loop.
+    const before = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
     this.stopAutoSwitchProcess(false);
+    if (before && before !== provider) this.shared.set(before, false);
+    if (this.shared.elsewhere().some((a) => a.provider === provider)) return;
     this.state = {
       ...this.state,
       autoSwitch: {
@@ -813,6 +897,7 @@ export class SidebarController {
       },
     };
     if (!this.startAutoSwitchProcess(binary, provider)) return;
+    this.shared.set(provider, true);
     if (!quiet) this.addNotice('success', `Auto-switch enabled for ${provider}.`);
     this.recomputeAutoQueue();
     this.updateStatusBar();
@@ -839,7 +924,7 @@ export class SidebarController {
             void this.refresh();
           } else if (event.event === 'all-exhausted') {
             this.addNotice('warning', `Auto-switch: all ${provider} accounts exhausted.`);
-          } else if (event.event === 'error') {
+          } else if (event.event === 'error' && !isLockedOut(event.message)) {
             this.addNotice('error', event.message || `Auto-switch error on ${provider}.`);
           }
           this.pushState();
@@ -873,6 +958,7 @@ export class SidebarController {
               lastMessage: exitNote,
             },
           };
+          this.autoSwitchEnded(provider);
           this.updateStatusBar();
           this.pushState();
         },
@@ -925,7 +1011,7 @@ export class SidebarController {
     });
 
     if (!providers.length) {
-      this.host.showWarning('No enabled providers available. Check SwapDeck Config or switch CLI.');
+      this.host.showWarning('No enabled providers available. Check SwapDeck Settings or switch the tool in System.');
       return;
     }
     let provider = providers[0].id;
@@ -1082,10 +1168,11 @@ export class SidebarController {
       }
     }
 
-    const autoTag = this.state.autoSwitch.running ? ' $(sync)' : '';
+    const autoOn = this.state.autoSwitch.running || this.state.autoElsewhere.length > 0;
+    const autoTag = autoOn ? ' $(sync)' : '';
     this.host.updateStatusBar({
       text: `$(arrow-swap) #${activeAccount.number} ${label}${pctText}${autoTag}`,
-      tooltip: `${activeProvider.label}: ${activeAccount.email} · Ext v${this.state.extensionVersion}${this.state.autoSwitch.running ? ' · Auto-Switch ON' : ''}`,
+      tooltip: `${activeProvider.label}: ${activeAccount.email} · Ext v${this.state.extensionVersion}${autoOn ? ' · Auto-Switch ON' : ''}`,
       state: barState,
     });
   }
@@ -1289,6 +1376,7 @@ export class SidebarController {
       this.state = { ...this.state, devices: this.devicesSupported ? this.devices.view() : null };
       if (this.devicesSupported) this.devices.start();
       this.startLiveLimits();
+      if (updatedReport.capabilities.auto) this.shared.start();
       this.applyProviders(this.state.enabledProviders);
       this.updateIdeReload();
       this.keepAgyChat();
@@ -1609,16 +1697,21 @@ export class SidebarController {
   /** Stops the auto-switch loop while logins are being moved; it renews tokens on its own. */
   private async pauseAutoSwitch(): Promise<() => void> {
     const provider = this.state.autoSwitch.running ? this.state.autoSwitch.provider : null;
+    const release = this.shared.hold();
     if (provider) this.stopAutoSwitchProcess(false);
-    await Promise.all([this.autoSwitchStopping, this.liveCheck.running, this.activeRefreshPromise, this.agyUsageRun]);
+    await Promise.all([release, this.autoSwitchStopping, this.liveCheck.running, this.activeRefreshPromise, this.agyUsageRun]);
+    const carryOn = await release;
     return () => {
+      carryOn();
       if (provider && !this.state.autoSwitch.running) this.toggleAutoSwitch(provider, true, true);
     };
   }
 
   /** The running loop reads its rules only when it starts, so a changed rule needs a restart. */
   private async applyAutoSwitchRule(key: string): Promise<void> {
-    if (!key.startsWith('autoswitch.') || !this.state.autoSwitch.running) return;
+    if (!key.startsWith('autoswitch.')) return;
+    this.shared.rulesChanged();
+    if (!this.state.autoSwitch.running) return;
     const resume = await this.pauseAutoSwitch();
     resume();
   }
@@ -1887,9 +1980,16 @@ export class SidebarController {
     });
   }
 
+  private async markNewsSeen(): Promise<void> {
+    this.state = { ...this.state, newsSeen: this.state.extensionVersion };
+    this.pushState();
+    await this.host.setNewsSeen(this.state.extensionVersion);
+  }
+
   async openTabAndLoad(tab: SidebarTab): Promise<void> {
     this.state = { ...this.state, activeTab: tab, workspaceFolder: this.host.getWorkspaceFolder() };
     this.pushState();
+    if (tab === 'news') await this.markNewsSeen();
     if (tab === 'auto') {
       if (!this.state.config && this.state.compatibility?.capabilities.config) {
         await this.loadConfig();
@@ -1947,14 +2047,8 @@ export class SidebarController {
         return;
       }
 
-      const resumeAutoProvider = this.state.autoSwitch.running
-        ? this.state.autoSwitch.provider
-        : null;
-      if (resumeAutoProvider) {
-        // Release the CLI executable lock before upgrading (critical on Windows).
-        this.stopAutoSwitchProcess(false);
-        await this.autoSwitchStopping;
-      }
+      // Windows cannot replace the CLI while any window still runs it.
+      const resumeAutoSwitch = await this.pauseAutoSwitch();
 
       this.state = { ...this.state, busyAction: 'Updating tool...' };
       this.pushState();
@@ -1976,9 +2070,7 @@ export class SidebarController {
           this.pushState();
         }
       } finally {
-        if (resumeAutoProvider && !this.state.autoSwitch.running) {
-          this.toggleAutoSwitch(resumeAutoProvider, true);
-        }
+        resumeAutoSwitch();
       }
     } catch (err) {
       const message = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -3778,6 +3870,10 @@ export class SidebarController {
 
       case 'shareAccount':
         this.devices.setShared(msg.key, msg.shared === true);
+        return;
+
+      case 'newsSeen':
+        await this.markNewsSeen();
         return;
 
       case 'setLiveLimits':

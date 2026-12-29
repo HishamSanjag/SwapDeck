@@ -26,9 +26,9 @@ Click **`+ Add`** in the SwapDeck header (or run `SwapDeck: Add Account`).
 
 1. Choose the provider (**Claude Code**, **Codex**, **Antigravity**, or **OpenCode Ultra**).
 2. Choose how to enroll:
-   - **Browser Login (Recommended):** Opens the official login command in a VS Code terminal without overwriting your active account. Works for every provider.
-   - **Save Current Login:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
-   - **Setup-Token or API Key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
+   - **Sign in with the browser:** Opens the official login command in a VS Code terminal without overwriting your active account. Works for every provider.
+   - **Save the current sign-in:** Registers the session currently signed in for that provider (e.g. `ccswap codex add` or `ccswap add`).
+   - **Setup token or API key (Claude):** Prompts with a masked input box and passes the value exclusively over `stdin` (`add-token -`) — never in argv or logs.
 
 > **Antigravity:** SwapDeck switches the shared Antigravity login in Windows Credential Manager, or in the keyring on a Linux desktop (install `secret-tool`, package `libsecret-tools`). On a Mac, ccswap does it. The CLI, the Antigravity app and the VS Code extension all use it. The VS Code extension follows a switch by itself; restart the app or an open `agy` session if it still shows the old account. The separate Antigravity IDE keeps its own sign-in. Only personal Google accounts are supported.
 
@@ -44,7 +44,7 @@ With accounts for two or more tools, click **All** next to the tool names. Each 
 
 Drag and drop any group header on the **Accounts** tab (or click its hover `↑` / `↓` buttons) to reorder **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** across both views.
 
-Drag the grip `⠿` on an account card to move it inside its group, or focus the grip and press ↑ ↓. The sort menu changes to **My order**. This only changes the list: account numbers and Auto-Switch choices stay the same.
+Drag the grip (six dots) on an account card to move it inside its group, or focus the grip and press ↑ ↓. The sort menu changes to **My order**. This only changes the list: account numbers and Auto-Switch choices stay the same.
 
 Every account card has a **`⋯`** button grouped into three clear sections:
 
@@ -56,7 +56,7 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 
 ## 3. Quotas & the 7-Day Weekly Reset Timeline
 
-- **Quota display** — In Setup or Config choose **Show used** (default) for a bar that fills toward 100% or **Show remaining** for a bar that drains toward 0%. Both apply to every provider.
+- **Quota display** — In Setup or Settings choose **Show used** (default) for a bar that fills toward 100% or **Show remaining** for a bar that drains toward 0%. Both apply to every provider.
 - **Match each provider** — Claude Code shows used. Codex, Antigravity and OpenCode Ultra show remaining. The sidebar selector calls this option **By tool**. Changing presets only affects the display. Warnings and switching rules always use consumption.
 - **Pace Warning (`!`):** Appears when current usage is ahead of pace for that reset window.
 - **Resets in the next 7 days:** Located below the account groups in the **Accounts** tab. Shows every account with a weekly reset in the next 7 days on a unified `now` → `+7 days` axis with daily tick marks:
@@ -69,9 +69,10 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 
 ## 4. Manual Switching, Auto-Switch & Queue Order
 
-- **Manual Switch:** Click **`Use`** on any card, **`Swap`** in the compact Explorer view, **`Switch Best`** in the top bar, or run `SwapDeck: Switch Account` / `SwapDeck: Switch to Best Account`.
+- **Manual Switch:** Click **`Use`** on any card, also in the compact Explorer view, **`Switch now`** in the top bar, or run `SwapDeck: Switch Account` / `SwapDeck: Switch to Best Account`.
 - **Auto-Switch Toggle:** Starts **OFF by default**. Turn it ON to monitor quota in the background and rotate before limits fill.
-  - The top bar and account badges show the exact upcoming order (**`Next #1`**, **`Queue #2`**), mirrored in the **Auto → Switch Order** card.
+  - The top bar and account badges show the exact upcoming order (**`Next`**, **`Next 2`**), also listed under **Auto → Next accounts**.
+- **Several windows:** Auto-Switch is one switch for all VS Code windows on the computer. Turn it on or off in any of them. One window runs it, and the Auto tab says which. If that window closes, another open window carries on within a few seconds. It stays on when you open VS Code again.
 - **Live limits (Auto tab, Claude):** Claude can be asked for your usage only every few minutes, and several chats at once can use up a limit in that time. With live limits on, Claude Code itself tells SwapDeck the numbers after every reply. SwapDeck passes them to `ccswap`, which switches within seconds of your limit, and chats that are working carry on with the next account.
   - It adds a small add-on, `swapdeck-live`, to Claude Code's `skills` folder. The add-on saves only the limit percentages and their reset times, on your computer. Turning live limits off removes it.
   - Chats that were already open join after you reload VS Code.
@@ -85,7 +86,7 @@ Every account card has a **`⋯`** button grouped into three clear sections:
 
 ## 5. Opening Sessions Anywhere (`Open ▾`)
 
-Click **`Open ▾`** on any account, in the full panel or the compact Explorer view, to choose where to launch. **`⋯`** next to it has the other account options.
+Click **`Open`** on any account, in the full panel or the compact Explorer view, to choose where to launch. **`⋯`** next to it has the other account options.
 
 | Target | What It Does |
 | --- | --- |
@@ -140,14 +141,14 @@ SwapDeck keeps the panel calm by default:
 
 ## 7. Moving Sessions to Another Server, Device, or WSL
 
-1. **Save / Move Accounts (any OS):** Click **`↑ Save / Move`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Save to File…**, click **`⋯ → Save / Move to File`** on any account card, or run `SwapDeck: Save / Move Accounts to File...`.
+1. **Save / Move Accounts (any OS):** Click **`Save / Move`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Save to File…**, click **`⋯ → Save / Move to File`** on any account card, or run `SwapDeck: Save / Move Accounts to File...`.
    - Choose **All Saved Accounts** (Claude, Codex, Antigravity) or a single provider/account.
    - Choose **Move to Another Machine (Recommended)** to remove transferred accounts from this machine after the file is saved and verified. This prevents single-use rotating OAuth refresh tokens from conflicting and asking you to re-auth.
    - Choose **Password-Protected File (`.swapdeck` — Recommended)** for AES-256-GCM password protection, or **Plain JSON (`.json`)**. Plain Claude-only exports can also be imported directly on headless servers via `ccswap import <file> --force`.
-2. **Load Accounts (target server/PC):** Click **`↓ Load File`** in the **Accounts** quick bar, choose **`+ Add → Load from Saved File`**, open **System → Move or Backup Accounts → Load from File…**, or run `SwapDeck: Load Accounts from File...`.
+2. **Load Accounts (target server/PC):** Click **`Load File`** in the **Accounts** quick bar, choose **`+ Add → Load from Saved File`**, open **System → Move or Backup Accounts → Load from File…**, or run `SwapDeck: Load Accounts from File...`.
    - Accepts encrypted `.swapdeck`, plain SwapDeck multi-provider `.json`, and native `ccswap export` `.json` files.
    - Automatically activates the imported active account, ensures `~/.claude.json` marks onboarding complete when absent, and sets `cli_auth_credentials_store = "file"` at the top of `~/.codex/config.toml` when unset.
-3. **Send Directly to WSL (Windows):** Click **`→ Send to WSL`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Send to WSL…**, click **`⋯ → Send to WSL`** on an account card, or run `SwapDeck: Move / Copy Accounts to WSL...`.
+3. **Send Directly to WSL (Windows):** Click **`Send to WSL`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Send to WSL…**, click **`⋯ → Send to WSL`** on an account card, or run `SwapDeck: Move / Copy Accounts to WSL...`.
    - Pick any installed WSL distribution (Docker Desktop internal distros are hidden).
    - Transfers the bundle over `stdin` directly into that distro — never writing decrypted temp files on disk. Works even if `ccswap` is not installed in WSL yet.
    - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.

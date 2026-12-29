@@ -4,13 +4,16 @@ import { NodeCliRunner } from './core/cliRunner.ts';
 import { SidebarController } from './host/sidebarController.ts';
 import { SetupWizardPanel, SidebarViewProvider } from './vscode/sidebarViewProvider.ts';
 import { StatusBarController } from './vscode/statusBar.ts';
-import { VscodeHostAdapter } from './vscode/vscodeHostAdapter.ts';
+import { NEWS_SEEN_KEY, VscodeHostAdapter } from './vscode/vscodeHostAdapter.ts';
 
 let controller: SidebarController | null = null;
 
 export function activate(context: vscode.ExtensionContext): void {
   const pkgJson = context.extension?.packageJSON as { version?: unknown } | undefined;
   const extensionVersion = typeof pkgJson?.version === 'string' ? pkgJson.version : '';
+  const firstRun = context.globalState?.get?.('swapdeck.onboardingShown') !== true;
+  // Nothing is news to someone who just installed SwapDeck.
+  if (firstRun) void context.globalState?.update?.(NEWS_SEEN_KEY, extensionVersion);
   const statusBar = new StatusBarController();
   const adapter = new VscodeHostAdapter(statusBar, extensionVersion, context.globalState, context.globalStorageUri?.fsPath, context.storageUri?.fsPath, context.secrets);
   const runner = new NodeCliRunner();
@@ -86,6 +89,10 @@ export function activate(context: vscode.ExtensionContext): void {
       await controller?.openTabAndLoad('system');
       await controller?.handleMessage({ type: 'connectDevice' });
     }),
+    vscode.commands.registerCommand('ccswap.whatsNew', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.ccswap');
+      await controller?.openTabAndLoad('news');
+    }),
     vscode.commands.registerCommand('ccswap.checkUpdate', async () => {
       await controller?.checkAndUpgradeTool();
     }),
@@ -109,7 +116,7 @@ export function activate(context: vscode.ExtensionContext): void {
   void controller.refresh(false);
 
   // Auto-open the Setup Wizard tab once on first install so users never have to hunt for the sidebar.
-  if (context.globalState?.get?.('swapdeck.onboardingShown') !== true) {
+  if (firstRun) {
     void context.globalState?.update?.('swapdeck.onboardingShown', true);
     setupPanel.show();
   }

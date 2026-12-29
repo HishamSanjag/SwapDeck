@@ -48,13 +48,20 @@
     vscode.postMessage(msg);
   }
 
+  const icon = window.swapdeckIcon;
+
+  /** A button that shows only an icon. Its name is the tooltip and what a screen reader says. */
+  function iconButton(name, title, onClick, attrs = {}) {
+    return el('button', { icon: name, title, 'aria-label': title, onClick, ...attrs, class: `btn icon-btn ghost ${attrs.class || ''}`.trim() });
+  }
+
   /**
    * Safe DOM element builder — never uses innerHTML for CLI/external data.
    */
   function el(tag, attrs = {}, children = []) {
     const node = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
-      if (v === undefined || v === null || v === false) continue;
+      if (v === undefined || v === null || v === false || k === 'icon' || k === 'iconEnd') continue;
       if (k === 'class') {
         node.className = String(v);
       } else if (k === 'text') {
@@ -77,6 +84,8 @@
         node.appendChild(child);
       }
     }
+    if (attrs.icon) node.prepend(icon(attrs.icon));
+    if (attrs.iconEnd) node.append(icon(attrs.iconEnd));
     return node;
   }
 
@@ -167,7 +176,7 @@
     return el('select', {
       class: 'select quota-selector',
       'aria-label': 'Quota display',
-      title: 'Quota display · Preview options in Config',
+      title: 'Quota display · Preview the options in Settings',
       onChange: (e) => post({ type: 'setQuotaDisplay', quotaDisplay: e.target.value }),
     }, Object.entries(quotaPresets).map(([id, preset]) =>
       el('option', { value: id, text: preset.short, selected: state.quotaDisplay === id }),
@@ -187,7 +196,7 @@
         }, [
           el('span', { class: 'choice-card-top' }, [
             el('strong', { text: preset.name }),
-            el('span', { class: `choice-check${selected ? ' checked' : ''}`, 'aria-hidden': 'true', text: selected ? '✓' : '' }),
+            el('span', { class: `choice-check${selected ? ' checked' : ''}`, 'aria-hidden': 'true', icon: selected && 'check' }),
           ]),
           ...examples.map((provider) => {
             const sample = quotaReading(30, provider, id);
@@ -224,7 +233,7 @@
     const canSignIn = canRenew(provider, account, caps);
     const guidance = `Sign in again using the ${provider.label} CLI.`;
     return el('div', { class: 'login-warning' }, [
-      el('strong', { text: '⚠ Sign-in required' }),
+      el('strong', { icon: 'alert', text: 'Sign-in required' }),
       canSignIn
         ? el('button', {
             class: 'btn primary compact',
@@ -316,7 +325,8 @@
     const checked = Date.parse(state.lastRefreshedAt);
     const measured = Number.isFinite(time) ? time
       : Number.isFinite(age) && Number.isFinite(checked) ? checked - age * 1000 : null;
-    if (measured === null && !cached) return null;
+    // With a fresh reading the time says nothing; the bars show it on hover.
+    if (!cached && (measured === null || Date.now() - measured < 10 * 60_000)) return null;
     const label = cached ? 'Last known usage' : 'Usage as of';
     return el('span', {
       class: `usage-stamp${cached ? ' cached' : ''}`,
@@ -374,8 +384,8 @@
       type: 'button',
       class: 'account-grip',
       id: `grip-${provider.id}-${account.number}`,
-      text: '⠿',
-      title: 'Drag to reorder, or press ↑ ↓',
+      icon: 'grip',
+      title: 'Drag to reorder, or press the up and down arrow keys',
       'aria-label': `Move ${displayName}. Use the up and down arrow keys.`,
     });
     grip.addEventListener('keydown', (e) => {
@@ -651,78 +661,158 @@
     return { cls: 'danger', text: auto.errorMessage || 'Check failed. See details below.' };
   }
 
+  /** Auto-Switch is one switch for the computer, though a single window runs it. */
+  function autoState(providerId) {
+    const here = state.autoSwitch || {};
+    if (here.running && here.provider === providerId) return { on: true, elsewhere: null, message: here.lastMessage };
+    const other = (state.autoElsewhere || []).find((a) => a.provider === providerId) || null;
+    return { on: Boolean(other), elsewhere: other, message: other ? other.message : here.lastMessage };
+  }
+
+  function anyAutoOn() {
+    return Boolean(state.autoSwitch?.running) || (state.autoElsewhere || []).length > 0;
+  }
+
+  function autoWhere(elsewhere) {
+    return elsewhere.window ? `Runs in the window “${elsewhere.window}”` : 'Runs in another VS Code window';
+  }
+
+  /** ccswap explains each decision with a code word. */
+  const AUTO_WORDS = {
+    'below-threshold': 'Below your limit',
+    cooldown: 'Waiting a moment after the last switch',
+    'already-active': 'The best account is in use',
+    'no-active-account': 'No saved account is in use',
+    'unmanaged-active-account': 'The account in use is not saved here',
+    'active-api-key': 'An API key is in use',
+    'active-idle': 'Waiting for Claude to be used',
+    'active-usage-unknown': 'Waiting for a usage reading',
+    'active-usage-stale': 'Waiting for a usage reading',
+    'stale-usage': 'Waiting for a usage reading',
+    'no-candidates': 'No other account to switch to',
+    'no-viable-target': 'No other account has quota left',
+    'no-qualifying-candidate': 'No other account has enough quota left',
+    'no-verified-target': 'Checking the other accounts',
+  };
+  function autoText(message) {
+    if (!message) return 'Watching your usage';
+    return AUTO_WORDS[message] || (/^[a-z]+(-[a-z]+)+$/.test(message) ? message.charAt(0).toUpperCase() + message.slice(1).replaceAll('-', ' ') : message);
+  }
+
+  function isNewer(a, b) {
+    const x = a.split('.').map(Number), y = b.split('.').map(Number);
+    for (let i = 0; i < 3; i += 1) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  }
+
+  /** Every update after `seen`. Someone who never opened this page sees the latest few. */
+  function newsSince(seen) {
+    const all = (window.swapdeckNews || []).filter((n) => !isNewer(n.version, state.extensionVersion || '0'));
+    return seen ? all.filter((n) => isNewer(n.version, seen)) : all.slice(0, 3);
+  }
+
+  function openNews() {
+    post({ type: 'selectTab', tab: 'news' });
+    if (viewMode === 'compact') post({ type: 'openFullPanel' });
+  }
+
+  /** One line after an update, until the news were opened or dismissed. */
+  function renderNewsStrip() {
+    const news = newsSince(state.newsSeen);
+    if (!news.length || state.activeTab === 'news') return null;
+    const titles = news.flatMap((n) => n.items).slice(0, 3).map((i) => i.title).join(', ');
+    return el('div', { class: 'news-strip' }, [
+      el('button', { class: 'news-open', icon: 'news', title: `New: ${titles}`, onClick: openNews }, [
+        el('span', { class: 'news-text' }, [
+          el('strong', { text: `What’s new in ${news[0].version}` }),
+          viewMode === 'compact' ? null : el('span', { text: news.length > 1 ? `${news.length} updates since you last looked` : titles }),
+        ]),
+      ]),
+      iconButton('close', 'Hide', () => post({ type: 'newsSeen' })),
+    ]);
+  }
+
+  function renderNewsTab() {
+    const fresh = new Set(newsSince(state.newsBefore).map((n) => n.version));
+    const all = (window.swapdeckNews || []).filter((n) => !isNewer(n.version, state.extensionVersion || '0'));
+    const list = (n) => el('ul', { class: 'news-list' }, n.items.map((item) =>
+      el('li', { icon: item.icon }, [
+        el('div', {}, [
+          el('strong', { text: item.title }),
+          el('p', { text: item.text }),
+          item.tab ? el('button', { class: 'link', iconEnd: 'right', text: 'Show me', onClick: () => post({ type: 'selectTab', tab: item.tab }) }) : null,
+        ]),
+      ]),
+    ));
+    const [shown, older] = [all.filter((n, i) => fresh.has(n.version) || i === 0), all.filter((n, i) => !fresh.has(n.version) && i > 0)];
+    return el('div', { class: 'news' }, [
+      el('div', { class: 'news-head' }, [
+        iconButton('arrow-left', 'Back to accounts', () => post({ type: 'selectTab', tab: 'accounts' })),
+        el('h2', { text: 'What’s new' }),
+      ]),
+      ...shown.map((n) => el('section', { class: 'news-version' }, [
+        el('h3', {}, [`Version ${n.version}`, fresh.has(n.version) ? el('span', { class: 'badge ok', text: 'New for you' }) : null]),
+        list(n),
+      ])),
+      ...older.map((n) => el('details', { class: 'news-version' }, [el('summary', { icon: 'right' }, [`Version ${n.version}`]), list(n)])),
+      el('a', { class: 'link', href: 'https://github.com/HishamSanjag/SwapDeck/blob/main/CHANGELOG.md', iconEnd: 'external', text: 'All changes' }),
+    ]);
+  }
+
   function renderHeader() {
     const compat = state.compatibility;
-    const extVer = state.extensionVersion ? `v${state.extensionVersion}` : '';
-
-    const versionPills = [
-      el('span', { class: 'ver-pill', text: `Ext ${extVer}`, title: `SwapDeck extension ${extVer}` }),
-      compat
-        ? el('button', {
-            class: `ver-pill clickable ${tierClass(compat.tier)}`,
-            text: shortCliLabel(compat),
-            title: `${compat.versionRaw} · ${compat.tierLabel} (click to switch or install CLI backend)`,
-            onClick: () => post({ type: 'selectTab', tab: 'system' }),
-          })
-        : state.binaryMissing
-          ? el('span', { class: 'ver-pill warn', text: 'CLI missing' })
-          : null,
-    ];
+    const version = state.extensionVersion || '';
+    const unseen = newsSince(state.newsSeen).length > 0;
 
     return el('div', { class: 'header' }, [
       el('div', { class: 'header-left' }, [
-        el('div', { class: 'brand', text: 'SwapDeck' }),
-        el('div', { class: 'version-row' }, versionPills),
+        logoUri ? el('img', { class: 'logo', src: logoUri, alt: '' }) : null,
+        el('div', { class: 'header-names' }, [
+          el('div', { class: 'brand' }, ['SwapDeck', el('span', { class: 'brand-version', text: version })]),
+          compat
+            ? el('button', {
+                class: `cli-version ${tierClass(compat.tier)}`,
+                text: shortCliLabel(compat),
+                title: `${compat.versionRaw} · ${compat.tierLabel}. Open System to change or update it.`,
+                onClick: () => post({ type: 'selectTab', tab: 'system' }),
+              })
+            : state.binaryMissing
+              ? el('span', { class: 'cli-version warn', text: 'ccswap is missing' })
+              : null,
+        ]),
       ]),
       el('div', { class: 'header-actions' }, [
         !state.binaryMissing
           ? el('button', {
-              class: `btn compact ${addDrawerOpen ? 'primary' : ''}`,
-              text: '+ Add',
-              title: 'Add a new account',
+              class: `btn${addDrawerOpen ? ' primary' : ''}`,
+              icon: 'plus',
+              text: 'Add',
+              title: 'Add an account',
+              'aria-expanded': String(addDrawerOpen),
               onClick: () => {
                 addDrawerOpen = !addDrawerOpen;
-                if (addDrawerOpen) {
-                  addProviderId = state.selectedProvider || 'claude';
-                }
-                if (state.activeTab !== 'accounts') {
-                  post({ type: 'selectTab', tab: 'accounts' });
-                } else {
-                  render();
-                }
+                if (addDrawerOpen) addProviderId = state.selectedProvider || 'claude';
+                if (state.activeTab !== 'accounts') post({ type: 'selectTab', tab: 'accounts' });
+                else render();
               },
             })
           : null,
-        el('button', {
-          class: `btn icon-btn${state.loading || Boolean(state.busyAction) ? ' is-spinning' : ''}`,
-          text: '↻',
-          title: 'Refresh accounts and quotas',
+        iconButton('refresh', 'Refresh accounts and usage', () => post({ type: 'refresh' }), {
+          class: state.loading || Boolean(state.busyAction) ? 'is-spinning' : '',
           disabled: Boolean(state.loading),
-          onClick: () => post({ type: 'refresh' }),
         }),
-        el('button', {
-          class: 'btn icon-btn',
-          text: '↑',
-          title: 'Check / update CLI tool',
-          disabled: Boolean(state.busyAction),
-          onClick: () => post({ type: 'checkAndUpgradeTool' }),
-        }),
-        el('button', {
-          class: 'btn icon-btn',
-          text: '?',
-          title: 'Open SwapDeck Setup & Quick Guide',
-          onClick: () => post({ type: 'openSetupGuide' }),
-        }),
+        iconButton('news', unseen ? 'What’s new: updates you have not seen' : 'What’s new', openNews, { class: unseen ? 'has-news' : '' }),
+        iconButton('help', 'Setup and quick guide', () => post({ type: 'openSetupGuide' })),
       ]),
     ]);
   }
 
   function renderTabs() {
     const tabs = [
-      { id: 'accounts', label: 'Accounts' },
-      { id: 'auto', label: 'Auto' },
-      { id: 'config', label: 'Config' },
-      { id: 'system', label: 'System' },
+      { id: 'accounts', label: 'Accounts', icon: 'accounts' },
+      { id: 'auto', label: 'Auto', icon: 'swap' },
+      { id: 'config', label: 'Settings', icon: 'sliders' },
+      { id: 'system', label: 'System', icon: 'system' },
     ];
     return el(
       'div',
@@ -730,9 +820,11 @@
       tabs.map((t) =>
         el('button', {
           class: `tab-btn${state.activeTab === t.id ? ' active' : ''}`,
-          text: t.label,
+          role: 'tab',
+          'aria-selected': String(state.activeTab === t.id),
+          icon: t.icon,
           onClick: () => post({ type: 'selectTab', tab: t.id }),
-        }),
+        }, [el('span', { text: t.label })]),
       ),
     );
   }
@@ -761,14 +853,16 @@
     return el('div', { class: 'quick-transfer-bar', role: 'group', 'aria-label': 'Move or backup accounts' }, [
       el('button', {
         class: 'btn compact transfer-pill',
-        text: '↑ Save / Move',
+        icon: 'save',
+        text: 'Save / Move',
         title: 'Save or move signed-in accounts to a file for another server or PC',
         disabled: busy,
         onClick: () => post({ type: 'exportSessions' }),
       }),
       el('button', {
         class: 'btn compact transfer-pill',
-        text: '↓ Load File',
+        icon: 'load',
+        text: 'Load File',
         title: 'Load signed-in accounts from a .swapdeck or .json file',
         disabled: busy,
         onClick: () => post({ type: 'importSessions' }),
@@ -776,7 +870,8 @@
       state.platform === 'win32'
         ? el('button', {
             class: 'btn compact transfer-pill',
-            text: '→ Send to WSL',
+            icon: 'terminal',
+            text: 'Send to WSL',
             title: 'Move or copy signed-in accounts straight into one of your WSL Linux setups',
             disabled: busy,
             onClick: () => post({ type: 'sendToWsl' }),
@@ -839,7 +934,7 @@
     const outdated = state.compatibility?.losesRenewedLogins;
     if (!devices && !outdated) return null;
     const head = [
-      el('div', { class: 'account-name', text: 'Your Devices' }),
+      el('div', { class: 'account-name', text: 'Your devices' }),
       el('div', {
         class: 'account-sub wrap',
         text: 'Use the same Claude accounts on more than one device without being signed out. When one device renews a sign-in, SwapDeck sends it straight to the others, encrypted. Nothing is stored online.',
@@ -889,7 +984,7 @@
       devices.pairing
         ? renderPairing(devices.pairing)
         : el('div', { class: 'toolbar-group' }, [
-            el('button', { class: connected ? 'btn compact' : 'btn primary compact', text: 'Connect a Device', onClick: () => post({ type: 'connectDevice' }) }),
+            el('button', { class: connected ? 'btn compact' : 'btn primary compact', icon: 'plus', text: 'Connect a Device', onClick: () => post({ type: 'connectDevice' }) }),
           ]),
     ]);
   }
@@ -911,7 +1006,7 @@
       }
       const isLong = state.lastError.length > 110;
       nodes.push(
-        el('div', { class: 'toast error' }, [
+        el('div', { class: 'toast error', icon: 'alert' }, [
           el('span', {
             class: `toast-msg${isLong && !toastExpanded ? ' clamped' : ''}`,
             text: state.lastError,
@@ -939,12 +1034,7 @@
               text: 'Log',
               onClick: () => post({ type: 'openOutput' }),
             }),
-            el('button', {
-              class: 'toast-link',
-              text: '×',
-              title: 'Clear',
-              onClick: () => post({ type: 'clearNotices' }),
-            }),
+            iconButton('close', 'Clear', () => post({ type: 'clearNotices' })),
           ]),
         ]),
       );
@@ -969,7 +1059,7 @@
       }
       const isLong = top.message.length > 110;
       nodes.push(
-        el('div', { class: `toast ${top.severity}` }, [
+        el('div', { class: `toast ${top.severity}`, icon: top.severity === 'success' ? 'check' : top.severity === 'info' ? 'info' : 'alert' }, [
           el('span', {
             class: `toast-msg${isLong && !toastExpanded ? ' clamped' : ''}`,
             text: top.message,
@@ -992,15 +1082,10 @@
                   },
                 })
               : null,
-            el('button', {
-              class: 'toast-link',
-              text: '×',
-              title: 'Dismiss',
-              onClick: () => {
-                clearToastTimer();
-                dismissedNoticeId = top.id;
-                render();
-              },
+            iconButton('close', 'Dismiss', () => {
+              clearToastTimer();
+              dismissedNoticeId = top.id;
+              render();
             }),
           ]),
         ]),
@@ -1040,7 +1125,7 @@
 
     return el('div', { class: 'card' }, [
       el('div', { class: 'toolbar' }, [
-        el('span', { class: 'account-name', text: 'CLI Backend (Switch or Install)' }),
+        el('span', { class: 'account-name', text: 'Switching tool' }),
         el('button', {
           class: 'btn compact ghost',
           text: 'Auto',
@@ -1107,7 +1192,7 @@
             el('span', { class: 'account-name', text: 'work@team.dev' }),
           ]),
           el('div', { class: 'card-top-actions' }, [
-            el('span', { class: 'badge', text: 'Open ▾' }),
+            el('span', { class: 'badge', text: 'Open', iconEnd: 'down' }),
             el('span', { class: 'badge active', text: 'Active' }),
           ]),
         ]),
@@ -1122,7 +1207,7 @@
             el('span', { class: 'status-dot ok' }),
             el('span', { class: 'slot-num', text: '#2' }),
             el('span', { class: 'account-name', text: 'backup@team.dev' }),
-            el('span', { class: 'badge ok', text: 'Next #1' }),
+            el('span', { class: 'badge ok', text: 'Next' }),
           ]),
           el('span', { class: 'badge info', text: 'Use' }),
         ]),
@@ -1178,15 +1263,15 @@
       },
       {
         title: 'Smart Auto-Switch & Queue',
-        desc: 'Always see Next #1 and Queue #2 order before limits fill.',
+        desc: 'See which account comes next before a limit fills.',
       },
       {
-        title: 'Universal Open ▾ Launcher',
+        title: 'Open anywhere',
         desc: 'VS Code tabs, isolated terminals, Remote Control, or Desktop windows.',
       },
       {
-        title: 'Zero Credential Access',
-        desc: 'Local controller wrapping ccswap & claude-swap; tokens stay local.',
+        title: 'Nothing stored online',
+        desc: 'Your sign-ins stay on your computer. Only devices you connect yourself receive them, encrypted.',
       },
     ];
 
@@ -1266,7 +1351,7 @@
             text: 'Switch AI accounts, track live 5h/7d quotas, and launch sessions across Claude Code, Codex & more — without leaving VS Code.',
           }),
           el('div', { class: 'badge-row' }, [
-            el('span', { class: 'badge ok', text: 'Zero Credential Access' }),
+            el('span', { class: 'badge ok', text: 'Nothing stored online' }),
             el('span', { class: 'badge info', text: 'Works Across Workspaces' }),
             el('span', { class: 'badge', text: 'Multi-Provider' }),
           ]),
@@ -1296,7 +1381,8 @@
           [
             el('span', {
               class: `stepper-circle${isActive ? ' active' : isDone ? ' done' : ''}`,
-              text: isDone ? '✓' : String(i + 1),
+              icon: isDone && 'check',
+              text: isDone ? undefined : String(i + 1),
             }),
             el('span', { class: 'stepper-label', text: steps[i] }),
           ],
@@ -1329,7 +1415,7 @@
         el('div', { class: 'wizard-title', text: 'Which AI tools do you use?' }),
         el('div', {
           class: 'wizard-desc',
-          text: 'Choose the providers to show in SwapDeck and Add Account. Change them later in Config.',
+          text: 'Choose the providers to show in SwapDeck and Add Account. Change them later in Settings.',
         }),
         el(
           'div',
@@ -1354,7 +1440,7 @@
                   el('span', { class: 'account-name', text: t.name }),
                   el('span', {
                     class: `choice-check${isSelected ? ' checked' : ''}`,
-                    text: isSelected ? '✓' : '',
+                    icon: isSelected && 'check',
                   }),
                 ]),
                 el('div', { class: 'account-sub wrap', text: t.sub }),
@@ -1410,7 +1496,7 @@
         !state.binaryMissing
           ? el('div', {
               class: 'banner success',
-              text: 'Engine ready! Click Next → to verify AI CLIs and launch SwapDeck.',
+              text: 'Engine ready! Click Next to verify AI CLIs and launch SwapDeck.',
             })
           : null,
         !pkgMgr
@@ -1428,7 +1514,8 @@
                 }),
                 el('button', {
                   class: 'btn ghost compact',
-                  text: '↻ Re-check',
+                  icon: 'refresh',
+                  text: 'Re-check',
                   disabled: Boolean(state.loading),
                   onClick: () => post({ type: 'refresh' }),
                 }),
@@ -1517,7 +1604,8 @@
         el('div', { class: 'toolbar-group' }, [
           el('button', {
             class: 'btn ghost compact',
-            text: '↻ Re-check Tools',
+            icon: 'refresh',
+            text: 'Re-check Tools',
             disabled: Boolean(state.loading),
             onClick: () => post({ type: 'refresh' }),
           }),
@@ -1577,14 +1665,14 @@
               el('div', { class: 'account-name', text: 'Swap or Auto-Switch' }),
               el('div', {
                 class: 'account-sub wrap',
-                text: 'Click Use / Switch Best, click any row in Resets in the next 7 days, or toggle Auto-Switch (Next #1 shows who is up next).',
+                text: 'Press Use on an account or Switch now, click a row in Resets in the next 7 days, or turn on Auto-Switch. Next marks the account it takes.',
               }),
             ]),
           ]),
           el('div', { class: 'guide-step' }, [
             el('span', { class: 'guide-num', text: '3' }),
             el('div', { class: 'guide-copy' }, [
-              el('div', { class: 'account-name', text: 'Open ▾ sessions anywhere' }),
+              el('div', { class: 'account-name', text: 'Open sessions anywhere' }),
               el('div', {
                 class: 'account-sub wrap',
                 text: 'Launch VS Code tabs, isolated CLI terminals, Remote Control (rc), or per-account Claude / Codex Desktop windows.',
@@ -1605,7 +1693,8 @@
         el('div', { class: 'onboarding-cta' }, [
           el('button', {
             class: 'btn primary',
-            text: state.binaryMissing ? '↻ Open SwapDeck & Check' : 'Launch SwapDeck →',
+            iconEnd: 'arrow-right',
+            text: state.binaryMissing ? 'Open SwapDeck & Check' : 'Launch SwapDeck',
             onClick: () => {
               stayInSidebarWizard = false;
               post({ type: 'finishOnboarding', providers: [...selectedTools] });
@@ -1619,7 +1708,8 @@
       interviewStep > 0
         ? el('button', {
             class: 'btn ghost compact',
-            text: '← Back',
+            icon: 'arrow-left',
+            text: 'Back',
             onClick: () => {
               interviewStep = Math.max(0, interviewStep - 1);
               render();
@@ -1633,7 +1723,7 @@
       interviewStep < steps.length - 1
         ? el('button', {
             class: 'btn primary',
-            text: 'Next →',
+            iconEnd: 'arrow-right', text: 'Next',
             onClick: () => goToStep(Math.min(steps.length - 1, interviewStep + 1)),
           })
         : el('button', {
@@ -1764,7 +1854,7 @@
         ]),
         el('div', {
           class: 'wizard-note',
-          text: 'Local-only controller — SwapDeck never reads or copies your credentials.',
+          text: 'SwapDeck works on your computer with ccswap. It stores nothing online.',
         }),
         viewMode === 'full'
           ? el('div', { class: 'onboarding-cta' }, [
@@ -1786,7 +1876,7 @@
         !state.binaryMissing
           ? el('div', {
               class: 'banner success',
-              text: 'Engine ready! Click Next → to check AI tools & quick tour.',
+              text: 'Engine ready! Click Next to check AI tools & quick tour.',
             })
           : null,
         !pkgMgr
@@ -1807,7 +1897,8 @@
                 }),
                 el('button', {
                   class: 'btn ghost compact',
-                  text: '↻ Re-check',
+                  icon: 'refresh',
+                  text: 'Re-check',
                   disabled: Boolean(state.loading),
                   onClick: () => post({ type: 'refresh' }),
                 }),
@@ -1906,7 +1997,8 @@
         el('div', { class: 'toolbar-group' }, [
           el('button', {
             class: 'btn ghost compact',
-            text: '↻ Re-check Tools',
+            icon: 'refresh',
+            text: 'Re-check Tools',
             disabled: Boolean(state.loading),
             onClick: () => post({ type: 'refresh' }),
           }),
@@ -1946,7 +2038,7 @@
               el('div', { class: 'account-name', text: 'Open sessions anywhere' }),
               el('div', {
                 class: 'account-sub wrap',
-                text: 'Click Open ▾ on any account for VS Code tabs, isolated terminals, or Desktop windows.',
+                text: 'Click Open on any account for VS Code tabs, isolated terminals, or Desktop windows.',
               }),
             ]),
           ]),
@@ -1964,7 +2056,8 @@
         el('div', { class: 'onboarding-cta' }, [
           el('button', {
             class: 'btn primary',
-            text: state.binaryMissing ? '↻ Check & Launch SwapDeck' : 'Launch SwapDeck →',
+            iconEnd: 'arrow-right',
+            text: state.binaryMissing ? 'Check & Launch SwapDeck' : 'Launch SwapDeck',
             disabled: Boolean(state.loading),
             onClick: () => {
               stayInSidebarWizard = false;
@@ -1979,7 +2072,8 @@
       onboardingStep > 0
         ? el('button', {
             class: 'btn ghost compact',
-            text: '← Back',
+            icon: 'arrow-left',
+            text: 'Back',
             onClick: () => {
               onboardingStep = Math.max(0, onboardingStep - 1);
               render();
@@ -1994,7 +2088,8 @@
       onboardingStep === 0
         ? el('button', {
             class: 'btn primary',
-            text: 'Get Started →',
+            iconEnd: 'arrow-right',
+            text: 'Get Started',
             onClick: () => {
               onboardingStep = 1;
               render();
@@ -2003,7 +2098,7 @@
         : onboardingStep < stepCount - 1
           ? el('button', {
               class: 'btn primary',
-              text: 'Next →',
+              iconEnd: 'arrow-right', text: 'Next',
               onClick: () => {
                 onboardingStep = Math.min(stepCount - 1, onboardingStep + 1);
                 render();
@@ -2011,7 +2106,8 @@
             })
           : el('button', {
               class: 'btn compact',
-              text: 'Settings',
+              icon: 'sliders',
+              text: 'VS Code settings',
               onClick: () => post({ type: 'openSettings' }),
             }),
     ]);
@@ -2055,13 +2151,14 @@
           'button',
           {
             class: 'option-card',
+            icon: 'login',
             onClick: () => {
               addDrawerOpen = false;
               post({ type: 'loginAccount', provider: target.id });
             },
           },
           [
-            el('span', { class: 'option-title', text: 'Browser Login (Recommended)' }),
+            el('span', { class: 'option-title', text: 'Sign in with the browser' }),
             el('span', {
               class: 'option-desc',
               text: 'Sign in with your browser. The account you use now stays signed in.',
@@ -2083,13 +2180,14 @@
           'button',
           {
             class: 'option-card',
+            icon: 'save',
             onClick: () => {
               addDrawerOpen = false;
               post({ type: 'addCurrentAccount', provider: target.id });
             },
           },
           [
-            el('span', { class: 'option-title', text: `Save Current ${target.label} Login` }),
+            el('span', { class: 'option-title', text: `Save the current ${target.label} sign-in` }),
             el('span', {
               class: 'option-desc',
               text: saveDesc,
@@ -2105,13 +2203,14 @@
           'button',
           {
             class: 'option-card',
+            icon: 'key',
             onClick: () => {
               addDrawerOpen = false;
               post({ type: 'addTokenAccount' });
             },
           },
           [
-            el('span', { class: 'option-title', text: 'Setup-Token or API Key' }),
+            el('span', { class: 'option-title', text: 'Setup token or API key' }),
             el('span', {
               class: 'option-desc',
               text: 'Paste a sk-ant-... token or API key (hidden while typing and never logged).',
@@ -2126,13 +2225,14 @@
         'button',
         {
           class: 'option-card',
+            icon: 'file',
           onClick: () => {
             addDrawerOpen = false;
             post({ type: 'importSessions' });
           },
         },
         [
-          el('span', { class: 'option-title', text: 'Load from Saved File' }),
+          el('span', { class: 'option-title', text: 'Load from a file' }),
           el('span', {
             class: 'option-desc',
             text: 'Import a .swapdeck or .json file saved from another machine.',
@@ -2147,6 +2247,7 @@
           'button',
           {
             class: 'option-card',
+            icon: 'devices',
             onClick: () => {
               addDrawerOpen = false;
               showDevicesNext = true;
@@ -2154,7 +2255,7 @@
             },
           },
           [
-            el('span', { class: 'option-title', text: 'Share with Another Device' }),
+            el('span', { class: 'option-title', text: 'Share with another device' }),
             el('span', {
               class: 'option-desc',
               text: 'Use the same Claude accounts on both devices without being signed out.',
@@ -2184,14 +2285,10 @@
 
     return el('div', { class: 'drawer' }, [
       el('div', { class: 'drawer-head' }, [
-        el('span', { text: 'Add Account' }),
-        el('button', {
-          class: 'btn ghost compact',
-          text: 'Close',
-          onClick: () => {
-            addDrawerOpen = false;
-            render();
-          },
+        el('span', { text: 'Add an account' }),
+        iconButton('close', 'Close', () => {
+          addDrawerOpen = false;
+          render();
         }),
       ]),
       pickerRow,
@@ -2202,33 +2299,22 @@
   }
 
   function renderAutoSwitchBar(current, caps) {
-    const auto = state.autoSwitch || { running: false, provider: null, lastMessage: null };
-    const isRunningHere = Boolean(auto.running && auto.provider === current.id);
+    const { on, elsewhere } = autoState(current.id);
     const canAuto = Boolean(caps.auto && (current.capabilities?.autoSwitch ?? true));
-    const nextItem =
-      isRunningHere && state.autoQueue && state.autoQueue.provider === current.id
-        ? (state.autoQueue.items || [])[0] || null
-        : null;
-    const statusText = isRunningHere
-      ? nextItem
-        ? `On · Next: #${nextItem.accountNumber} ${nextItem.label} (${nextItem.reason})`
-        : 'On · No eligible backup'
-      : auto.running
-        ? `On for ${auto.provider}`
-        : auto.lastMessage
-          ? `Off · ${auto.lastMessage}`
-          : 'Off · manual switching';
+    const nextItem = on && state.autoQueue?.provider === current.id ? (state.autoQueue.items || [])[0] || null : null;
+    const next = nextItem ? `Next: ${nextItem.label}, ${nextItem.reason}` : 'No other account is ready';
+    const statusText = on ? next : 'Off. You switch accounts yourself.';
 
     const primaryStrategy = (current.capabilities?.strategies || [])[0];
 
-    return el('div', { class: `autoswitch-bar${isRunningHere ? ' is-on' : ''}` }, [
+    return el('div', { class: `autoswitch-bar${on ? ' is-on' : ''}` }, [
       el('div', { class: 'autoswitch-left' }, [
         el('button', {
           class: 'switch',
           role: 'switch',
-          'aria-checked': isRunningHere ? 'true' : 'false',
+          'aria-checked': on ? 'true' : 'false',
           title: canAuto
-            ? isRunningHere
+            ? on
               ? `Stop auto-switch for ${current.label}`
               : `Start auto-switch for ${current.label}`
             : 'Auto-switch is not supported for this provider/CLI',
@@ -2237,19 +2323,19 @@
             post({
               type: 'toggleAutoSwitch',
               provider: current.id,
-              enabled: !isRunningHere,
+              enabled: !on,
             }),
         }),
         el('div', { class: 'autoswitch-meta' }, [
           el('span', { class: 'autoswitch-title', text: 'Auto-Switch' }),
-          el('span', { class: 'autoswitch-sub', text: statusText, title: statusText }),
+          el('span', { class: 'autoswitch-sub', text: statusText, title: elsewhere ? `${statusText}. ${autoWhere(elsewhere)}.` : statusText }),
         ]),
       ]),
       primaryStrategy && caps.switch
         ? el('button', {
-            class: 'btn compact primary',
-            text: primaryStrategy === 'best' ? 'Switch Best' : primaryStrategy,
-            title: `Run ccswap switch --strategy ${primaryStrategy}`,
+            class: 'btn primary',
+            text: primaryStrategy === 'best' ? 'Switch now' : primaryStrategy,
+            title: primaryStrategy === 'best' ? 'Switch to the account with the most quota left' : `Run ccswap switch --strategy ${primaryStrategy}`,
             disabled: Boolean(state.busyAction),
             onClick: () =>
               post({
@@ -2292,7 +2378,7 @@
     const action = compact ? { class: 'badge ok reset-chip', text: label, title, 'aria-label': label + ' for ' + name + (claude ? ', open Claude Usage' : caps.codexRedeemReset ? ', use a reset' : '') } : { title };
     if (compact && !claude && !caps.codexRedeemReset) return el('span', { ...action, title: expires || label });
     const control = claude
-      ? el('a', { href: 'https://claude.ai/settings/usage', text: usable ? 'Use in Claude ↗' : 'Check limits ↗', ...action })
+      ? el('a', { href: 'https://claude.ai/settings/usage', iconEnd: 'external', text: usable ? 'Use in Claude' : 'Check limits', ...action })
       : usable && caps.codexRedeemReset ? el('button', {
           class: 'btn compact primary', text: 'Use reset', disabled: Boolean(state.busyAction), ...action,
           onClick: () => post({ type: 'redeemCodexReset', accountNumber: account.number, label: name }),
@@ -2331,9 +2417,18 @@
     ]);
   }
 
+  const ACTION_ICONS = {
+    'Switch Active': 'swap', 'VS Code Tab': 'tab', 'VS Code Codex': 'tab', 'Terminal CLI': 'terminal', 'Remote Control': 'remote',
+    'Warm up 5h Window': 'flame', 'Pin Folder': 'pin', 'Map Folder': 'pin', 'Pause Rotation': 'pause', 'Resume Rotation': 'play',
+    'Make Regular': 'accounts', 'Move to Standby': 'shield', 'Switch Threshold': 'gauge', 'Priority Tier': 'star',
+    'Edit Alias': 'tag', 'Set Alias': 'tag', 'Clear Alias': 'close', 'Change Slot #': 'hash', 'Re-authenticate': 'login',
+    'Save Account to File…': 'save', 'Send Account to WSL…': 'terminal', 'Remove Account': 'trash',
+  };
+
   function actionChip(label, desc, onClick, opts = {}) {
     return el('button', {
       class: `action-chip${opts.danger ? ' danger' : ''}`,
+      icon: ACTION_ICONS[label] || 'window',
       text: label,
       title: desc,
       disabled: Boolean(opts.disabled),
@@ -2730,13 +2825,14 @@
     const sessionStripNode =
       isSessionOpen && sessionOptions.length > 0
         ? el('div', { class: 'session-strip' }, [
-            el('div', { class: 'action-group-label', text: 'Open Session In' }),
+            el('div', { class: 'action-group-label', text: 'Open a session in' }),
             el(
               'div',
               { class: 'action-grid' },
               sessionOptions.map((opt) =>
                 el('button', {
                   class: 'action-chip session-chip',
+                  icon: ACTION_ICONS[opt.label] || 'window',
                   text: opt.label,
                   title: opt.desc,
                   disabled: busy,
@@ -2760,6 +2856,7 @@
       canWarmupAccount(provider, account, caps) && isFiveHourWindowIdle(provider, account)
         ? el('button', {
             class: 'btn compact ghost warmup-btn',
+            icon: 'flame',
             text: 'Warm up',
             title: "Start this account's idle 5-hour reset clock with a tiny request (uses a small amount of quota)",
             disabled: busy,
@@ -2775,8 +2872,10 @@
     const openButton =
       sessionOptions.length > 0
         ? el('button', {
-            class: `btn compact${isSessionOpen ? ' primary' : ' ghost'}`,
-            text: sessionOptions.length > 1 ? (isSessionOpen ? 'Open ▴' : 'Open ▾') : 'Open',
+            class: `btn compact ghost open-btn${isSessionOpen ? ' is-open' : ''}`,
+            iconEnd: sessionOptions.length > 1 && (isSessionOpen ? 'up' : 'down'),
+            'aria-expanded': sessionOptions.length > 1 ? String(isSessionOpen) : undefined,
+            text: 'Open',
             title:
               sessionOptions.length > 1
                 ? 'Choose where to open a session (VS Code tab, terminal, desktop app)'
@@ -2801,16 +2900,11 @@
         : null;
     const menuButton =
       hasMenuActions
-        ? el('button', {
-            class: `btn icon-btn compact${isExpanded ? ' primary' : ' ghost'}`,
-            text: isExpanded ? '▾' : '⋯',
-            title: 'Account options (hover any option for details)',
-            onClick: () => {
-              openSessionCardKey = null;
-              expandedCardKey = isExpanded ? null : cardKey;
-              render();
-            },
-          })
+        ? iconButton(isExpanded ? 'close' : 'more', isExpanded ? 'Close the options' : 'Account options', () => {
+            openSessionCardKey = null;
+            expandedCardKey = isExpanded ? null : cardKey;
+            render();
+          }, { class: isExpanded ? 'is-open' : '', 'aria-expanded': String(isExpanded) })
         : null;
 
     return { warmupButton, openButton, menuButton, sessionStrip: sessionStripNode, actionMenu: actionMenuNode };
@@ -2834,15 +2928,14 @@
     const microBadges = [];
     const resetChip = resetBalance(provider, account, caps, true);
     if (resetChip) microBadges.push(resetChip);
-    const isAutoRunningHere = Boolean(state.autoSwitch?.running && state.autoSwitch.provider === provider.id);
-    if (isAutoRunningHere) {
+    if (autoState(provider.id).on) {
       const qItem = queueMapFor(provider.id).get(account.number);
       if (qItem) {
         microBadges.push(
           el('span', {
             class: `badge ${qItem.rank === 1 ? 'ok' : 'info'}`,
-            text: qItem.rank === 1 ? 'Next #1' : `Queue #${qItem.rank}`,
-            title: `Auto-switch priority #${qItem.rank} (${qItem.reason})`,
+            text: qItem.rank === 1 ? 'Next' : `Next ${qItem.rank}`,
+            title: `Auto-Switch tries this account ${qItem.rank === 1 ? 'first' : `as number ${qItem.rank}`} (${qItem.reason})`,
           }),
         );
       }
@@ -2856,14 +2949,13 @@
     }
     if (account.planLabel) {
       microBadges.push(
-        el('span', { class: `badge ${account.planExpired ? 'danger' : 'info'}`, text: account.planLabel }),
+        el('span', { class: `badge ${account.planExpired ? 'danger' : ''}`, text: account.planLabel }),
       );
     }
     if (typeof account.threshold === 'number') {
       microBadges.push(el('span', { class: 'badge', text: `limit ${account.threshold}%` }));
     }
     if (account.disabled) microBadges.push(el('span', { class: 'badge danger', text: 'paused' }));
-    if (account.standby) microBadges.push(el('span', { class: 'badge info', text: 'standby' }));
     if (account.usageStatus === 'pilot_expired') {
       microBadges.push(el('span', { class: 'badge danger', text: 'expired' }));
     } else if (account.usageStatus === 'refresh_conflict') {
@@ -2890,7 +2982,7 @@
     if (account.alias) subParts.push(account.email);
     const organization = organizationLabel(account);
     if (organization) subParts.push(organization);
-    if (account.planType) subParts.push(account.planType);
+    if (account.planType && !account.planLabel) subParts.push(account.planType);
     if (account.usageError) subParts.push(`err: ${account.usageError}`);
 
     const windowNodes =
@@ -2918,17 +3010,16 @@
           el('div', { class: 'card-identity', title: `${account.email}${organization ? ` · ${organization}` : ''}` }, [
             accountGrip(provider, account, group, displayName),
             el('span', { class: `status-dot ${dotClass}` }),
-            el('span', { class: 'slot-num', text: `#${account.number}` }),
+            el('span', { class: 'slot-num', text: account.number, title: `Account #${account.number}` }),
             el('span', { class: 'account-name', text: displayName }),
           ]),
           el('div', { class: 'card-top-actions' }, [
-            controls.warmupButton,
             controls.openButton,
             account.active
               ? el('span', { class: 'badge active', text: 'Active' })
               : pCaps.switch && caps.switch
                 ? el('button', {
-                    class: 'btn primary compact',
+                    class: 'btn tonal compact',
                     text: 'Use',
                     title: `Switch to #${account.number} (${displayName})`,
                     disabled: busy,
@@ -2944,12 +3035,13 @@
             controls.menuButton,
           ]),
         ]),
-        subParts.length > 0 || microBadges.length > 0
+        subParts.length > 0 || microBadges.length > 0 || controls.warmupButton
           ? el('div', { class: 'badge-row' }, [
               ...microBadges,
               subParts.length > 0
                 ? el('span', { class: 'account-sub', text: subParts.join(' · ') })
                 : null,
+              controls.warmupButton,
             ])
           : null,
         loginWarning(provider, account, caps),
@@ -3245,7 +3337,7 @@
         run: () => post({ type: 'openNewWindow', provider: provider.id }),
       };
     }
-    const autoOn = state.autoSwitch?.running && state.autoSwitch.provider === provider.id;
+    const autoOn = autoState(provider.id).on;
     if ((tightestWindow(active)?.pct ?? 0) >= 90 && !autoOn && provider.capabilities?.switch && caps.switch) {
       const next = provider.accounts
         .filter((a) => !a.active && !isAttentionAccount(a) && (tightestWindow(a)?.pct ?? 100) < 80)
@@ -3270,12 +3362,12 @@
       .filter(({ provider }) => (tightestWindow(provider.accounts.find((a) => a.active) || {})?.pct ?? 0) >= 90)
       .map(({ provider }) => provider.label);
     return el('div', { class: 'home' }, [
-      el('div', { class: `home-status${todo.length || low.length ? ' attention' : ''}`, role: 'status' }, [
+      el('div', { class: `home-status${todo.length || low.length ? ' attention' : ''}`, role: 'status', icon: todo.length || low.length ? 'alert' : 'check' }, [
         todo.length === 0
-          ? low.length ? `Nothing to do · running low: ${low.join(', ')}` : '✓ Everything is ready'
+          ? low.length ? `Nothing to do · running low: ${low.join(', ')}` : 'Everything is ready'
           : todo.length === 1
-            ? `⚠ ${todo[0].provider.label} needs you`
-            : `⚠ ${todo.length} tools need you`,
+            ? `${todo[0].provider.label} needs you`
+            : `${todo.length} tools need you`,
       ]),
       ...rows.map(({ provider, action }) => {
         const active = provider.accounts.find((a) => a.active);
@@ -3343,10 +3435,11 @@
       return el('div', { class: 'account-list' }, [
         first ? renderAddAccountDrawer(first, caps, snapshot) : null,
         el('div', { class: 'empty-state' }, [
-          el('div', { text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Config or switch CLI.' }),
+          el('div', { text: first ? 'Choose + Add to save an account.' : 'No enabled providers available. Check Settings or switch the tool in System.' }),
           el('button', {
             class: 'btn compact',
-            text: '↓ Load Accounts from File',
+            icon: 'load',
+            text: 'Load Accounts from File',
             disabled: Boolean(state.busyAction),
             onClick: () => post({ type: 'importSessions' }),
           }),
@@ -3364,7 +3457,7 @@
             [homePill(), ...providers.map((p) =>
               el('button', {
                 class: `provider-pill${!home && p.id === current.id ? ' active' : ''}${p.error ? ' has-error' : ''}`,
-                text: `${p.label} ${p.accounts.length}`,
+                text: p.label,
                 title: p.capabilities?.restartAfterSwitch
                   ? `${p.label} (restart CLI/IDE session after switch)`
                   : p.label,
@@ -3372,7 +3465,7 @@
                   expandedCardKey = null;
                   post({ type: 'selectProvider', providerId: p.id });
                 },
-              }),
+              }, [el('span', { class: 'pill-count', text: p.accounts.length })]),
             )],
           )
         : null;
@@ -3395,7 +3488,6 @@
     }
 
     const liveCount =
-      (state.autoSwitch?.running ? 1 : 0) +
       (state.trackedInstances || []).filter((item) => providerEnabled(item.provider)).length +
       (state.desktopWindows || []).filter((w) => w.open).length +
       (snapshot.providers || []).reduce(
@@ -3413,7 +3505,7 @@
       el('div', { class: 'toolbar-group' }, [
         quotaSelector(),
         withResets.length > 0 && el('button', {
-          class: 'badge ok reset-filter', text: filtering ? 'Show all ×' : 'Has resets · ' + withResets.length,
+          class: 'badge ok reset-filter', iconEnd: filtering && 'close', text: filtering ? 'Show all' : 'Resets · ' + withResets.length,
           'aria-pressed': String(filtering),
           title: filtering ? 'Show all accounts' : 'Show only accounts with available limit resets',
           onClick: () => {
@@ -3426,7 +3518,7 @@
           ? el('button', {
               class: 'badge ok',
               text: `${liveCount} running`,
-              title: 'View running sessions & instances in Auto tab',
+              title: 'Show what is running on the Auto page',
               onClick: () => post({ type: 'selectTab', tab: 'auto' }),
             })
           : null,
@@ -3459,8 +3551,8 @@
 
     return el('div', { class: 'account-list' }, [
       renderAddAccountDrawer(current, caps, snapshot),
-      renderAutoSwitchBar(current, caps),
       providerBar,
+      renderAutoSwitchBar(current, caps),
       tips,
       unsafeCliBanner(current),
       reloadBanner(current),
@@ -3485,7 +3577,8 @@
               }),
               el('button', {
                 class: 'btn compact',
-                text: '↓ Load Accounts from File',
+                icon: 'load',
+            text: 'Load Accounts from File',
                 disabled: Boolean(state.busyAction),
                 onClick: () => post({ type: 'importSessions' }),
               }),
@@ -3532,11 +3625,11 @@
                       ? el('span', {
                           class: 'group-drag-grip',
                           'aria-hidden': 'true',
-                          text: '⠿',
+                          icon: 'grip',
                           title: 'Drag up or down to reorder groups',
                         })
                       : null,
-                    el('span', { text: isCollapsed ? '▸' : '▾' }),
+                    icon(isCollapsed ? 'right' : 'down'),
                     el('span', { text: group.label }),
                   ]),
                   el('span', { class: 'group-header-right' }, [
@@ -3544,7 +3637,7 @@
                       ? el('button', {
                           type: 'button',
                           class: 'group-move-btn',
-                          text: '↑',
+                          icon: 'up',
                           title: `Move "${group.label}" group up`,
                           'aria-label': `Move ${group.label} group up`,
                           disabled: idx === 0,
@@ -3558,7 +3651,7 @@
                       ? el('button', {
                           type: 'button',
                           class: 'group-move-btn',
-                          text: '↓',
+                          icon: 'down',
                           title: `Move "${group.label}" group down`,
                           'aria-label': `Move ${group.label} group down`,
                           disabled: idx === groups.length - 1,
@@ -3568,7 +3661,7 @@
                           },
                         })
                       : null,
-                    el('span', { class: 'badge', text: String(group.items.length) }),
+                    el('span', { class: 'group-count', text: String(group.items.length) }),
                   ]),
                 ],
               );
@@ -3659,9 +3752,10 @@
     };
     const tokenStats = state.tokenStats;
     const provider = state.selectedProvider || 'claude';
-    const live = state.autoSwitch || {};
+    const live = autoState(provider);
+    const label = providerNames[provider] || provider;
     const busy = Boolean(state.busyAction);
-    const isRunningHere = Boolean(live.running && live.provider === provider);
+    const isRunningHere = live.on;
     const canAuto = Boolean(caps.auto);
 
     // 1. Live Auto-Switch Toggle
@@ -3681,25 +3775,19 @@
               }),
           }),
           el('div', { class: 'autoswitch-meta' }, [
-            el('span', { class: 'account-name', text: `Auto-Switch (${provider})` }),
+            el('span', { class: 'account-name', text: `Auto-Switch for ${label}` }),
             el('span', {
               class: 'autoswitch-sub',
-              text: isRunningHere
-                ? `Running · ${live.lastMessage || 'monitoring quota'}`
-                : live.lastMessage
-                  ? `Off · ${live.lastMessage}`
-                  : 'Off · switches manually only',
+              text: isRunningHere ? `On · ${autoText(live.message)}` : 'Off · you switch accounts yourself',
             }),
           ]),
         ]),
-        el('span', {
-          class: `badge ${isRunningHere ? 'ok' : ''}`,
-          text: isRunningHere ? 'ON' : 'OFF',
-        }),
       ]),
       el('div', {
         class: 'account-sub wrap',
-        text: 'Watches your active account in the background and switches automatically before hitting a rate limit.',
+        text: live.elsewhere
+          ? `${autoWhere(live.elsewhere)}. You can turn it off here, and if that window closes, this one carries on.`
+          : 'Moves you to the next account when the one in use reaches your limit. The switch counts for all VS Code windows on this computer.',
       }),
       provider === 'claude' ? renderLiveLimits() : null,
     ]);
@@ -3709,8 +3797,8 @@
     const queueItems = queue?.items || [];
     const queueCard = el('div', { class: 'card' }, [
       el('div', { class: 'toolbar' }, [
-        el('span', { class: 'account-name', text: 'Switch Order' }),
-        el('span', { class: 'badge info', text: `strategy: ${queue?.strategy || 'best'}` }),
+        el('span', { class: 'account-name', text: 'Next accounts' }),
+        el('span', { class: 'account-sub', text: STRATEGY_LABELS[queue?.strategy || 'best'] || queue?.strategy }),
       ]),
       ...(queueItems.length > 0
         ? queueItems.map((item) =>
@@ -3718,9 +3806,8 @@
               el('div', { class: 'queue-left' }, [
                 el('span', {
                   class: `queue-rank${item.rank === 1 ? ' is-next' : ''}`,
-                  text: `#${item.rank}`,
+                  text: item.rank,
                 }),
-                el('span', { class: 'slot-num', text: `#${item.accountNumber}` }),
                 el('span', { class: 'account-name', text: item.label }),
                 item.standby ? el('span', { class: 'badge info', text: 'standby' }) : null,
               ]),
@@ -3748,7 +3835,7 @@
     const rulesCard = caps.config
       ? el('div', { class: 'card' }, [
           el('div', { class: 'toolbar' }, [
-            el('span', { class: 'account-name', text: 'Auto-Switch Rules' }),
+            el('span', { class: 'account-name', text: 'Rules' }),
             el('button', {
               class: 'btn compact ghost',
               text: state.config ? 'Reload' : 'Load Rules',
@@ -3780,19 +3867,20 @@
     // 3. Plain-English One-Time Check (replaces cryptic Dry Run / Run Once)
     const outcomeSummary = auto ? formatAutoOutcome(auto) : null;
     const checkCard = el('div', { class: 'card' }, [
-      el('div', { class: 'account-name', text: 'Test or Check Now' }),
+      el('div', { class: 'account-name', text: 'Check now' }),
       el(
         'button',
         {
           class: 'option-card',
           disabled: busy || !canAuto,
+          icon: 'eye',
           onClick: () => post({ type: 'runAutoOnce', provider, dryRun: true }),
         },
         [
-          el('span', { class: 'option-title', text: 'Preview Decision (Safe — No Switch)' }),
+          el('span', { class: 'option-title', text: 'Preview' }),
           el('span', {
             class: 'option-desc',
-            text: 'Checks quotas right now and tells you what Auto-Switch would do, without changing your active account.',
+            text: 'See what Auto-Switch would do right now. Nothing changes.',
           }),
         ],
       ),
@@ -3801,13 +3889,14 @@
         {
           class: 'option-card',
           disabled: busy || !canAuto,
+          icon: 'swap',
           onClick: () => post({ type: 'runAutoOnce', provider, dryRun: false }),
         },
         [
-          el('span', { class: 'option-title', text: 'Check & Switch Now' }),
+          el('span', { class: 'option-title', text: 'Check and switch' }),
           el('span', {
             class: 'option-desc',
-            text: 'Evaluates your quotas once right now and switches only if your active account is past its limit.',
+            text: 'Check once, and switch only if the account in use is past its limit.',
           }),
         ],
       ),
@@ -3828,19 +3917,22 @@
 
     // 4. Running Instances (terminals, desktop windows, Codex/OpenCode live sessions, Auto-Switch loop)
     const instanceRows = [];
-    if (live.running) {
+    const loops = [
+      ...(state.autoSwitch?.running ? [{ provider: state.autoSwitch.provider, message: state.autoSwitch.lastMessage, where: 'This window' }] : []),
+      ...(state.autoElsewhere || []).map((a) => ({ provider: a.provider, message: a.message, where: a.window ? `Window “${a.window}”` : 'Another window' })),
+    ];
+    for (const loop of loops) {
       instanceRows.push(
         el('div', { class: 'kv-row' }, [
           el('div', {}, [
-            el('div', { class: 'account-name', text: `Auto-Switch Loop (${live.provider})` }),
-            el('div', { class: 'account-sub', text: live.lastMessage || 'monitoring quota' }),
+            el('div', { class: 'account-name', text: `Auto-Switch for ${providerNames[loop.provider] || loop.provider}` }),
+            el('div', { class: 'account-sub', text: `${loop.where} · ${autoText(loop.message)}` }),
           ]),
           el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'badge ok', text: 'running' }),
             el('button', {
               class: 'btn compact ghost',
               text: 'Stop',
-              onClick: () => post({ type: 'toggleAutoSwitch', provider: live.provider, enabled: false }),
+              onClick: () => post({ type: 'toggleAutoSwitch', provider: loop.provider, enabled: false }),
             }),
           ]),
         ]),
@@ -3858,7 +3950,6 @@
             el('div', { class: 'account-sub', text: `${inst.provider} terminal launched from panel` }),
           ]),
           el('div', { class: 'toolbar-group' }, [
-            el('span', { class: 'badge info', text: 'terminal' }),
             el('button', {
               class: 'btn compact',
               text: 'Focus',
@@ -3922,7 +4013,7 @@
     );
     const instancesCard = el('div', { class: 'card' }, [
       el('div', { class: 'toolbar' }, [
-        el('span', { class: 'account-name', text: `Running Instances (${instanceRows.length})` }),
+        el('span', { class: 'account-name', text: 'Running now' }),
         hasDesktopRefresh
           ? el('button', {
               class: 'btn compact ghost',
@@ -4032,6 +4123,10 @@
     credentials: 'Credentials', updates: 'CLI updates', telemetry: 'Telemetry',
     menubar: 'Menu bar', burn: 'Quota burn',
   };
+  const sectionIcons = {
+    providers: 'accounts', quota: 'eye', autoswitch: 'swap', claude: 'star', usage: 'gauge', run: 'terminal', history: 'chart', ui: 'palette',
+    guard: 'shield', notify: 'bell', credentials: 'key', updates: 'load', telemetry: 'live', menubar: 'window', burn: 'flame',
+  };
   const names = {
     'claude.disableAccountDialog': 'Continue chats after switching',
     'claude.statusline': 'Claude Code status line',
@@ -4119,7 +4214,7 @@
     ]);
   }
   function recommendedTag() {
-    return el('small', { class: 'recommended-tag', text: '★ Recommended' });
+    return el('small', { class: 'recommended-tag', icon: 'star', text: 'Recommended' });
   }
   function settingControl(entry) {
     const { key, displayValue } = entry;
@@ -4195,8 +4290,7 @@
     });
     const filters = el('div', { class: 'setting-tools' }, [
       input, supported && modified,
-      supported && el('button', { class: 'btn ghost', text: '↻', title: 'Reload settings', 'aria-label': 'Reload settings',
-        disabled: Boolean(state.busyAction), onClick: () => post({ type: 'loadConfig' }) }),
+      supported && iconButton('refresh', 'Reload settings', () => post({ type: 'loadConfig' }), { disabled: Boolean(state.busyAction) }),
     ]);
     function update() {
       const words = configFilter.trim().toLowerCase().split(/\s+/);
@@ -4218,9 +4312,9 @@
       }
       function section(id, summary, build) {
         const details = el('details', { class: 'setting-group', open: Boolean(configFilter.trim()) || modifiedOnly || expandedSettings.has(id) }, [
-          el('summary', {}, [el('strong', { text: sections[id] || settingName(id) }),
+          el('summary', { icon: sectionIcons[id] || 'sliders' }, [el('strong', { text: sections[id] || settingName(id) }),
             groups.get(id)?.some(entry => recommendedKeys.has(entry.key)) && recommendedTag(),
-            el('span', { text: summary })]),
+            el('span', { class: 'summary-note', text: summary })]),
         ]);
         const populate = () => {
           if (details.open && details.childElementCount === 1) details.append(...build());
@@ -4247,7 +4341,7 @@
         if (entries.length) section(group, String(entries.length), () => entries.map(renderSettingRow));
       }
       if (!supported || !cfg) nodes.push(el('div', { class: 'empty-state',
-        text: supported ? 'Use ↻ to load CLI settings.' : 'This CLI does not support configuration.' }));
+        text: supported ? 'Press the reload button to load the settings.' : 'This CLI does not support configuration.' }));
       if (!nodes.length) nodes.push(el('div', { class: 'empty-state' }, [
         el('p', { text: 'No matching settings' }),
         el('button', { class: 'btn', text: 'Clear filters', onClick: () => {
@@ -4272,19 +4366,19 @@
     const notices = state.notices || [];
 
     const versionCard = el('div', { class: 'card' }, [
-      el('div', { class: 'account-name', text: 'Versions & Tool' }),
+      el('div', { class: 'account-name', text: 'Versions' }),
       el('div', { class: 'kv-row' }, [
-        el('span', { class: 'kv-key', text: 'Extension' }),
-        el('span', { class: 'kv-val', text: state.extensionVersion ? `SwapDeck v${state.extensionVersion}` : 'SwapDeck' }),
+        el('span', { class: 'kv-key', text: 'SwapDeck' }),
+        el('span', { class: 'kv-val', text: state.extensionVersion || 'unknown' }),
       ]),
       compat
         ? el('div', {}, [
             el('div', { class: 'kv-row' }, [
-              el('span', { class: 'kv-key', text: 'CLI Version' }),
+              el('span', { class: 'kv-key', text: 'Switching tool' }),
               el('span', { class: 'kv-val', text: compat.versionRaw }),
             ]),
             el('div', { class: 'kv-row' }, [
-              el('span', { class: 'kv-key', text: 'Binary' }),
+              el('span', { class: 'kv-key', text: 'Installed at' }),
               el('span', { class: 'kv-val mono', text: compat.binary.path }),
             ]),
             el('div', { class: 'kv-row' }, [
@@ -4294,42 +4388,40 @@
                 text: compat.tierLabel,
               }),
             ]),
-            el('div', { class: 'kv-row' }, [
-              el('span', { class: 'kv-key', text: 'JSON Schema' }),
-              el('span', {
-                class: 'kv-val',
-                text: compat.schemaVersion !== null ? `v${compat.schemaVersion}` : 'n/a',
-              }),
-            ]),
           ])
         : renderBinaryMissing(),
       compat
         ? el('div', { class: 'toolbar-group' }, [
             el('button', {
               class: 'btn primary compact',
-              text: 'Check / Update CLI',
+              icon: 'load',
+              text: 'Check for updates',
               disabled: Boolean(state.busyAction),
               onClick: () => post({ type: 'checkAndUpgradeTool' }),
             }),
             el('button', {
               class: 'btn compact',
-              text: 'Re-run Diagnostics',
+              icon: 'refresh',
+              text: 'Check again',
               disabled: Boolean(state.busyAction),
               onClick: () => post({ type: 'loadDiagnostics' }),
             }),
             el('button', {
               class: 'btn compact',
-              text: 'Output Log',
+              icon: 'file',
+              text: 'Log',
               onClick: () => post({ type: 'openOutput' }),
             }),
             el('button', {
               class: 'btn compact',
-              text: 'Setup Guide',
+              icon: 'book',
+              text: 'Setup guide',
               onClick: () => post({ type: 'openSetupGuide' }),
             }),
             el('button', {
               class: 'btn compact',
-              text: 'Settings',
+              icon: 'sliders',
+              text: 'VS Code settings',
               onClick: () => post({ type: 'openSettings' }),
             }),
           ])
@@ -4347,7 +4439,7 @@
 
     const activityCard = el('div', { class: 'card' }, [
       el('div', { class: 'toolbar' }, [
-        el('span', { class: 'account-name', text: `Recent Activity (${notices.length})` }),
+        el('span', { class: 'account-name', text: 'Recent activity' }),
         notices.length > 0
           ? el('button', {
               class: 'btn compact ghost',
@@ -4357,7 +4449,7 @@
           : null,
       ]),
       notices.length === 0
-        ? el('div', { class: 'account-sub', text: 'No recent notices.' })
+        ? el('div', { class: 'account-sub', text: 'Nothing yet. Switches and other actions are listed here.' })
         : el(
             'div',
             { class: 'account-list' },
@@ -4371,7 +4463,7 @@
     ]);
 
     const transferCard = el('div', { class: 'card' }, [
-      el('div', { class: 'account-name', text: 'Move or Backup Accounts' }),
+      el('div', { class: 'account-name', text: 'Move or back up accounts' }),
       el('div', {
         class: 'account-sub wrap',
         text: 'Move your signed-in accounts to another server, PC, or WSL without signing in again.',
@@ -4402,8 +4494,8 @@
       : [];
 
     const capsCard = compat
-      ? el('div', { class: 'card' }, [
-          el('div', { class: 'account-name', text: 'Probed Capabilities' }),
+      ? el('details', { class: 'card diagnostics' }, [
+          el('summary', { icon: 'right' }, ['What your version can do']),
           el(
             'div',
             { class: 'cap-grid' },
@@ -4417,9 +4509,9 @@
         ])
       : null;
 
-    const gapsCard = compat
+    const gapsCard = compat?.gaps?.length
       ? el('div', { class: 'card' }, [
-          el('div', { class: 'account-name', text: 'Compatibility Notes & Gaps' }),
+          el('div', { class: 'account-name', text: 'Good to know' }),
           ...(compat.gaps || []).map((g) =>
             el('div', { class: `banner ${g.severity === 'warning' ? 'warning' : 'info'}` }, [
               el('div', {}, [
@@ -4459,7 +4551,8 @@
           el('div', { class: 'mini-actions' }, [
             el('button', {
               class: 'btn compact primary',
-              text: 'Setup ↗',
+              iconEnd: 'external',
+              text: 'Setup',
               onClick: () => post({ type: 'openFullPanel' }),
             }),
             el('button', {
@@ -4476,24 +4569,20 @@
     const caps = state.compatibility?.capabilities || {};
     const providers = snapshot?.providers || [];
     const current = providers.find((p) => p.id === state.selectedProvider) || providers[0];
-    const auto = state.autoSwitch || { running: false, provider: null };
-    const isRunningHere = Boolean(current && auto.running && auto.provider === current.id);
+    const autoHere = current ? autoState(current.id) : { on: false, elsewhere: null };
+    const isRunningHere = autoHere.on;
     const canAuto = Boolean(current && caps.auto && (current.capabilities?.autoSwitch ?? true));
     const primaryStrategy = current ? (current.capabilities?.strategies || [])[0] : null;
     const busy = Boolean(state.busyAction);
     const queueMap = current && isRunningHere ? queueMapFor(current.id) : new Map();
-    const nextQueueItem =
-      current && isRunningHere && state.autoQueue && state.autoQueue.provider === current.id
-        ? (state.autoQueue.items || [])[0] || null
-        : null;
-
     const topBar = el('div', { class: 'mini-bar' }, [
       el('div', { class: 'mini-auto' }, [
         el('button', {
           class: 'switch',
           role: 'switch',
           'aria-checked': isRunningHere ? 'true' : 'false',
-          title: canAuto ? 'Toggle auto-switch' : 'Auto-switch not supported',
+          'aria-label': 'Auto-Switch',
+          title: !canAuto ? 'Auto-Switch is not supported here' : autoHere.elsewhere ? `Auto-Switch is on. ${autoWhere(autoHere.elsewhere)}.` : isRunningHere ? 'Turn Auto-Switch off' : 'Turn Auto-Switch on',
           disabled: !canAuto || busy || !current,
           onClick: () =>
             current &&
@@ -4503,22 +4592,15 @@
               enabled: !isRunningHere,
             }),
         }),
-        el('span', { text: isRunningHere ? 'Auto ON' : 'Auto' }),
-        nextQueueItem
-          ? el('span', {
-              class: 'badge ok',
-              text: `→ #${nextQueueItem.accountNumber}`,
-              title: `Next up: #${nextQueueItem.accountNumber} ${nextQueueItem.label} (${nextQueueItem.reason})`,
-            })
-          : null,
+        el('span', { text: 'Auto' }),
       ]),
       el('div', { class: 'mini-actions' }, [
         quotaSelector(),
         current && primaryStrategy && caps.switch
           ? el('button', {
               class: 'btn compact primary',
-              text: primaryStrategy === 'best' ? 'Best' : primaryStrategy,
-              title: `Quick switch (--strategy ${primaryStrategy})`,
+              text: primaryStrategy === 'best' ? 'Switch now' : primaryStrategy,
+              title: primaryStrategy === 'best' ? 'Switch to the account with the most quota left' : `Quick switch (--strategy ${primaryStrategy})`,
               disabled: busy,
               onClick: () =>
                 post({
@@ -4528,12 +4610,7 @@
                 }),
             })
           : null,
-        el('button', {
-          class: 'btn compact ghost',
-          text: 'Full ↗',
-          title: 'Open full SwapDeck panel',
-          onClick: () => post({ type: 'openFullPanel' }),
-        }),
+        iconButton('external', 'Open the full SwapDeck panel', () => post({ type: 'openFullPanel' })),
       ]),
     ]);
 
@@ -4545,9 +4622,9 @@
             [homePill(), ...providers.map((p) =>
               el('button', {
                 class: `provider-pill${!isHome() && current && p.id === current.id ? ' active' : ''}`,
-                text: `${p.label} ${p.accounts.length}`,
+                text: p.label,
                 onClick: () => post({ type: 'selectProvider', providerId: p.id }),
-              }),
+              }, [el('span', { class: 'pill-count', text: p.accounts.length })]),
             )],
           )
         : null;
@@ -4558,25 +4635,16 @@
       : state.lastError
         ? el('div', { class: 'toast error' }, [
             el('span', { class: 'toast-msg', text: state.lastError, title: state.lastError }),
-            el('button', {
-              class: 'toast-link',
-              text: '×',
-              onClick: () => post({ type: 'clearNotices' }),
-            }),
+            iconButton('close', 'Clear', () => post({ type: 'clearNotices' })),
           ])
         : null;
 
     if (isHome()) {
       const bar = el('div', { class: 'mini-bar' }, [
         quotaSelector(),
-        el('button', {
-          class: 'btn compact ghost',
-          text: 'Full ↗',
-          title: 'Open full SwapDeck panel',
-          onClick: () => post({ type: 'openFullPanel' }),
-        }),
+        iconButton('external', 'Open the full SwapDeck panel', () => post({ type: 'openFullPanel' })),
       ]);
-      return [bar, providerChips, statusLine, renderHome(caps)];
+      return [renderNewsStrip(), bar, providerChips, statusLine, renderHome(caps)];
     }
 
     if (!current || current.accounts.length === 0) {
@@ -4644,7 +4712,7 @@
                             text: `${reading.label}${win.aheadOfPace ? '!' : ''}`,
                           }),
                           reset
-                            ? el('span', { class: 'mini-win-reset', text: `↻ ${reset}` })
+                            ? el('span', { class: 'mini-win-reset', text: reset })
                             : null,
                         ]),
                       ]),
@@ -4676,7 +4744,7 @@
             el('div', { class: 'mini-row-top' }, [
               el('div', { class: 'mini-id' }, [
                 el('span', { class: `status-dot ${dotClass}` }),
-                el('span', { class: 'slot-num', text: `#${acc.number}` }),
+                el('span', { class: 'slot-num', text: acc.number, title: `Account #${acc.number}` }),
                 el('span', { class: 'mini-name', text: displayName }),
                 resetBalance(current, acc, caps, true),
                 queueMap.get(acc.number)?.rank === 1
@@ -4699,8 +4767,9 @@
                   ? el('span', { class: 'badge active', text: 'Active' })
                   : current.capabilities?.switch && caps.switch
                     ? el('button', {
-                        class: 'btn compact primary',
-                        text: 'Swap',
+                        class: 'btn tonal compact',
+                        text: 'Use',
+                        title: `Switch to #${acc.number} (${displayName})`,
                         disabled: busy,
                         onClick: () =>
                           post({
@@ -4724,7 +4793,7 @@
       }),
     );
 
-    return [topBar, providerChips, statusLine, unsafeCliBanner(current), reloadBanner(current), list];
+    return [renderNewsStrip(), topBar, providerChips, statusLine, unsafeCliBanner(current), reloadBanner(current), list];
   }
 
   function render() {
@@ -4757,19 +4826,21 @@
           ? renderAutoTab()
           : state.activeTab === 'config'
             ? renderConfigTab()
-            : renderSystemTab();
+            : state.activeTab === 'news'
+              ? renderNewsTab()
+              : renderSystemTab();
 
     const footer = state.lastRefreshedAt
       ? el('div', {
           class: 'footer-meta',
-          text: `CLI checked ${new Date(state.lastRefreshedAt).toLocaleTimeString()}`,
+          text: `Checked at ${new Date(state.lastRefreshedAt).toLocaleTimeString([], { timeStyle: 'short' })}`,
         })
       : null;
 
     const nodes =
       state.binaryMissing || stayInSidebarWizard
         ? [renderHeader(), ...renderSingleToast(), renderBinaryMissing()]
-        : [renderHeader(), renderTabs(), ...renderSingleToast(), tabContent, footer];
+        : [renderHeader(), renderTabs(), ...renderSingleToast(), renderNewsStrip(), tabContent, footer];
     for (const node of nodes) {
       if (node) root.appendChild(node);
     }

@@ -46,6 +46,9 @@ export interface HostAdapter {
   /** What was open last, so a window reload returns to it. */
   getLastView(): LastView | undefined;
   setLastView(view: LastView): Promise<void>;
+  /** The newest version whose news were opened or dismissed. */
+  getNewsSeen(): string | null;
+  setNewsSeen(version: string): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
   setExecutablePath(executablePath: string): Promise<void>;
   setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void>;
