@@ -138,9 +138,7 @@ SwapDeck keeps the panel calm by default:
 
 1. **Save / Move Accounts (any OS):** Click **`↑ Save / Move`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Save to File…**, click **`⋯ → Save / Move to File`** on any account card, or run `SwapDeck: Save / Move Accounts to File...`.
    - Choose **All Saved Accounts** (Claude, Codex, Antigravity) or a single provider/account.
-   - Choose **Move to Another Machine** when only the other machine will use the accounts. SwapDeck removes them here after the file is saved and verified.
-   - Choose **Use on Both Machines** when you want them in both places. Your browser opens once for each Claude or Codex account, and the new sign-in goes into the file. The one you use here does not change, so neither side signs the other out. Antigravity accounts and API keys need no second sign-in.
-   - Load each file on one machine only. Save a new file for every other machine.
+   - Choose **Move to Another Machine (Recommended)** to remove transferred accounts from this machine after the file is saved and verified. This prevents single-use rotating OAuth refresh tokens from conflicting and asking you to re-auth.
    - Choose **Password-Protected File (`.swapdeck` — Recommended)** for AES-256-GCM password protection, or **Plain JSON (`.json`)**. Plain Claude-only exports can also be imported directly on headless servers via `ccswap import <file> --force`.
 2. **Load Accounts (target server/PC):** Click **`↓ Load File`** in the **Accounts** quick bar, choose **`+ Add → Load from Saved File`**, open **System → Move or Backup Accounts → Load from File…**, or run `SwapDeck: Load Accounts from File...`.
    - Accepts encrypted `.swapdeck`, plain SwapDeck multi-provider `.json`, and native `ccswap export` `.json` files.

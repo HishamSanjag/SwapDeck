@@ -907,11 +907,6 @@ export function importCodexAccounts(
 }
 
 /** Reads the login a `codex login` run left in a throwaway CODEX_HOME. */
-/** Same person and the same ChatGPT workspace. */
-export function sameCodexAccount(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
-  return sameCodexLogin(extractCodexIdentity(a), extractCodexIdentity(b));
-}
-
 export function readCodexSignIn(codexHome: string): Record<string, unknown> | null {
   const auth = readJsonObject(join(codexHome, 'auth.json'));
   return isValidCodexAuth(auth) ? auth : null;

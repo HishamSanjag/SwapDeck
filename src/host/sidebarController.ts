@@ -25,7 +25,6 @@ import {
 } from '../core/desktopLauncher.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
-import { leaveOut, sharedSignIns, signInProfile, useSeparateSignIn, type SignInTarget } from '../core/separateSignIn.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
 import type { SignInReport } from '../core/signInReport.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
@@ -1305,7 +1304,7 @@ export class SidebarController {
   private discardSignInDir(dir: string): void {
     this.signInDirs.delete(dir);
     // The token first: another process may still hold some other file in the folder.
-    for (const name of ['auth.json', '.credentials.json']) this.cleanUp(() => rmSync(join(dir, name), { force: true }));
+    this.cleanUp(() => rmSync(join(dir, 'auth.json'), { force: true }));
     this.cleanUp(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
   }
 
@@ -1388,69 +1387,6 @@ export class SidebarController {
     if (!expected) this.showProvider(provider);
     this.addNotice('info', `Finish the ${name} sign-in in your browser. SwapDeck saves it automatically.`);
     this.pushState();
-  }
-
-  /**
-   * Gives every account in the bundle its own sign-in for `destination`, so the one used here
-   * keeps working. False when the person stopped, or no account is left to send.
-   */
-  private async addSeparateSignIns(bundle: SessionBundle, destination: string): Promise<boolean> {
-    const targets = sharedSignIns(bundle);
-    if (targets.length === 0) return true;
-    const start = await this.host.confirmModal(
-      `Sign in ${targets.length === 1 ? 'once more' : `${targets.length} times`} for ${destination}?`,
-      [
-        'Your browser opens once for each account below. Choose that account and approve it.',
-        '',
-        ...targets.map((t) => `• ${t.provider === 'claude' ? 'Claude' : 'Codex'}: ${t.email}`),
-        '',
-        `These new sign-ins are for ${destination}. The ones you use here do not change.`,
-      ].join('\n'),
-      'Open Browser',
-    );
-    if (!start) return false;
-    for (const [index, target] of targets.entries()) {
-      for (;;) {
-        const problem = await this.signInFor(target, `${index + 1} of ${targets.length}`);
-        if (!problem) break;
-        const next = await this.host.pickQuickItem(
-          [
-            { label: '$(refresh) Try Again', description: target.email, detail: problem, value: 'retry' },
-            { label: '$(circle-slash) Leave This Account Out', description: target.email, detail: `Continue without it. You can sign in to it on ${destination} later.`, value: 'skip' },
-          ],
-          problem,
-          `${target.email} Has No New Sign-in Yet`,
-        );
-        if (!next) return false;
-        if (next === 'skip') {
-          leaveOut(bundle, target);
-          break;
-        }
-      }
-    }
-    return summarizeSessionBundle(bundle).totalAccounts > 0;
-  }
-
-  /** One sign-in in a throwaway profile. Returns what went wrong, or null. */
-  private async signInFor(target: SignInTarget, position: string): Promise<string | null> {
-    const name = target.provider === 'claude' ? 'Claude Code' : 'Codex';
-    const cli = this.findAiTool(target.provider);
-    if (!cli) return `Install the ${name} CLI first.`;
-    const dir = mkdtempSync(join(tmpdir(), 'swapdeck-signin-'));
-    this.signInDirs.add(dir);
-    try {
-      const { args, env } = signInProfile(target, dir, this.platform);
-      const launch = signInCommand(cli, args, this.platform);
-      await new Promise<void>((resolve) => {
-        this.host.runInTerminal(`SwapDeck Sign-in ${position}: ${target.email}`, launch.command, launch.args, () => resolve(), env);
-      });
-      useSeparateSignIn(target, dir, this.platform);
-      return null;
-    } catch (err) {
-      return redactSecrets(err instanceof Error ? err.message : String(err));
-    } finally {
-      this.discardSignInDir(dir);
-    }
   }
 
   private async finishSeparateSignIn(
@@ -3796,20 +3732,20 @@ export class SidebarController {
       const mode = await this.host.pickQuickItem(
         [
           {
-            label: '$(arrow-right) Move to Another Machine',
+            label: '$(arrow-right) Move to Another Machine (Recommended)',
             description: 'Removes from this PC after saving',
-            detail: 'Best when only the other machine will use these accounts. No new sign-in is needed.',
+            detail: 'Best choice: only the new machine uses this login, so it will not expire or ask you to sign in again.',
             value: 'move',
           },
           {
-            label: '$(copy) Use on Both Machines',
+            label: '$(copy) Keep a Copy on Both Machines',
             description: 'Stays on this PC too',
-            detail: 'Best when you use an account in both places. Each side gets its own sign-in, so neither signs the other out. You approve once in the browser per Claude or Codex account.',
+            detail: 'Both machines would share one sign-in, and one of them is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],
-        'Where will you use these accounts?',
-        'Step 1 of 3 — Move, or Use on Both?',
+        'Choose "Move" so your login stays working without asking you to sign in again',
+        'Step 1 of 3 — Move or Keep a Copy?',
       );
       if (!mode) {
         return;
@@ -3889,14 +3825,6 @@ export class SidebarController {
             const built = await this.buildSessionBundleForScope(binary, resolvedScope);
             exportedBundle = built.bundle;
             exportWarnings = built.warnings;
-            if (mode === 'copy') {
-              step('Waiting for the sign-ins in your browser...');
-              const ready = await this.addSeparateSignIns(built.bundle, 'the other machine');
-              if (!ready) {
-                exportedBundle = null;
-                return;
-              }
-            }
 
             step(
               format === 'encrypted'
@@ -4087,7 +4015,7 @@ export class SidebarController {
             ? 'Any matching accounts will be updated with the newer login and signed in right away.'
             : 'Accounts already on this machine will be skipped; only new accounts will be added.',
           ...(bundle.providers.claude || bundle.providers.codex
-            ? ['', 'Load this file on one machine only. For each other machine, save a new file with "Use on Both Machines".']
+            ? ['', 'If another machine still uses the sign-ins in this file, one of the two is signed out later. To use an account on both, press Re-authenticate on this one after loading. Accounts you signed in to separately on each machine are not affected.']
             : []),
         ].join('\n'),
         'Load Accounts',
@@ -4267,20 +4195,20 @@ export class SidebarController {
       const mode = await this.host.pickQuickItem(
         [
           {
-            label: `$(arrow-right) Move to "${targetDistro}"`,
+            label: `$(arrow-right) Move to "${targetDistro}" (Recommended)`,
             description: `Removes from Windows after "${targetDistro}" receives them`,
-            detail: 'Best when only WSL will use these accounts. No new sign-in is needed.',
+            detail: 'Best choice: stops Windows from refreshing the same login in the background and logging out WSL.',
             value: 'move',
           },
           {
-            label: `$(copy) Use on Windows and "${targetDistro}"`,
+            label: `$(copy) Copy to "${targetDistro}" (Keep on Windows Too)`,
             description: 'Stays on Windows as well',
-            detail: 'Best when you use an account in both places. Each side gets its own sign-in, so neither signs the other out. You approve once in the browser per Claude or Codex account.',
+            detail: 'Windows and WSL would share one sign-in, and one is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],
-        'Where will you use these accounts?',
-        `Move to "${targetDistro}", or Use on Both?`,
+        'Choose "Move" so Windows and WSL do not log each other out',
+        `Move to "${targetDistro}" or Keep a Copy on Windows?`,
       );
       if (!mode) {
         return;
@@ -4300,16 +4228,6 @@ export class SidebarController {
         this.addNotice('error', `Could not prepare accounts for WSL: ${message}`);
         this.pushState();
         return;
-      }
-
-      if (mode === 'copy') {
-        try {
-          if (!(await this.addSeparateSignIns(built.bundle, `WSL "${targetDistro}"`))) return;
-        } catch (err) {
-          this.addNotice('error', `Could not prepare accounts for WSL: ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-          this.pushState();
-          return;
-        }
       }
 
       const confirmed = await this.host.confirmModal(
