@@ -23,6 +23,8 @@ import {
   launchCodexDesktopDirect,
   listInstalledApps,
 } from '../core/desktopLauncher.ts';
+import { ClaudeLoginReader, claudeStoreSignature, listClaudeRecords } from '../core/deviceAccounts.ts';
+import { DeviceSync, type DeviceLogin, type DeviceSyncOptions } from '../core/deviceSync.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
@@ -51,6 +53,7 @@ import {
   summarizeSessionBundle,
 } from '../core/sessionTransfer.ts';
 import type {
+  ClaudeExportAccount,
   ClaudeExportEnvelope,
   SessionBundle,
   SessionStoreEnv,
@@ -89,6 +92,7 @@ const RELOAD_BOUND: ReadonlyArray<{ id: ReloadBoundProvider; name: string }> = [
   // Antigravity watches the shared login and follows a switch by itself.
   { id: 'codex', name: 'Codex' },
 ];
+const REPAIR_WAIT_MS = 45_000;
 const PROVIDER_IDS = ['claude', 'codex', 'agy', 'opencode-ultra'];
 
 /** Runs a CLI in a VS Code terminal. npm installs `.cmd`/`.ps1` shims a terminal cannot start. */
@@ -228,6 +232,7 @@ export interface SidebarControllerOptions {
   listApps?: typeof listInstalledApps;
   /** Antigravity accounts on Windows; tests pass an in-memory one. */
   agyAccounts?: AgyAccounts | null;
+  deviceSync?: DeviceSyncOptions;
 }
 
 export class SidebarController {
@@ -269,7 +274,12 @@ export class SidebarController {
   private agyUsageRun: Promise<void> | null = null;
   private readonly agyChat: AgyChatKeeper;
   private readonly announcedLogins = new Set<string>();
+  private readonly lostSince = new Map<string, number>();
   private agyActiveEmail: string | null = null;
+  private readonly claudeLogins: ClaudeLoginReader;
+  private readonly devices: DeviceSync;
+  /** Claude accounts the CLI reported as signed out, and when that check began. */
+  private claudeRefused = { at: 0, numbers: new Set<number>() };
   private autoSwitchStopping: Promise<void> = Promise.resolve();
   /** Folders of Codex sign-ins still open, removed when the window closes. */
   private readonly signInDirs = new Set<string>();
@@ -361,7 +371,91 @@ export class SidebarController {
       ideReload: [],
       agyIde: host.getAgyIde(),
       checkingUsage: false,
+      devices: null,
     };
+    this.claudeLogins = new ClaudeLoginReader(client, this.storeEnv);
+    this.devices = this.createDeviceSync(options?.deviceSync);
+  }
+
+  private createDeviceSync(options?: DeviceSyncOptions): DeviceSync {
+    return new DeviceSync(
+      {
+        listAccounts: () => listClaudeRecords(this.storeEnv),
+        signature: () => claudeStoreSignature(this.storeEnv),
+        busy: () => this.state.busyAction !== null || this.interactiveFlowDepth > 0 || this.binary === null || this.state.snapshot === null,
+        readLogins: async (fresh) => {
+          if (!this.binary) return null;
+          if (fresh) this.claudeLogins.forget();
+          const rows = this.allProviders.find((p) => p.id === 'claude')?.accounts ?? [];
+          const { at, numbers } = this.claudeRefused;
+          const logins = await this.claudeLogins.read(this.binary, (number) => {
+            const row = rows.find((a) => a.number === number);
+            return row && { active: row.active, refusedAt: numbers.has(number) ? at : null };
+          });
+          // Claude Code just deleted a login. Only a new listing can say why.
+          if (logins?.some((l) => !l.entry && l.refusedAt === null)) void this.refresh(false, true);
+          return logins;
+        },
+        store: (entry, existing) => this.storeDeviceLogin(entry, existing),
+        changed: () => this.showDevices(),
+        tell: (severity, message) => {
+          this.addNotice(severity, message, { quiet: false });
+          this.pushState();
+        },
+        log: (message) => this.host.log('info', message),
+      },
+      this.storeEnv,
+      options,
+    );
+  }
+
+  /** A login that is swapped out by an older ccswap may be thrown away, so those cannot take part. */
+  private get devicesSupported(): boolean {
+    const report = this.state.compatibility;
+    return Boolean(report?.binary.kind === 'ccswap' && report.capabilities.exportImport && !report.losesRenewedLogins);
+  }
+
+  private showDevices(): void {
+    this.state = { ...this.state, devices: this.devicesSupported ? this.devices.view() : null };
+    this.pushState();
+  }
+
+  /** Stores a login from another device. The account in use here stays the one in use. */
+  private async storeDeviceLogin(entry: ClaudeExportAccount, existing: DeviceLogin | undefined): Promise<void> {
+    const binary = this.binary;
+    if (!binary) throw new Error('ccswap was not found.');
+    const record = listClaudeRecords(this.storeEnv)?.find((r) => r.key === existing?.key);
+    const resumeAutoSwitch = await this.pauseAutoSwitch();
+    this.setBusy('Updating a sign-in from another device...');
+    try {
+      const account: ClaudeExportAccount = { ...entry };
+      if (record) {
+        // The import replaces these too, and they belong to this device.
+        account.number = record.number;
+        delete account.alias;
+        if (record.alias) account.alias = record.alias;
+        if (record.standby) account.standby = true;
+      }
+      await this.client.importClaudeAccounts(
+        binary,
+        { version: 1, exportedAt: new Date().toISOString(), encrypted: false, activeAccountNumber: null, accounts: [account] },
+        { force: Boolean(record) },
+      );
+      if (record?.disabled) await this.client.setDisabled(binary, 'claude', record.number, true);
+      if (record && existing?.active) {
+        // Asked again, because a forced switch to an account no longer in use would change accounts.
+        const now = await this.client.list(binary, { capabilities: this.state.compatibility?.capabilities });
+        if (now.providers.find((p) => p.id === 'claude')?.accounts.some((a) => a.active && a.number === record.number)) {
+          await this.client.forceSwitchAccount(binary, 'claude', record.number);
+        }
+      }
+      this.switches += 1;
+    } finally {
+      this.claudeLogins.forget();
+      this.setBusy(null);
+      resumeAutoSwitch();
+    }
+    await this.refresh();
   }
 
   getState(): SidebarState {
@@ -430,6 +524,7 @@ export class SidebarController {
   /** Resolves once Auto-Switch has stopped without cutting off a login renewal. */
   dispose(): Promise<void> {
     this.stopPolling();
+    this.devices.dispose();
     this.stopAutoSwitchProcess(false);
     for (const dir of [...this.signInDirs]) this.discardSignInDir(dir);
     this.closeAgySignIn();
@@ -926,6 +1021,7 @@ export class SidebarController {
       this.state = { ...this.state, compatibility: report };
 
       const cfg = this.host.getConfig();
+      const listedAt = Date.now();
       let snapshot = await this.client.list(binary, {
         sortOrder: this.state.sortOrder,
         includeTokenStatus: cfg.includeTokenStatus,
@@ -951,6 +1047,9 @@ export class SidebarController {
         }
       }
 
+      const signedOut = (snapshot.providers.find((p) => p.id === 'claude')?.accounts ?? [])
+        .filter((a) => a.usageStatus === 'relogin_required' || a.usageStatus === 'no_credentials')
+        .map((a) => a.number);
       snapshot = await this.applyLocalLoginState(binary, snapshot, background);
 
       if (switches !== this.switches) {
@@ -976,6 +1075,9 @@ export class SidebarController {
       };
       if (!usageOnly) this.state = { ...this.state, sessionLaunchers: this.computeSessionLaunchers() };
       this.allProviders = snapshot.providers;
+      this.claudeRefused = { at: listedAt, numbers: new Set(signedOut) };
+      this.state = { ...this.state, devices: this.devicesSupported ? this.devices.view() : null };
+      if (this.devicesSupported) this.devices.start();
       this.applyProviders(this.state.enabledProviders);
       this.updateIdeReload();
       this.keepAgyChat();
@@ -1161,6 +1263,12 @@ export class SidebarController {
     this.state = { ...this.state, ideReload: pending };
   }
 
+  /** Another device usually sends a working login within seconds. */
+  private repairPossible(email: string): boolean {
+    const devices = this.state.devices;
+    return Boolean(devices?.peers.some((p) => p.connected) && devices.accounts.some((a) => a.shared && a.email === email));
+  }
+
   /** Says once that the account in use needs a new sign-in; the panel may not be open. */
   private announceLostLogins(): void {
     for (const provider of this.state.snapshot?.providers ?? []) {
@@ -1169,6 +1277,9 @@ export class SidebarController {
       const key = `${provider.id}:${active.email}:${active.organizationName ?? ''}`;
       if (active.usageStatus !== 'relogin_required') {
         this.announcedLogins.delete(key);
+        this.lostSince.delete(key);
+      } else if (provider.id === 'claude' && this.repairPossible(active.email) && Date.now() - (this.lostSince.get(key) ?? Date.now()) < REPAIR_WAIT_MS) {
+        this.lostSince.set(key, this.lostSince.get(key) ?? Date.now());
       } else if (!this.announcedLogins.has(key)) {
         this.announcedLogins.add(key);
         this.host.showWarning(
@@ -3411,6 +3522,50 @@ export class SidebarController {
         });
         return;
 
+      case 'connectDevice':
+        if (!this.devicesSupported) return;
+        this.state = { ...this.state, activeTab: 'system' };
+        await this.devices.beginPairing();
+        return;
+
+      case 'cancelConnect':
+        this.devices.cancelPairing();
+        return;
+
+      case 'connectTo':
+        await this.devices.pairWith(msg.id);
+        return;
+
+      case 'connectByAddress': {
+        const address = await this.host.promptInput({
+          title: 'Connect by Address',
+          prompt: 'Type an address shown in SwapDeck on the other device.',
+          placeHolder: '192.168.1.20',
+        });
+        if (address) await this.devices.pairWithAddress(address);
+        return;
+      }
+
+      case 'confirmDevice':
+        this.devices.confirmPairing(msg.same === true);
+        return;
+
+      case 'removeDevice': {
+        const peer = this.state.devices?.peers.find((p) => p.id === msg.id);
+        if (!peer) return;
+        const confirmed = await this.host.confirmModal(
+          `Disconnect ${peer.name}?`,
+          'The accounts stay on both devices, but new sign-ins are no longer sent between them. An account you use on both is signed out on one of them later. Press Re-authenticate there to give it its own sign-in.',
+          'Disconnect',
+        );
+        if (confirmed) await this.devices.removePeer(msg.id);
+        return;
+      }
+
+      case 'shareAccount':
+        this.devices.setShared(msg.key, msg.shared === true);
+        return;
+
       case 'openSettings':
         this.host.openSettings();
         return;
@@ -3740,7 +3895,7 @@ export class SidebarController {
           {
             label: '$(copy) Keep a Copy on Both Machines',
             description: 'Stays on this PC too',
-            detail: 'Both machines would share one sign-in, and one of them is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
+            detail: 'Both machines share one sign-in, and one is signed out when the other renews it. To prevent that, connect them in System → Your Devices (Claude), or press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],
@@ -4015,7 +4170,7 @@ export class SidebarController {
             ? 'Any matching accounts will be updated with the newer login and signed in right away.'
             : 'Accounts already on this machine will be skipped; only new accounts will be added.',
           ...(bundle.providers.claude || bundle.providers.codex
-            ? ['', 'If another machine still uses the sign-ins in this file, one of the two is signed out later. To use an account on both, press Re-authenticate on this one after loading. Accounts you signed in to separately on each machine are not affected.']
+            ? ['', 'If another machine still uses the sign-ins in this file, one of the two is signed out later. To prevent that, connect the machines in System → Your Devices (Claude), or press Re-authenticate on this one after loading. Accounts you signed in to separately on each machine are not affected.']
             : []),
         ].join('\n'),
         'Load Accounts',
@@ -4203,7 +4358,7 @@ export class SidebarController {
           {
             label: `$(copy) Copy to "${targetDistro}" (Keep on Windows Too)`,
             description: 'Stays on Windows as well',
-            detail: 'Windows and WSL would share one sign-in, and one is signed out when the other renews it. To use an account on both, press Re-authenticate on one of them.',
+            detail: 'Windows and WSL share one sign-in, and one is signed out when the other renews it. To prevent that, connect them in System → Your Devices (Claude), or press Re-authenticate on one of them.',
             value: 'copy',
           },
         ],

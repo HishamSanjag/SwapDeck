@@ -149,10 +149,30 @@ SwapDeck keeps the panel calm by default:
    - In **Move** mode, Windows accounts are removed only after WSL confirms import succeeded.
 4. **Install the `.vsix` on the target machine/WSL:**
    ```bash
-   code --install-extension release/swapdeck-1.2.1.vsix --force
+   code --install-extension release/swapdeck-1.3.0.vsix --force
    ```
-5. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
-6. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.
+5. **Keep Accounts on Several Devices:** use **Your Devices**, described below, instead of keeping a copy on both.
+6. **Cross-OS Settings Safety:** `ccswap.executablePath`, `ccswap.claudeDesktopPath`, `ccswap.codexDesktopPath`, and `ccswap.agyDesktopPath` use `"scope": "machine-overridable"`, and SwapDeck automatically ignores foreign-OS paths (e.g., a Windows `C:\...` path synced into Linux/WSL).
+7. **Testing the First-Run Flow:** Enable **`ccswap.simulateFreshInstall`** in Settings (`Ctrl+,`) or set `SWAPDECK_SIMULATE_FRESH=1` to preview SwapDeck as if no CLI engines, `uv`/`pipx`, or AI CLIs are installed.
+
+### Your Devices: the same Claude accounts on several devices
+
+Claude replaces a login each time it renews it, every few hours, and the old one stops working. Two devices with a copy of one login therefore sign each other out. Connected devices send each other the new login instead.
+
+1. Open **System → Your Devices** on both devices and press **Connect a Device**, or run `SwapDeck: Connect a Device...`.
+2. Pick the other device in the list on either one. If it is not listed, press **Connect by Address…** and type an address that the other device shows.
+3. Compare the six digits. Press **Yes, Same Code** on both devices only if they match.
+4. Tick the accounts to share. They appear on the other device by themselves. The account in use there does not change.
+
+Good to know:
+
+- Each device needs `ccswap` 1.15.0 or newer and an open VS Code window. A device that was off catches up when VS Code opens. If you use Claude there before that, it may be signed out for a moment until SwapDeck repairs it.
+- Devices must reach each other: the same network, or a VPN such as Tailscale. SwapDeck refuses addresses on the public internet. If Windows asks about the firewall, allow VS Code on private networks. One open direction is enough. It uses TCP ports 47615–47644 and UDP port 47610.
+- Windows and WSL: open a WSL window with SwapDeck installed in it, and start the connection from the Windows window.
+- An account that you signed in to separately on each device keeps its own login while that works.
+- An account you remove or untick on a device stays off it. **Add** brings it back.
+- A connected device can use the accounts you share with it, also after you disconnect it. To end that, revoke the login in your Claude account settings.
+- Only Claude subscription accounts are shared. API keys and Antigravity accounts can be copied with **Save / Move**, because they are not replaced. For Codex, press **Re-authenticate** on one of the two machines.
 
 ---
 

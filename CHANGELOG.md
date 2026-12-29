@@ -2,11 +2,12 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
-## [1.2.1]
+## [1.3.0]
 
+- **Your Devices** (System page): use the same Claude accounts on more than one device without being signed out. Connect two devices once by comparing a code, and choose the accounts to share. When one device renews a login, SwapDeck sends it straight to the others, encrypted. If a device is signed out anyway, it gets a working login from another one. Nothing is stored online. Needs `ccswap` 1.15.0 on each device, and VS Code open there. Windows and WSL on one computer can be connected too. Codex accounts are not shared this way yet.
 - SwapDeck asks you to update `ccswap` when it is older than 1.15.0. Those versions could sign a Claude account out when you switched away from it soon after its login was renewed.
 - An account whose login was deleted now shows **Sign-in required** and **Re-authenticate**. Before, it only looked out of date until you switched away. The status bar shows it too, and a notification tells you once.
-- **Save** and **Load** explain that a copied Claude or Codex sign-in cannot stay in use on two machines, and how to give each its own. Accounts you signed in to separately on each machine are not affected.
+- **Save** and **Load** explain that a copied Claude or Codex sign-in cannot stay in use on two machines, and what to do instead. Accounts you signed in to separately on each machine are not affected.
 - **Warm up** is in the small Explorer view too.
 - Checked with `ccswap` 1.15.0.
 - Changing an Auto-Switch rule, such as the limit, now applies to a running Auto-Switch at once. Before, it kept the old value until you turned it off and on.

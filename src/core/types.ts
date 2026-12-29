@@ -499,6 +499,26 @@ export interface AutoSwitchQueue {
   items: AutoSwitchQueueItem[];
 }
 
+/** Claude accounts kept signed in on several devices. */
+export interface DevicesState {
+  /** What other devices call this one. */
+  name: string;
+  accounts: Array<{ key: string; email: string; organizationName: string; shared: boolean }>;
+  peers: Array<{ id: string; name: string; lastSeen: string | null; connected: boolean; problem: string | null }>;
+  /** Shared by another device, but removed or switched off here. */
+  offered: Array<{ key: string; email: string; organizationName: string; from: string }>;
+  pairing: {
+    stage: 'search' | 'code';
+    addresses: string[];
+    found: Array<{ id: string; name: string; address: string; port: number }>;
+    code: string | null;
+    device: string | null;
+    /** Confirmed here; the other device has not confirmed yet. */
+    waiting: boolean;
+    problem: string | null;
+  } | null;
+}
+
 export interface SidebarState {
   platform: NodeJS.Platform;
   showClaudeResetTip: boolean;
@@ -545,6 +565,8 @@ export interface SidebarState {
   agyIde: { profileEmail: string | null } | null;
   /** Antigravity quota is being read; it takes a few seconds per account. */
   checkingUsage: boolean;
+  /** Null when this CLI cannot store a login from another device safely. */
+  devices: DevicesState | null;
 }
 
 export type WebviewToHostMessage =
@@ -611,6 +633,11 @@ export type WebviewToHostMessage =
   | { type: 'exportSessions'; provider?: string; accountNumber?: number; label?: string }
   | { type: 'importSessions' }
   | { type: 'sendToWsl'; provider?: string; accountNumber?: number; label?: string }
+  | { type: 'connectDevice' | 'cancelConnect' | 'connectByAddress' }
+  | { type: 'connectTo'; id: string }
+  | { type: 'confirmDevice'; same: boolean }
+  | { type: 'removeDevice'; id: string }
+  | { type: 'shareAccount'; key: string; shared: boolean }
   | { type: 'openSettings' }
   | { type: 'openOutput' };
 

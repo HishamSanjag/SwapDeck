@@ -42,6 +42,7 @@
   /** @type {Set<string>} */
   const collapsedGroups = new Set();
   let resetTimelineCollapsed = false;
+  let showDevicesNext = false;
 
   function post(msg) {
     vscode.postMessage(msg);
@@ -781,6 +782,115 @@
             onClick: () => post({ type: 'sendToWsl' }),
           })
         : null,
+    ]);
+  }
+
+  function deviceStatus(peer) {
+    if (peer.connected) return 'Connected';
+    const seen = peer.lastSeen ? `Last seen ${new Date(peer.lastSeen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. ` : '';
+    return seen + (peer.problem || 'Waiting for an answer.');
+  }
+
+  function accountName(account) {
+    const name = String(account.organizationName || '').trim();
+    // Claude names a personal organization after its owner's email.
+    return name && !name.toLowerCase().startsWith(account.email.toLowerCase()) ? `${account.email} · ${name}` : account.email;
+  }
+
+  function renderPairing(pairing) {
+    if (pairing.stage === 'code') {
+      return el('div', { class: 'device-pairing', role: 'status' }, [
+        el('div', { class: 'account-sub wrap', text: `Does ${pairing.device} show the same code?` }),
+        el('div', { class: 'device-code', text: pairing.code }),
+        pairing.waiting
+          ? el('div', { class: 'account-sub wrap', text: `Now confirm it on ${pairing.device}.` })
+          : null,
+        el('div', { class: 'toolbar-group' }, [
+          pairing.waiting
+            ? null
+            : el('button', { class: 'btn primary compact', text: 'Yes, Same Code', onClick: () => post({ type: 'confirmDevice', same: true }) }),
+          el('button', { class: 'btn compact', text: pairing.waiting ? 'Cancel' : 'No', onClick: () => post({ type: 'cancelConnect' }) }),
+        ]),
+      ]);
+    }
+    return el('div', { class: 'device-pairing', role: 'status' }, [
+      el('div', { class: 'account-sub wrap', text: 'On the other device, open SwapDeck → System and press “Connect a Device” too. Then pick it here, or pick this one there.' }),
+      ...pairing.found.map((device) =>
+        el('div', { class: 'kv-row' }, [
+          el('span', { class: 'kv-val', text: `${device.name} (${device.address})` }),
+          el('button', { class: 'btn primary compact', text: 'Connect', onClick: () => post({ type: 'connectTo', id: device.id }) }),
+        ]),
+      ),
+      pairing.found.length === 0 ? el('div', { class: 'account-sub', text: 'Looking for devices on your network…' }) : null,
+      pairing.problem ? el('div', { class: 'banner warning', text: pairing.problem }) : null,
+      pairing.addresses.length > 0
+        ? el('div', { class: 'account-sub wrap', text: `Not listed? Connect by address. This device: ${pairing.addresses.join(', ')}` })
+        : null,
+      el('div', { class: 'toolbar-group' }, [
+        el('button', { class: 'btn compact', text: 'Connect by Address…', onClick: () => post({ type: 'connectByAddress' }) }),
+        el('button', { class: 'btn compact ghost', text: 'Cancel', onClick: () => post({ type: 'cancelConnect' }) }),
+      ]),
+    ]);
+  }
+
+  /** Claude accounts kept signed in on several devices. */
+  function renderDevicesCard() {
+    const devices = state.devices;
+    const outdated = state.compatibility?.losesRenewedLogins;
+    if (!devices && !outdated) return null;
+    const head = [
+      el('div', { class: 'account-name', text: 'Your Devices' }),
+      el('div', {
+        class: 'account-sub wrap',
+        text: 'Use the same Claude accounts on more than one device without being signed out. When one device renews a sign-in, SwapDeck sends it straight to the others, encrypted. Nothing is stored online.',
+      }),
+    ];
+    if (!devices) {
+      return el('div', { class: 'card', id: 'devices-card' }, [
+        ...head,
+        el('div', { class: 'banner warning', text: `This needs ccswap 1.15.0 or newer. You have ${state.compatibility.versionRaw}.` }),
+        el('div', { class: 'toolbar-group' }, [
+          el('button', { class: 'btn primary compact', text: 'Update ccswap', disabled: Boolean(state.busyAction), onClick: () => post({ type: 'checkAndUpgradeTool' }) }),
+        ]),
+      ]);
+    }
+    const connected = devices.peers.length > 0;
+    return el('div', { class: 'card', id: 'devices-card' }, [
+      ...head,
+      ...devices.peers.map((peer) =>
+        el('div', { class: 'kv-row device-row' }, [
+          el('span', { class: 'kv-val' }, [
+            el('strong', { text: peer.name }),
+            el('span', { class: `device-status${peer.connected ? ' ok' : ''}`, text: deviceStatus(peer) }),
+          ]),
+          el('button', { class: 'btn compact ghost', text: 'Disconnect', onClick: () => post({ type: 'removeDevice', id: peer.id }) }),
+        ]),
+      ),
+      connected ? el('div', { class: 'device-heading', text: 'Claude accounts to share' }) : null,
+      ...(connected ? devices.accounts : []).map((account) =>
+        el('label', { class: 'device-account' }, [
+          el('input', {
+            type: 'checkbox',
+            checked: account.shared,
+            onChange: (event) => post({ type: 'shareAccount', key: account.key, shared: event.target.checked }),
+          }),
+          el('span', { text: accountName(account) }),
+        ]),
+      ),
+      ...devices.offered.map((account) =>
+        el('div', { class: 'kv-row' }, [
+          el('span', { class: 'kv-val', text: `${accountName(account)}: shared by ${account.from}, not on this device` }),
+          el('button', { class: 'btn compact', text: 'Add', onClick: () => post({ type: 'shareAccount', key: account.key, shared: true }) }),
+        ]),
+      ),
+      connected
+        ? el('div', { class: 'account-sub wrap', text: 'Shared accounts appear on the other devices by themselves. Each device needs VS Code open to receive new sign-ins.' })
+        : null,
+      devices.pairing
+        ? renderPairing(devices.pairing)
+        : el('div', { class: 'toolbar-group' }, [
+            el('button', { class: connected ? 'btn compact' : 'btn primary compact', text: 'Connect a Device', onClick: () => post({ type: 'connectDevice' }) }),
+          ]),
     ]);
   }
 
@@ -2030,6 +2140,29 @@
         ],
       ),
     );
+
+    if (target.id === 'claude' && state.devices) {
+      options.push(
+        el(
+          'button',
+          {
+            class: 'option-card',
+            onClick: () => {
+              addDrawerOpen = false;
+              showDevicesNext = true;
+              post({ type: 'selectTab', tab: 'system' });
+            },
+          },
+          [
+            el('span', { class: 'option-title', text: 'Share with Another Device' }),
+            el('span', {
+              class: 'option-desc',
+              text: 'Use the same Claude accounts on both devices without being signed out.',
+            }),
+          ],
+        ),
+      );
+    }
 
     const pickerRow =
       addable.length > 1
@@ -4210,7 +4343,7 @@
       renderQuickTransferBar(Boolean(state.busyAction)),
       el('div', {
         class: 'account-sub wrap',
-        text: 'Tip: Choose "Move" when sending accounts to another machine so the two machines do not log each other out.',
+        text: 'Tip: Choose "Move" when only the other machine will use the accounts. To use Claude accounts on both, connect the machines under Your Devices.',
       }),
     ]);
 
@@ -4279,7 +4412,7 @@
           ])
         : null;
 
-    return el('div', { class: 'account-list' }, [versionCard, transferCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
+    return el('div', { class: 'account-list' }, [versionCard, renderDevicesCard(), transferCard, renderCliBackendCard(), activityCard, capsCard, gapsCard, unclaimedCard]);
   }
 
   function renderCompactExplorerView() {
@@ -4603,6 +4736,10 @@
         : [renderHeader(), renderTabs(), ...renderSingleToast(), tabContent, footer];
     for (const node of nodes) {
       if (node) root.appendChild(node);
+    }
+    if (showDevicesNext && state.activeTab === 'system') {
+      showDevicesNext = false;
+      document.getElementById('devices-card')?.scrollIntoView({ block: 'start' });
     }
     if (restore) {
       const target = document.getElementById(restore.id);

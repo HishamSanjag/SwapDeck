@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -128,6 +128,12 @@
         "title": "SwapDeck: Move / Copy Accounts to WSL...",
         "category": "SwapDeck",
         "icon": "$(terminal-linux)"
+      },
+      {
+        "command": "ccswap.connectDevice",
+        "title": "SwapDeck: Connect a Device...",
+        "category": "SwapDeck",
+        "icon": "$(vm-connect)"
       },
       {
         "command": "ccswap.checkUpdate",

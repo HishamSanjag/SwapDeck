@@ -2029,3 +2029,41 @@ test('a switch shows at once and an older listing cannot undo it', async () => {
     s.dispose();
   }
 });
+
+test('devices can be connected only with a ccswap that keeps renewed logins', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'swapdeck-devices-'));
+  const runner = new MockRunner();
+  const run = runner.run.bind(runner);
+  runner.run = async (bin, args, options) => (args[0] === '--help' ? { exitCode: 0, stdout: HELP_V1_10_CCSWAP, stderr: '', timedOut: false } : run(bin, args, options));
+  const make = (version: string) => {
+    runner.nextUpgradeVersion = version;
+    const client = new CcswapClient({ runner, platform: 'linux' });
+    client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    return new SidebarController(client, new MockHost(), {
+      platform: 'linux',
+      storeEnv: { platform: 'linux', homeDir: home, env: {} },
+      deviceSync: { bind: '127.0.0.1', broadcast: false, ports: [], pairPorts: [], name: 'Desk' },
+    });
+  };
+  const old = make('ccswap 1.14.0');
+  const current = make('ccswap 1.15.0');
+  try {
+    runner.nextUpgradeVersion = 'ccswap 1.14.0';
+    await old.refresh();
+    assert.equal(old.getState().devices, null);
+    await old.handleMessage({ type: 'connectDevice' });
+    assert.equal(old.getState().devices, null);
+
+    runner.nextUpgradeVersion = 'ccswap 1.15.0';
+    await current.refresh();
+    assert.deepEqual(current.getState().devices?.peers, []);
+    await current.handleMessage({ type: 'connectDevice' });
+    assert.equal(current.getState().activeTab, 'system');
+    assert.equal(current.getState().devices?.pairing?.stage, 'search');
+    await current.handleMessage({ type: 'cancelConnect' });
+    assert.equal(current.getState().devices?.pairing, null);
+  } finally {
+    await Promise.all([old.dispose(), current.dispose()]);
+    rmSync(home, { recursive: true, force: true });
+  }
+});

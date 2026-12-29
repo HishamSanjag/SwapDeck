@@ -81,6 +81,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('ccswap.sendToWsl', async () => {
       await controller?.sendToWslFlow();
     }),
+    vscode.commands.registerCommand('ccswap.connectDevice', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.ccswap');
+      await controller?.openTabAndLoad('system');
+      await controller?.handleMessage({ type: 'connectDevice' });
+    }),
     vscode.commands.registerCommand('ccswap.checkUpdate', async () => {
       await controller?.checkAndUpgradeTool();
     }),

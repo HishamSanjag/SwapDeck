@@ -95,6 +95,7 @@ Built to work seamlessly with both upstream projects:
 - **Auto-Switch & Next-Up Queue Order** — Live ON/OFF toggle (**OFF by default**), `Next #1` / `Queue #2` badges, inline plain-English rules, safe **Preview Decision (Safe — No Switch)**, and **Check & Switch Now**.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
+- **Your Devices** — Use the same Claude accounts on several devices without being signed out. Connected devices send each other renewed logins directly and encrypted; nothing is stored online
 - **Multi-Provider `+ Add` Flow** — Choose provider first, then **Browser Login (Recommended)**, **Save Current Login**, or **Setup-Token / API Key** (masked `stdin` only).
 - **Calm Notifications & Dual Versions** — Routine actions stay quiet inside **System → Recent Activity** by default (opt-in banner toasts via `ccswap.showActionToasts`); errors and requested info auto-fade or dismiss in one click. Header shows both `Ext v1.2.1` and your active CLI version (`ccswap v1.11.1` / `cswap v1.7.0`).
 - **On-Demand Updates** — Check and upgrade your CLI only when you ask, with modal confirmation and Windows-safe `uv` / `pipx` handling.
@@ -124,7 +125,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension release/swapdeck-1.2.1.vsix --force
+   code --install-extension release/swapdeck-1.3.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -151,6 +152,7 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | `ccswap.exportSessions` | SwapDeck: Save / Move Accounts to File... |
 | `ccswap.importSessions` | SwapDeck: Load Accounts from File... |
 | `ccswap.sendToWsl` | SwapDeck: Move / Copy Accounts to WSL... |
+| `ccswap.connectDevice` | SwapDeck: Connect a Device... |
 | `ccswap.checkUpdate` | SwapDeck: Check / Update CLI Tool |
 | `ccswap.showDiagnostics` | SwapDeck: Show Compatibility Diagnostics |
 | `ccswap.showOutput` | SwapDeck: Show Output Log |
@@ -191,6 +193,7 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 ## Security & Privacy
 
 - **No background credential reads:** Routine quota and switching operations never access `~/.claude/.credentials.json`, `~/.ccswap/`, Keychain, or any secret store. Explicit user-initiated **Save / Move / Load / Send to WSL** transfers handle local session files on your machine only after confirmation, with optional AES-256-GCM encryption.
+- **Your Devices (off until you connect one):** While a device is connected, SwapDeck reads the Claude logins in the background and sends only the accounts you ticked, only to devices whose code you confirmed. Connections use X25519 and AES-256-GCM and stay on private networks. The pairing keys are kept next to the logins that `ccswap` stores, readable only by you.
 - **No secrets in argv:** `add-token` strictly uses `add-token -` and writes the token over `stdin` only.
 - **Encrypted session transfer:** Export/import uses explicit user confirmation, optional AES-256-GCM password-protected `.swapdeck` bundles (`scrypt` + `aes-256-gcm`), and `stdin` piping (no decrypted temp files, no tokens in argv or logs).
 - **Dangerous commands blocked:** `opencode-ultra export-cred` and `purge` remain refused by `assertAllowedArgs`.
