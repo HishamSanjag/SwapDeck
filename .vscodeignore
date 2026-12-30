@@ -16,3 +16,5 @@ release/**
 package-lock.json
 dist/**
 !dist/extension.js
+tray/**
+bin/**

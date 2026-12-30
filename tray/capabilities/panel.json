@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "The panel only listens for new numbers. Everything else goes through the app's own commands.",
+  "windows": ["panel"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

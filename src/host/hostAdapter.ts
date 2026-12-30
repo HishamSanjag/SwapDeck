@@ -50,6 +50,11 @@ export interface HostAdapter {
   getNewsSeen(): string | null;
   setNewsSeen(version: string): Promise<void>;
   setEnabledProviders(providers: string[]): Promise<void>;
+  setTrayIcon(on: boolean): Promise<void>;
+  /** The app for the icon next to the clock, or null where this package has none. */
+  getTrayProgram(): string | null;
+  /** How to bring this window to the front from outside. */
+  getWindow(): { focused: boolean; program: string; args: string[] };
   setExecutablePath(executablePath: string): Promise<void>;
   setDesktopAppPath(provider: DesktopAppProvider, executablePath: string): Promise<void>;
   pickExecutableFile(title: string): Promise<string | undefined>;

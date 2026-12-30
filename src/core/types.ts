@@ -443,6 +443,7 @@ export interface ExtensionConfig {
   showActionToasts?: boolean;
   codexLiveSwitch?: boolean;
   agyLiveSwitch?: boolean;
+  trayIcon?: boolean;
 }
 
 export interface StatusBarSummary {
@@ -585,6 +586,8 @@ export interface SidebarState {
   devices: DevicesState | null;
   /** Limits read from Claude Code itself. Null when this CLI cannot use them. */
   liveLimits: { on: boolean; lastAt: string | null } | null;
+  /** The icon next to the clock. Null where this package has no app for it. */
+  tray: { on: boolean; running: boolean; busy: boolean; problem: string | null } | null;
   /** The newest SwapDeck version whose news the user has seen, or null when that is not known. */
   newsSeen: string | null;
   /** The same when this window opened, to mark what is new on the page itself. */
@@ -661,6 +664,8 @@ export type WebviewToHostMessage =
   | { type: 'removeDevice'; id: string }
   | { type: 'shareAccount'; key: string; shared: boolean }
   | { type: 'setLiveLimits'; on: boolean }
+  | { type: 'setTrayIcon'; on: boolean }
+  | { type: 'startTrayIcon' }
   | { type: 'newsSeen' }
   | { type: 'openSettings' }
   | { type: 'openOutput' };

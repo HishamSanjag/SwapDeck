@@ -42,6 +42,8 @@ import type { LiveReading } from '../core/liveLimits.ts';
 import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { SharedAuto } from '../core/sharedAuto.ts';
+import { TrayApp } from '../core/trayApp.ts';
+import { TrayLink, type TrayRequest } from '../core/trayLink.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
 import type { SignInReport } from '../core/signInReport.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
@@ -277,6 +279,10 @@ export interface SidebarControllerOptions {
   liveTickMs?: number;
   /** How often to look what other windows do with Auto-Switch. 0 keeps this window to itself. */
   autoTickMs?: number;
+  /** The app for the icon next to the clock; tests pass one that starts nothing. */
+  trayApp?: Pick<TrayApp, 'start' | 'stop' | 'running'> | null;
+  /** How often to look for requests from that icon. */
+  trayTickMs?: number;
 }
 
 export class SidebarController {
@@ -324,6 +330,9 @@ export class SidebarController {
   private readonly devices: DeviceSync;
   private readonly live: LiveLimits;
   private readonly shared: SharedAuto;
+  private readonly trayApp: Pick<TrayApp, 'start' | 'stop' | 'running'> | null;
+  private readonly trayLink: TrayLink;
+  private trayWork: Promise<void> = Promise.resolve();
   private seenSwitchAt: number | null = null;
   /** Another loop still held ccswap's lock, such as one that a closing window leaves behind. */
   private readonly autoLocked = new Map<string, { since: number; until: number }>();
@@ -431,6 +440,7 @@ export class SidebarController {
       checkingUsage: false,
       devices: null,
       liveLimits: null,
+      tray: null,
       newsSeen: host.getNewsSeen(),
       newsBefore: host.getNewsSeen(),
     };
@@ -469,6 +479,98 @@ export class SidebarController {
       },
       options?.autoTickMs,
     );
+    const trayProgram = host.getTrayProgram();
+    this.trayApp =
+      options?.trayApp !== undefined
+        ? options.trayApp
+        : trayProgram
+          ? new TrayApp({ bundled: trayProgram, version: host.getExtensionVersion(), env: this.storeEnv })
+          : null;
+    this.trayLink = new TrayLink(
+      this.storeEnv,
+      {
+        window: () => ({ ...host.getWindow(), ccswap: this.binary?.path ?? null }),
+        handle: (request) => this.onTrayRequest(request),
+        looked: () => this.showTrayRunning(),
+      },
+      options?.trayTickMs,
+    );
+    if (this.trayApp) this.state = { ...this.state, tray: { on: false, running: false, busy: false, problem: null } };
+  }
+
+  /** Starts or closes the icon next to the clock when its setting says so. */
+  private applyTray(): void {
+    const { tray } = this.state;
+    const on = this.host.getConfig().trayIcon === true;
+    if (!tray || !this.trayApp || tray.on === on) return;
+    this.state = { ...this.state, tray: { ...tray, on, problem: null } };
+    if (on) {
+      this.trayLink.start();
+      this.trayLink.publish(this.state);
+      void this.runTray((app) => app.start());
+    } else {
+      this.trayLink.stop();
+      void this.runTray((app) => app.stop());
+    }
+  }
+
+  /** One at a time: a quick off and on must not start the app while it is closing. */
+  private runTray(change: (app: Pick<TrayApp, 'start' | 'stop'>) => Promise<void>): Promise<void> {
+    this.trayWork = this.trayWork.then(() => this.changeTray(change));
+    return this.trayWork;
+  }
+
+  private async changeTray(change: (app: Pick<TrayApp, 'start' | 'stop'>) => Promise<void>): Promise<void> {
+    const app = this.trayApp;
+    if (!app) return;
+    const show = (busy: boolean, problem: string | null): void => {
+      if (!this.state.tray) return;
+      this.state = { ...this.state, tray: { ...this.state.tray, busy, problem, running: app.running() !== null } };
+      this.pushState();
+    };
+    show(true, null);
+    try {
+      await change(app);
+      show(false, null);
+    } catch (err) {
+      const message = redactSecrets(err instanceof Error ? err.message : String(err));
+      this.host.log('error', `Icon next to the clock: ${message}`);
+      show(false, message);
+    }
+  }
+
+  private showTrayRunning(): void {
+    const { tray } = this.state;
+    const running = this.trayApp?.running() !== null;
+    if (!tray || tray.busy || tray.running === running) return;
+    this.state = { ...this.state, tray: { ...tray, running } };
+    this.pushState();
+  }
+
+  /** Something pressed in the icon's panel. Resolves to what went wrong, or null. */
+  private async onTrayRequest(request: TrayRequest): Promise<string | null> {
+    if (request.do === 'open') {
+      this.host.openFullPanel();
+      return null;
+    }
+    if (request.do === 'check') {
+      await this.handleMessage({ type: 'refresh' });
+      return this.state.lastError;
+    }
+    const provider = this.state.snapshot?.providers.find((p) => p.id === request.tool);
+    if (!provider) return 'SwapDeck no longer shows this tool.';
+    const before = this.noticeSeq;
+    if (request.do === 'auto') {
+      const isOn = this.autoSwitchOf(provider.id).running || this.state.autoElsewhere.some((a) => a.provider === provider.id);
+      if (isOn !== request.on) this.toggleAutoSwitch(provider.id, request.on);
+    } else {
+      const account = provider.accounts.find((a) => a.number === request.number);
+      if (!account) return 'This account is no longer in SwapDeck.';
+      if (this.state.busyAction || this.interactiveFlowDepth > 0) return 'SwapDeck is busy in VS Code. Try again in a moment.';
+      await this.switchByNumber(provider.id, account.number);
+    }
+    const problem = this.state.notices.find((n) => Number(n.id.slice(2)) > before && (n.severity === 'error' || n.severity === 'warning'));
+    return problem?.message ?? null;
   }
 
   private createDeviceSync(options?: DeviceSyncOptions): DeviceSync {
@@ -714,6 +816,8 @@ export class SidebarController {
       ].join(' '),
       stopped > 0 ? { quiet: false } : undefined,
     );
+    const account = this.allProviders.find((p) => p.id === provider)?.accounts.find((a) => String(a.number) === String(to));
+    this.trayLink.announce(provider, account?.alias || account?.email || `#${to}`, why);
   }
 
   private showDevices(): void {
@@ -818,6 +922,7 @@ export class SidebarController {
       sessionLaunchers: this.computeSessionLaunchers(),
     };
     this.applyProviders(enabledProviders(cfg.enabledProviders));
+    if (this.state.snapshot) this.applyTray();
     this.startPolling();
     this.pushState();
     this.updateStatusBar();
@@ -828,6 +933,7 @@ export class SidebarController {
     this.stopPolling();
     this.devices.dispose();
     this.live.stop();
+    this.trayLink.stop();
     if (this.liveTimer) clearTimeout(this.liveTimer);
     this.stopAutoSwitches();
     // Another window may carry on, but only once this loop is gone.
@@ -1066,6 +1172,7 @@ export class SidebarController {
 
   private pushState(): void {
     this.host.postMessage({ type: 'state', state: this.state });
+    this.trayLink.publish(this.state);
   }
 
   private addNotice(
@@ -1358,6 +1465,7 @@ export class SidebarController {
       this.startLiveLimits();
       if (updatedReport.capabilities.auto) this.shared.start();
       this.applyProviders(this.state.enabledProviders);
+      this.applyTray();
       this.updateIdeReload();
       this.keepAgyChat();
       this.announceLostLogins();
@@ -1657,6 +1765,25 @@ export class SidebarController {
     this.pushState();
     if (this.activeRefreshPromise) this.queuedForegroundRefresh ??= { forceProbe: false, background: true };
     else void this.refresh(false, true);
+  }
+
+  private async switchByNumber(provider: string, accountNumber: number): Promise<void> {
+    await this.runBusyAction(`Switching to #${accountNumber}`, async (binary) => {
+      const res = await this.switchTo(binary, provider, accountNumber);
+      const providerMeta = this.state.snapshot?.providers.find((p) => p.id === provider);
+      const needsRestart = res.restartRequired ?? providerMeta?.capabilities.restartAfterSwitch ?? false;
+      if (res.switched) {
+        const suffix = needsRestart ? ' Restart the provider CLI/IDE session to apply.' : '';
+        this.addNotice('success', `Switched ${provider} to #${res.to ?? accountNumber}.${suffix}`);
+      } else {
+        this.addNotice('info', res.reason ?? 'No switch occurred.');
+      }
+      if (res.switched || res.reason === 'already-active') {
+        this.showSwitched(provider, Number(res.to) || accountNumber);
+      } else {
+        await this.refresh();
+      }
+    });
   }
 
   private async switchTo(binary: DetectedBinary, provider: string, accountNumber: number): Promise<SwitchResult> {
@@ -2974,6 +3101,14 @@ export class SidebarController {
         this.pushState();
         return;
 
+      case 'setTrayIcon':
+        await this.host.setTrayIcon(msg.on);
+        return;
+
+      case 'startTrayIcon':
+        if (this.state.tray?.on && !this.state.tray.busy) await this.runTray((app) => app.start());
+        return;
+
       case 'toggleAutoSwitch':
         this.toggleAutoSwitch(msg.provider, msg.enabled);
         if (msg.provider === 'claude' && msg.enabled && this.autoSwitchesClaude) await this.offerLiveLimits();
@@ -2988,25 +3123,7 @@ export class SidebarController {
           );
           if (!ok) return;
         }
-        await this.runBusyAction(`Switching to #${msg.accountNumber}`, async (binary) => {
-          const res = await this.switchTo(binary, msg.provider, msg.accountNumber);
-          const providerMeta = this.state.snapshot?.providers.find((p) => p.id === msg.provider);
-          const needsRestart = res.restartRequired ?? providerMeta?.capabilities.restartAfterSwitch ?? false;
-          if (res.switched) {
-            const suffix = needsRestart ? ' Restart the provider CLI/IDE session to apply.' : '';
-            this.addNotice(
-              'success',
-              `Switched ${msg.provider} to #${res.to ?? msg.accountNumber}.${suffix}`,
-            );
-          } else {
-            this.addNotice('info', res.reason ?? 'No switch occurred.');
-          }
-          if (res.switched || res.reason === 'already-active') {
-            this.showSwitched(msg.provider, Number(res.to) || msg.accountNumber);
-          } else {
-            await this.refresh();
-          }
-        });
+        await this.switchByNumber(msg.provider, msg.accountNumber);
         return;
       }
 

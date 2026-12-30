@@ -4193,7 +4193,7 @@
   let modifiedOnly = false;
   const groupText = window.swapdeckSettings.groups;
   const sectionIcons = {
-    providers: 'accounts', quota: 'eye', autoswitch: 'swap', claude: 'star', usage: 'gauge', run: 'terminal', history: 'chart', ui: 'palette',
+    providers: 'accounts', quota: 'eye', tray: 'gauge', autoswitch: 'swap', claude: 'star', usage: 'gauge', run: 'terminal', history: 'chart', ui: 'palette',
     guard: 'shield', notify: 'bell', credentials: 'key', updates: 'load', telemetry: 'live', menubar: 'window', burn: 'flame',
   };
   const choices = {
@@ -4403,6 +4403,9 @@
             () => [el('div', { class: 'setting-row' }, [quotaChoices()])]);
         }
       }
+      if (!modifiedOnly && state.tray && matches('Icon next to the clock taskbar tray Windows usage limits')) {
+        section('tray', state.tray.on ? 'On' : 'Off', () => [traySettings()]);
+      }
       for (const [group, entries] of groups) {
         if (entries.length) section(group, String(entries.length), () => entries.map(renderSettingRow));
       }
@@ -4424,6 +4427,34 @@
     return el('div', { class: 'settings' }, [filters, results]);
   }
 
+
+  function traySettings() {
+    const { on, running, busy, problem } = state.tray;
+    const hint = busy
+      ? on ? 'Starting…' : 'Closing…'
+      : problem || (on
+        ? running
+          ? 'The icon is running. If you cannot see it, press the ˄ arrow beside the clock and drag it out. It keeps working after you close VS Code.'
+          : 'The icon was closed.'
+        : 'An icon with one small bar for each tool, so you see your limits without opening VS Code. Click it for details and to switch accounts. It makes no extra usage checks while VS Code is open.');
+    return el('div', { class: 'setting-row' }, [
+      el('div', { class: 'setting-line' }, [
+        el('label', { for: 'setting-tray', text: 'Show the icon next to the clock' }),
+        el('button', {
+          class: 'switch',
+          id: 'setting-tray',
+          role: 'switch',
+          'aria-checked': String(on),
+          disabled: busy,
+          onClick: () => post({ type: 'setTrayIcon', on: !on }),
+        }),
+      ]),
+      el('div', { class: `setting-hint${problem && !busy ? ' problem' : ''}`, role: 'status', text: hint }),
+      on && !running && !busy
+        ? el('button', { class: 'btn compact', text: problem ? 'Try again' : 'Start it', onClick: () => post({ type: 'startTrayIcon' }) })
+        : null,
+    ]);
+  }
 
   function renderAboutCard() {
     const link = (icon, text, href) => el('a', { class: 'action-chip', icon, text, href });

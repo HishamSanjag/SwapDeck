@@ -2594,6 +2594,8 @@ body[data-mode='wizard'] #app {
 .setting-reset { font: inherit; font-size: 11px; border: 0; padding: 3px; background: transparent; color: var(--vscode-textLink-foreground, var(--info)); cursor: pointer; }
 .setting-reset:hover { text-decoration: underline; }
 .setting-hint { color: var(--muted); line-height: 1.45; margin-top: 5px; font-size: 12px; }
+.setting-hint.problem { color: var(--danger-text); overflow-wrap: anywhere; }
+.setting-hint + .btn { margin-top: 7px; }
 
 .reset-balance {
   display: flex;

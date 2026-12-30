@@ -118,6 +118,7 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       showActionToasts: cfg.get<boolean>('showActionToasts', false),
       codexLiveSwitch: cfg.get<boolean>('codexLiveSwitch', true),
       agyLiveSwitch: cfg.get<boolean>('agyLiveSwitch', true),
+      trayIcon: cfg.get<boolean>('trayIcon', false),
     };
   }
 
@@ -131,6 +132,23 @@ export class VscodeHostAdapter implements HostAdapter, vscode.Disposable {
       ? vscode.ConfigurationTarget.Workspace
       : vscode.ConfigurationTarget.Global;
     await cfg.update('quotaDisplay', mode, target);
+  }
+
+  async setTrayIcon(on: boolean): Promise<void> {
+    await vscode.workspace.getConfiguration('ccswap').update('trayIcon', on, vscode.ConfigurationTarget.Global);
+  }
+
+  getTrayProgram(): string | null {
+    // In a remote window this code runs on the other computer.
+    if (process.platform !== 'win32' || vscode.env?.remoteName) return null;
+    const root = vscode.extensions?.getExtension?.('hishamsanjag.swapdeck')?.extensionPath;
+    const program = root ? path.join(root, 'bin', 'swapdeck-tray.exe') : '';
+    return program && fs.existsSync(program) ? program : null;
+  }
+
+  getWindow(): { focused: boolean; program: string; args: string[] } {
+    const folder = vscode.workspace.workspaceFile?.scheme === 'file' ? vscode.workspace.workspaceFile.fsPath : this.getWorkspaceFolder();
+    return { focused: vscode.window.state?.focused === true, program: process.execPath, args: folder ? [folder] : ['--reuse-window'] };
   }
 
   async setGroupOrder(groupOrder: AccountGroupId[]): Promise<void> {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -118,6 +118,15 @@ class MockHost implements HostAdapter {
   }
   getConfig(): ExtensionConfig {
     return this.config;
+  }
+  async setTrayIcon(on: boolean): Promise<void> {
+    this.config = { ...this.config, trayIcon: on };
+  }
+  getTrayProgram(): string | null {
+    return null;
+  }
+  getWindow(): { focused: boolean; program: string; args: string[] } {
+    return { focused: false, program: 'Code.exe', args: [] };
   }
   async dismissClaudeTip(key: 'showClaudeSwitchTip' | 'showClaudeResetTip'): Promise<void> {
     this.config[key] = false;
@@ -2321,4 +2330,63 @@ test('Claude Code and Codex switch by themselves side by side', async () => {
   assert.match(controller.getState().notices[0].message, /not available for Antigravity/);
   await controller.dispose();
   assert.deepEqual(open(), []);
+});
+
+test('the icon next to the clock follows its setting and does what is pressed in it', async () => {
+  const runner = new MockRunner();
+  const host = new MockHost();
+  const homeDir = mkdtempSync(join(isolatedHome, 'tray-'));
+  const calls: string[] = [];
+  let running = false;
+  const trayApp = {
+    start: async (): Promise<void> => { calls.push('start'); running = true; },
+    stop: async (): Promise<void> => { calls.push('stop'); running = false; },
+    running: () => (running ? { pid: 1, version: '1.0.0' } : null),
+  };
+  const client = new CcswapClient({ runner, platform: 'linux' });
+  client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+  const controller = new SidebarController(client, host, {
+    ...ISOLATED, storeEnv: { platform: 'linux', homeDir, env: {} }, trayApp, trayTickMs: 20,
+  });
+  const soon = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 300 && !done(); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(done());
+  };
+  await controller.refresh();
+  assert.deepEqual([calls, controller.getState().tray], [[], { on: false, running: false, busy: false, problem: null }], 'off until the user turns it on');
+
+  await controller.handleMessage({ type: 'setTrayIcon', on: true });
+  controller.onConfigChanged();
+  await soon(() => controller.getState().tray?.running === true);
+  const dir = join(homeDir, '.local', 'share', 'claude-swap', 'swapdeck', 'tray');
+  const window = (): { id: string; done: Array<{ id: string; error: string | null }>; view: { tools: Array<{ id: string; accounts: Array<{ number: number; active: boolean }> }> } } => {
+    const name = readdirSync(join(dir, 'windows')).find((n) => n.endsWith('.json'))!;
+    return { id: name.slice(0, -5), ...JSON.parse(readFileSync(join(dir, 'windows', name), 'utf8')) };
+  };
+  await soon(() => window().view.tools.length > 0);
+  const ask = async (id: string, body: object): Promise<string | null> => {
+    writeFileSync(join(dir, 'requests', `${window().id}.${id}.json`), JSON.stringify({ id, until: Date.now() + 5_000, ...body }));
+    await soon(() => window().done.some((d) => d.id === id));
+    return window().done.find((d) => d.id === id)!.error;
+  };
+  assert.equal(await ask('a', { do: 'use', tool: 'claude', number: 2 }), null);
+  assert.ok(runner.calls.some((c) => c.args.join(' ') === 'switch 2 --json'));
+  assert.match((await ask('b', { do: 'use', tool: 'claude', number: 99 })) ?? '', /no longer in SwapDeck/);
+  assert.match((await ask('c', { do: 'use', tool: 'nothing', number: 1 })) ?? '', /no longer shows this tool/);
+  assert.equal(await ask('d', { do: 'auto', tool: 'claude', on: true }), null);
+  assert.equal(controller.getState().autoSwitch.claude?.running, true);
+  runner.streamCallbacks!.onStdoutLine(JSON.stringify({ schemaVersion: 1, event: 'switch', from: 1, to: 2 }));
+  await soon(() => (JSON.parse(readFileSync(join(dir, 'windows', `${window().id}.json`), 'utf8')) as { events: unknown[] }).events.length === 1);
+
+  // Quit from the icon's own menu.
+  running = false;
+  await soon(() => controller.getState().tray?.running === false);
+  await controller.handleMessage({ type: 'startTrayIcon' });
+  assert.equal(controller.getState().tray?.running, true);
+  await controller.handleMessage({ type: 'setTrayIcon', on: false });
+  controller.onConfigChanged();
+  await soon(() => calls.at(-1) === 'stop' && controller.getState().tray?.busy === false);
+  assert.deepEqual(calls, ['start', 'start', 'stop']);
+  assert.deepEqual(readdirSync(join(dir, 'windows')), []);
+  await controller.dispose();
 });

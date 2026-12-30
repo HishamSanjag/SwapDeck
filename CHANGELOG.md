@@ -2,6 +2,13 @@
 
 All notable changes to **SwapDeck — AI Account Switcher** (`hishamsanjag.swapdeck`) are documented here.
 
+## [1.5.0]
+
+- **Icon next to the clock (Windows):** see your limits without opening VS Code. The icon has one small bar for each tool you use, green, yellow from 50% and red from 90%. Point at it for the numbers, click it for a small panel with both limits of every tool, and right-click it for a menu. You can switch accounts and turn Auto-Switch on or off from there. It is off until you turn it on in **Settings → Icon next to the clock**.
+- With the icon on, Windows shows a message when Auto-Switch moved to another account. Where Auto-Switch is off, it tells you once when an account is almost out, with a button to switch.
+- The icon keeps working when VS Code is closed: it then reads the accounts with `ccswap` once a minute and can switch Claude Code and Codex. Auto-Switch and switching Antigravity need an open VS Code window.
+- It can start with Windows (right-click menu). It uses SwapDeck's numbers while VS Code is open, so it makes no extra usage checks, and it never sees your sign-ins. Not available for Mac, Linux and Windows on ARM yet.
+
 ## [1.4.1]
 
 - The timer after **Warm up** is right from the start. Claude counts a 5-hour window from the last full ten minutes, so the estimate was up to ten minutes too long and then jumped.

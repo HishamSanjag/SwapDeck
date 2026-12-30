@@ -5,3 +5,6 @@ release/
 *.vsix
 .DS_Store
 Thumbs.db
+tray/target/
+tray/gen/
+bin/

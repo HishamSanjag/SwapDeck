@@ -160,6 +160,18 @@ SwapDeck keeps the panel calm by default:
 
 ---
 
+### The Icon Next to the Clock (Windows)
+
+Turn it on in **Settings → Icon next to the clock**. If Windows hides it, press the `˄` arrow beside the clock and drag the icon out.
+
+- **The bars:** one for each tool, in the order of the panel. Each shows the limit of the account in use that runs out first: green, yellow from 50%, red from 90%. A red exclamation mark means that the account needs a sign-in. Gray bars mean that the numbers are more than 20 minutes old.
+- **Click** it for the panel. The arrow after a tool's name shows its other accounts. **Use** switches, the same way as in VS Code. When an account is almost out, the next one shows by itself.
+- **Right-click** it for the same in a menu, **Start with Windows** and **Quit**. After **Quit** it comes back when you open a VS Code window, or with **Start it** in Settings.
+- **Messages:** when Auto-Switch changed an account, and once when an account reaches 90% while Auto-Switch is off for that tool.
+- **With VS Code closed** it asks `ccswap` once a minute. You can switch Claude Code and Codex then. Auto-Switch and switching Antigravity need VS Code.
+
+---
+
 ## 7. Moving Sessions to Another Server, Device, or WSL
 
 1. **Save / Move Accounts (any OS):** Click **`Save / Move`** in the **Accounts** quick bar, open **System → Move or Backup Accounts → Save to File…**, click **`⋯ → Save / Move to File`** on any account card, or run `SwapDeck: Save / Move Accounts to File...`.
@@ -207,8 +219,8 @@ Good to know:
 SwapDeck uses [Marketplace Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing) from GitHub Actions. No personal access token is required.
 
 1. In [publisher settings](https://marketplace.visualstudio.com/manage/publishers/hishamsanjag), open **Trusted Publishing** and create a policy for owner `HishamSanjag`, repository `SwapDeck`, workflow `release.yml`. Leave the environment blank.
-2. Set the release version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`. Update the changelog.
-3. Run `npm ci`, `npm run typecheck`, `npm run build:esbuild`, `npm run package:marketplace`, then `npm test`. Install the generated VSIX locally for a final check.
+2. Set the release version in `package.json` and `package-lock.json` with `npm version <version> --no-git-tag-version`, and in `tray/Cargo.toml` and `tray/Cargo.lock`. Update the changelog.
+3. Run `npm ci`, `npm run typecheck`, `npm run build:esbuild`, `npm run package:marketplace`, then `npm test`. On Windows, `npm run build:tray` and `npm run package:windows` make the package with the icon next to the clock. Install it locally for a final check.
 4. Commit the changes and push to main. When ready to publish, tag that commit with the exact version prefixed by `v` and push that tag. For example, `git tag v1.0.2` followed by `git push origin v1.0.2` **publishes version 1.0.2**. Review the release run in GitHub Actions.
 
 If migrating from the preview package, uninstall `ccswap-tools.ccswap-vscode` before installing `hishamsanjag.swapdeck`. VS Code treats them as distinct extensions.

@@ -36,6 +36,8 @@
 
 <!-- A test checks that the newest feature release is listed here. -->
 
+**1.5.0**: See your limits next to the Windows clock, and switch accounts from there without opening VS Code.
+
 **1.4.0**: Auto-Switch acts within seconds of your limit, works for Claude Code and Codex at the same time and in all windows, and there is a new look.
 
 **1.3.0**: Use the same Claude accounts on several devices without being signed out.
@@ -80,11 +82,18 @@ Built to work seamlessly with both upstream projects:
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/tray.png" width="400" alt="The panel above the Windows taskbar with the limits of Claude Code, Codex and Antigravity" />
+      <br />
+      <sub><strong>Next to the clock</strong>: your limits and a quick switch, without opening VS Code.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
       <img src="assets/screenshots/explorer-compact.png" width="400" alt="The small SwapDeck view in the Explorer" />
       <br />
       <sub><strong>Explorer view</strong>: the same accounts beside your files.</sub>
     </td>
-    <td width="50%" align="center" valign="top">
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
       <img src="assets/screenshots/whats-new.png" width="400" alt="The What's new page" />
       <br />
       <sub><strong>What's new</strong>: everything since the version you had, even if you skipped a few.</sub>
@@ -109,6 +118,7 @@ Built to work seamlessly with both upstream projects:
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Live Limits for Claude** — Claude Code reports its limits after every reply, so Auto-Switch moves on within seconds of your limit and working chats carry on. Optional, and nothing leaves your computer.
 - **Auto-Switch** — Off by default. Moves you to the next account before a limit stops you, shows which account comes next, and can preview its decision. Claude Code and Codex each have a switch. It counts for all VS Code windows on the computer, and another window carries on if one closes.
+- **Next to the Windows clock** — An optional icon with one bar for each tool. Click it for your limits and to switch accounts, and get a message when an account changed or is almost out. Works while VS Code is closed too.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Your Devices** — Use the same Claude accounts on several devices without being signed out. Connected devices send each other renewed logins directly and encrypted; nothing is stored online
@@ -141,7 +151,7 @@ If a saved Claude account expires, choose **Re-authenticate** on its card. Confi
 
 1. **Install SwapDeck** from the Extensions view in VS Code, or install a local `.vsix` file. If you used the preview, uninstall `ccswap-tools.ccswap-vscode` first to avoid duplicate commands.
    ```bash
-   code --install-extension release/swapdeck-1.4.1.vsix --force
+   code --install-extension release/swapdeck-1.5.0.vsix --force
    ```
 2. **Follow the auto-opened `SwapDeck Setup` interview** (or install manually):
    - **Recommended multi-provider (`ccswap`):** `uv tool install ccswap` — [`errhythm/ccswap`](https://github.com/errhythm/ccswap)
@@ -196,6 +206,7 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 | `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
 | `ccswap.autoRefreshSeconds` | `15` | window | Seconds between CLI checks (minimum 15, `0` disables). Usage timestamps reflect the last available reading, which may be cached. |
 | `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Settings. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
+| `ccswap.trayIcon` | `false` | application | Show the icon next to the Windows clock. Not on Mac, Linux or Windows on ARM yet. |
 | `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Settings. |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
 | `ccswap.groupOrder` | `["active", "sign-in", "ready", "standby", "attention"]` | application | Order of account groups on the Accounts page and Explorer view (drag group headers to reorder). |
@@ -212,6 +223,7 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 - **No background credential reads:** Routine quota and switching operations never access `~/.claude/.credentials.json`, `~/.ccswap/`, Keychain, or any secret store. Explicit user-initiated **Save / Move / Load / Send to WSL** transfers handle local session files on your machine only after confirmation, with optional AES-256-GCM encryption.
 - **Your Devices (off until you connect one):** While a device is connected, SwapDeck reads the Claude logins in the background and sends only the accounts you ticked, only to devices whose code you confirmed. Connections use X25519 and AES-256-GCM and stay on private networks. The pairing keys are kept next to the logins that `ccswap` stores, readable only by you.
 - **Live limits (asked once, off until you agree):** An add-on in Claude Code's `skills` folder saves the limit percentages and reset times of each reply to a local file. While Auto-Switch is on for Claude, SwapDeck also looks at new lines in the logs of open Claude chats, only to notice that a limit stopped a chat. It keeps and sends none of that text.
+- **Icon next to the clock (off until you turn it on):** A small app that SwapDeck puts in `%LOCALAPPDATA%\SwapDeck\tray`. It shows the names and limits that SwapDeck writes to a local file, passes your clicks to VS Code or `ccswap`, and connects to nothing on the internet itself. It never reads sign-ins. Turning it off or uninstalling SwapDeck closes it and removes its start entry. Source: [`tray/`](./tray).
 - **No secrets in argv:** `add-token` strictly uses `add-token -` and writes the token over `stdin` only.
 - **Encrypted session transfer:** Export/import uses explicit user confirmation, optional AES-256-GCM password-protected `.swapdeck` bundles (`scrypt` + `aes-256-gcm`), and `stdin` piping (no decrypted temp files, no tokens in argv or logs).
 - **Dangerous commands blocked:** `opencode-ultra export-cred` and `purge` remain refused by `assertAllowedArgs`.
@@ -243,6 +255,8 @@ With dev dependencies installed (`npm ci`):
 
 ```bash
 npm run typecheck                      # tsc --noEmit
+npm run build:tray                     # the icon next to the clock -> bin/ (Windows, needs Rust)
+npm run package:windows                # VSIX for Windows with that icon -> release/
 npm run build:esbuild                  # single-file esbuild bundle with sourcemaps
 ```
 

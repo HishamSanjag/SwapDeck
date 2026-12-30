@@ -92,3 +92,15 @@ with zipfile.ZipFile(vsix_path, 'r') as zf:
     assert.equal(name.startsWith('extension/.vscode/'), false, `.vscode leaked: ${name}`);
   }
 });
+
+test('only the Windows package has the app for the icon next to the clock', (t) => {
+  const list = (file: string): string[] =>
+    JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))', file], { encoding: 'utf8' })) as string[];
+  const app = 'extension/bin/swapdeck-tray.exe';
+  assert.equal(list(vsixPath).some((name) => name.startsWith('extension/bin/') || name.startsWith('extension/tray/')), false);
+  const windows = join(rootDir, 'release', `${pkg.name}-win32-x64-${pkg.version}.vsix`);
+  if (!existsSync(windows)) return t.skip('not packed here');
+  const names = list(windows);
+  assert.deepEqual(names.filter((name) => name.startsWith('extension/bin/')).sort(), ['extension/bin/THIRD-PARTY-LICENSES.txt', app]);
+  assert.deepEqual(names.filter((name) => !name.startsWith('extension/bin/')).sort(), list(vsixPath).sort());
+});

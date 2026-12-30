@@ -2,6 +2,14 @@
 // `tab` offers a button that opens that page.
 window.swapdeckNews = [
   {
+    version: '1.5.0',
+    date: 'December 2026',
+    items: [
+      { icon: 'gauge', title: 'Your limits next to the clock', text: 'An icon in the Windows taskbar with one small bar for each tool. Click it to see your limits and to switch accounts. Turn it on in Settings.', tab: 'config' },
+      { icon: 'bell', title: 'A message when it matters', text: 'With the icon on, Windows tells you when Auto-Switch changed an account, or when one is almost out and Auto-Switch is off.' },
+    ],
+  },
+  {
     version: '1.4.0',
     date: 'December 2026',
     items: [

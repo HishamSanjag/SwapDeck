@@ -2,7 +2,7 @@
   "name": "swapdeck",
   "displayName": "SwapDeck — AI Account Switcher",
   "description": "Multi-account switcher, live quota monitor, and auto-switch panel for Claude Code, Codex, and more — powered by ccswap / claude-swap.",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "author": {
     "name": "Hisham Sanjag",
     "url": "https://www.hishamsanjag.com/"
@@ -323,6 +323,12 @@
           "scope": "application",
           "markdownDescription": "Move the open Antigravity panel to the account you switch to at once, and skip Google's **Before you get started** page for accounts that already accepted it in this VS Code. This changes what the Antigravity extension saved, which Google does not officially support. When off, the panel follows when you click it, and Google asks on every switch."
         },
+        "ccswap.trayIcon": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Show an icon next to the Windows clock with the usage of each tool. Click it to see your limits and to switch accounts. Windows only for now."
+        },
         "ccswap.groupOrder": {
           "type": "array",
           "scope": "application",
@@ -381,6 +387,9 @@
     "build": "node scripts/build.mjs",
     "build:esbuild": "node esbuild.config.mjs",
     "package:vsix": "node scripts/package-vsix.mjs",
+    "package:windows": "node scripts/package-windows.mjs",
+    "build:tray": "node scripts/build-tray.mjs",
+    "vscode:uninstall": "node ./resources/uninstall.js",
     "watch": "node esbuild.config.mjs --watch"
   },
   "devDependencies": {

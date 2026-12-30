@@ -8,9 +8,31 @@ permissions:
   contents: read
 
 jobs:
+  tray:
+    name: Icon next to the clock (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: cargo test --release --locked
+        working-directory: tray
+      - run: node scripts/build-tray.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: swapdeck-tray
+          path: bin/
+          if-no-files-found: error
+
   package:
+    needs: tray
     outputs:
-      file: ${{ steps.verify.outputs.file }}
+      files: ${{ steps.verify.outputs.files }}
       sha256: ${{ steps.verify.outputs.sha256 }}
     runs-on: ubuntu-latest
     steps:
@@ -33,6 +55,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:esbuild
       - run: npm run package:marketplace
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: swapdeck-tray
+          path: bin
+      - run: npm run package:windows
       - run: npm test
       - name: Verify the tested package before either registry can publish
         id: verify
@@ -44,19 +71,28 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"]
           if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
               raise SystemExit("Expected a stable vX.Y.Z release tag")
-          package = Path("release") / f"swapdeck-{tag[1:]}.vsix"
-          with zipfile.ZipFile(package) as archive:
-              manifest = json.loads(archive.read("extension/package.json"))
-              identity = (manifest["publisher"], manifest["name"], manifest["version"])
-              if identity != ("hishamsanjag", "swapdeck", tag[1:]):
-                  raise SystemExit("Packaged extension does not match the release")
+          # The Windows package has the icon next to the clock. Other systems get the one without a target.
+          packages = {f"swapdeck-{tag[1:]}.vsix": False, f"swapdeck-win32-x64-{tag[1:]}.vsix": True}
+          sums = []
+          for name, has_icon in packages.items():
+              package = Path("release") / name
+              with zipfile.ZipFile(package) as archive:
+                  manifest = json.loads(archive.read("extension/package.json"))
+                  identity = (manifest["publisher"], manifest["name"], manifest["version"])
+                  if identity != ("hishamsanjag", "swapdeck", tag[1:]):
+                      raise SystemExit("Packaged extension does not match the release")
+                  if ("extension/bin/swapdeck-tray.exe" in archive.namelist()) != has_icon:
+                      raise SystemExit(f"{name} should {'' if has_icon else 'not '}have the icon app")
+                  if ('TargetPlatform="win32-x64"' in archive.read("extension.vsixmanifest").decode()) != has_icon:
+                      raise SystemExit(f"{name} is marked for the wrong system")
+              sums.append(f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {name}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"file={package.name}", file=output)
-              print(f"sha256={hashlib.sha256(package.read_bytes()).hexdigest()}", file=output)
+              print(f"files={' '.join(packages)}", file=output)
+              print(f"sha256={json.dumps(chr(10).join(sums))}", file=output)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: swapdeck-vsix
-          path: release/${{ steps.verify.outputs.file }}
+          path: release/*.vsix
           if-no-files-found: error
 
   publish:
@@ -67,8 +103,8 @@ jobs:
       matrix:
         registry: [marketplace, open-vsx]
     env:
-      VSIX: ${{ needs.package.outputs.file }}
-      VSIX_SHA256: ${{ needs.package.outputs.sha256 }}
+      VSIX: ${{ needs.package.outputs.files }}
+      VSIX_SHA256: ${{ fromJSON(needs.package.outputs.sha256) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,10 +127,10 @@ jobs:
         with:
           name: swapdeck-vsix
       - name: Verify tested VSIX checksum
-        run: printf '%s  %s\n' "$VSIX_SHA256" "$VSIX" | sha256sum --check --strict -
+        run: printf '%s\n' "$VSIX_SHA256" | sha256sum --check --strict -
       - name: Publish to VS Code Marketplace with OIDC
         if: matrix.registry == 'marketplace'
-        run: npx --no-install vsce publish --oidc --packagePath "$VSIX"
+        run: npx --no-install vsce publish --oidc --packagePath $VSIX
       - name: Publish to Open VSX with OIDC
         if: matrix.registry == 'open-vsx'
-        run: '"$RUNNER_TEMP/open-vsx/node_modules/.bin/ovsx" publish --trusted-publishing "$VSIX"'
+        run: '"$RUNNER_TEMP/open-vsx/node_modules/.bin/ovsx" publish --trusted-publishing --packagePath $VSIX'
