@@ -100,6 +100,85 @@ export function buildTrayView(state: SidebarState): TrayView {
   return { checkedAt: state.lastRefreshedAt, tools };
 }
 
+/** The choices for the icon and its panel, in a file that the app reads too. tray/src/options.rs has the same list. */
+export interface TrayOptions {
+  look: 'cards' | 'accounts' | 'rings' | 'small';
+  size: 'small' | 'normal' | 'large';
+  theme: 'auto' | 'dark' | 'light';
+  icon: 'logo' | 'gauge' | 'number' | 'rings' | 'bars';
+  /** Which limit the icon shows. */
+  limit: 'first' | '5h' | '7d';
+  /** Tools that are not shown. */
+  hide: string[];
+  /** 0 is never. */
+  warnAt: 0 | 80 | 90 | 95;
+  switched: boolean;
+  autostart: boolean;
+}
+
+export const TRAY_DEFAULTS: TrayOptions = {
+  look: 'cards', size: 'normal', theme: 'auto', icon: 'logo', limit: 'first', hide: [], warnAt: 90, switched: true, autostart: false,
+};
+
+const TRAY_CHOICES: { [K in keyof TrayOptions]: (value: unknown) => boolean } = {
+  look: (v) => ['cards', 'accounts', 'rings', 'small'].includes(v as string),
+  size: (v) => ['small', 'normal', 'large'].includes(v as string),
+  theme: (v) => ['auto', 'dark', 'light'].includes(v as string),
+  icon: (v) => ['logo', 'gauge', 'number', 'rings', 'bars'].includes(v as string),
+  limit: (v) => ['first', '5h', '7d'].includes(v as string),
+  hide: (v) => Array.isArray(v) && v.every((id) => typeof id === 'string'),
+  warnAt: (v) => [0, 80, 90, 95].includes(v as number),
+  switched: (v) => typeof v === 'boolean',
+  autostart: (v) => typeof v === 'boolean',
+};
+
+function readOptionFile(env: SessionStoreEnv | undefined): Record<string, unknown> {
+  try {
+    const saved: unknown = JSON.parse(readFileSync(join(trayDir(env), 'options.json'), 'utf8'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOptionFile(env: SessionStoreEnv | undefined, change: Record<string, unknown>): void {
+  mkdirSync(trayDir(env), { recursive: true });
+  const file = join(trayDir(env), 'options.json');
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify({ ...readOptionFile(env), ...change }));
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temp, file);
+      return;
+    } catch (err) {
+      // Windows refuses this for the moment in which the app reads the file.
+      if (attempt >= 50) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
+
+export function readTrayOptions(env: SessionStoreEnv | undefined): TrayOptions {
+  const saved = Object.entries(readOptionFile(env)).filter(([key, value]) => Object.hasOwn(TRAY_CHOICES, key) && TRAY_CHOICES[key as keyof TrayOptions](value));
+  return { ...TRAY_DEFAULTS, ...Object.fromEntries(saved) };
+}
+
+/** False for a key or value that does not exist. */
+export function setTrayOption(env: SessionStoreEnv | undefined, key: string, value: unknown): boolean {
+  if (!Object.hasOwn(TRAY_CHOICES, key) || !TRAY_CHOICES[key as keyof TrayOptions](value)) return false;
+  writeOptionFile(env, { [key]: value });
+  return true;
+}
+
+/** The offer to turn the icon on is made once for all windows and editors on this computer. */
+export function wasTrayOffered(env: SessionStoreEnv | undefined): boolean {
+  return readOptionFile(env).offered === true;
+}
+
+export function markTrayOffered(env: SessionStoreEnv | undefined): void {
+  writeOptionFile(env, { offered: true });
+}
+
 export function trayDir(env: SessionStoreEnv | undefined): string {
   return join(resolveBackupRoot(env), 'swapdeck', 'tray');
 }

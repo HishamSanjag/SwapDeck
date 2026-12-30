@@ -5,7 +5,7 @@ window.swapdeckNews = [
     version: '1.5.0',
     date: 'December 2026',
     items: [
-      { icon: 'gauge', title: 'Your limits next to the clock', text: 'An icon in the Windows taskbar with one small bar for each tool. Click it to see your limits and to switch accounts. Turn it on in Settings.', tab: 'config' },
+      { icon: 'gauge', title: 'Your limits next to the clock', text: 'An icon in the Windows taskbar shows what you used of each tool. Click it for details and to switch accounts. Choose from four panels and five icons in Settings.', tab: 'config' },
       { icon: 'bell', title: 'A message when it matters', text: 'With the icon on, Windows tells you when Auto-Switch changed an account, or when one is almost out and Auto-Switch is off.' },
     ],
   },

@@ -20,6 +20,7 @@ import type { HostAdapter, PromptInputOptions, QuickPickOption } from '../src/ho
 import { AgyAccounts } from '../src/core/agyLogin.ts';
 import { SidebarController, settleElapsedWindow, signInCommand, terminalCommand } from '../src/host/sidebarController.ts';
 import type { SidebarControllerOptions } from '../src/host/sidebarController.ts';
+import { TRAY_DEFAULTS } from '../src/core/trayLink.ts';
 import { HELP_V1_10_CCSWAP, HELP_V1_9_FULL } from './fixtures/help-outputs.ts';
 
 const fixturesDir = join(import.meta.dirname, 'fixtures');
@@ -2353,11 +2354,14 @@ test('the icon next to the clock follows its setting and does what is pressed in
     assert.ok(done());
   };
   await controller.refresh();
-  assert.deepEqual([calls, controller.getState().tray], [[], { on: false, running: false, busy: false, problem: null }], 'off until the user turns it on');
+  assert.deepEqual([calls, controller.getState().tray], [[], { on: false, running: false, busy: false, problem: null, options: TRAY_DEFAULTS, offer: true }], 'off until the user turns it on');
 
   await controller.handleMessage({ type: 'setTrayIcon', on: true });
   controller.onConfigChanged();
   await soon(() => controller.getState().tray?.running === true);
+  assert.equal(controller.getState().tray?.offer, false);
+  await controller.handleMessage({ type: 'setTrayOption', key: 'look', value: 'small' });
+  assert.equal(controller.getState().tray?.options.look, 'small');
   const dir = join(homeDir, '.local', 'share', 'claude-swap', 'swapdeck', 'tray');
   const window = (): { id: string; done: Array<{ id: string; error: string | null }>; view: { tools: Array<{ id: string; accounts: Array<{ number: number; active: boolean }> }> } } => {
     const name = readdirSync(join(dir, 'windows')).find((n) => n.endsWith('.json'))!;
@@ -2378,6 +2382,10 @@ test('the icon next to the clock follows its setting and does what is pressed in
   runner.streamCallbacks!.onStdoutLine(JSON.stringify({ schemaVersion: 1, event: 'switch', from: 1, to: 2 }));
   await soon(() => (JSON.parse(readFileSync(join(dir, 'windows', `${window().id}.json`), 'utf8')) as { events: unknown[] }).events.length === 1);
 
+  // Changed in the icon's own panel.
+  writeFileSync(join(dir, 'options.json'), JSON.stringify({ offered: true, look: 'rings' }));
+  await soon(() => controller.getState().tray?.options.look === 'rings');
+
   // Quit from the icon's own menu.
   running = false;
   await soon(() => controller.getState().tray?.running === false);
@@ -2388,5 +2396,27 @@ test('the icon next to the clock follows its setting and does what is pressed in
   await soon(() => calls.at(-1) === 'stop' && controller.getState().tray?.busy === false);
   assert.deepEqual(calls, ['start', 'start', 'stop']);
   assert.deepEqual(readdirSync(join(dir, 'windows')), []);
+  assert.equal(controller.getState().tray?.offer, false, 'turned off by choice, so it is not offered again');
   await controller.dispose();
+});
+
+test('the icon next to the clock is offered once', async () => {
+  const homeDir = mkdtempSync(join(isolatedHome, 'offer-'));
+  const open = async (): Promise<SidebarController> => {
+    const client = new CcswapClient({ runner: new MockRunner(), platform: 'linux' });
+    client.discover = () => ({ path: '/usr/local/bin/ccswap', kind: 'ccswap', isLegacyBinary: false, source: 'path' });
+    const controller = new SidebarController(client, new MockHost(), {
+      ...ISOLATED, storeEnv: { platform: 'linux', homeDir, env: {} }, trayTickMs: 0,
+      trayApp: { start: async () => {}, stop: async () => {}, running: () => null },
+    });
+    await controller.refresh();
+    return controller;
+  };
+  const first = await open();
+  assert.equal(first.getState().tray?.offer, true);
+  await first.handleMessage({ type: 'dismissTrayOffer' });
+  assert.equal(first.getState().tray?.offer, false);
+  const later = await open();
+  assert.equal(later.getState().tray?.offer, false);
+  await Promise.all([first.dispose(), later.dispose()]);
 });

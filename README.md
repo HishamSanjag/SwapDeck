@@ -118,7 +118,7 @@ Built to work seamlessly with both upstream projects:
 - **Running Instances Tracker** — See active **Auto-Switch loops**, panel-launched **Session (`run`)** & **Remote Control (`rc`)** terminals (1-click **Focus**), **Desktop** windows, and live **Codex** / **OpenCode** sessions in one place.
 - **Live Limits for Claude** — Claude Code reports its limits after every reply, so Auto-Switch moves on within seconds of your limit and working chats carry on. Optional, and nothing leaves your computer.
 - **Auto-Switch** — Off by default. Moves you to the next account before a limit stops you, shows which account comes next, and can preview its decision. Claude Code and Codex each have a switch. It counts for all VS Code windows on the computer, and another window carries on if one closes.
-- **Next to the Windows clock** — An optional icon with one bar for each tool. Click it for your limits and to switch accounts, and get a message when an account changed or is almost out. Works while VS Code is closed too.
+- **Next to the Windows clock** — An optional icon with what you used of each tool. Click it for your limits and to switch accounts, and get a message when an account changed or is almost out. Four panels and five icons to choose from. Works while VS Code is closed too.
 - **Smart Grouping & Clear `⋯` Menu** — Collapsible **Active**, **Sign-in required**, **Ready**, **Standby**, and **Paused & Attention** groups with **drag-and-drop group reordering** (`↑`/`↓` buttons + `ccswap.groupOrder`) and self-explanatory options organized into *Session*, *Rotation*, and *Account*.
 - **1-Click Account Transfer & WSL Handoff** — Save / Move, Load File, and Windows Send to WSL (AES-256-GCM `.swapdeck` or plain `.json`) with clean rotating refresh-token handoff across Claude Code, Codex, and Antigravity.
 - **Your Devices** — Use the same Claude accounts on several devices without being signed out. Connected devices send each other renewed logins directly and encrypted; nothing is stored online
@@ -180,6 +180,7 @@ For full walkthroughs (Desktop profiles, WSL/multi-device setup, and Marketplace
 | `ccswap.sendToWsl` | SwapDeck: Move / Copy Accounts to WSL... |
 | `ccswap.connectDevice` | SwapDeck: Connect a Device... |
 | `ccswap.whatsNew` | SwapDeck: What's New |
+| `ccswap.trayOptions` | SwapDeck: Icon Next to the Clock |
 | `ccswap.checkUpdate` | SwapDeck: Check / Update CLI Tool |
 | `ccswap.showDiagnostics` | SwapDeck: Show Compatibility Diagnostics |
 | `ccswap.showOutput` | SwapDeck: Show Output Log |
@@ -206,7 +207,7 @@ Find the same switch in **Setup → AI CLIs**. When the option is off, open **Ac
 | `ccswap.agyDesktopPath` | `""` | machine-overridable | Optional path to Antigravity executable. |
 | `ccswap.autoRefreshSeconds` | `15` | window | Seconds between CLI checks (minimum 15, `0` disables). Usage timestamps reflect the last available reading, which may be cached. |
 | `ccswap.enabledProviders` | `["claude", "codex"]` | application | Select visible providers in Settings. Hiding a provider keeps its accounts and stops its SwapDeck auto-switch loop. |
-| `ccswap.trayIcon` | `false` | application | Show the icon next to the Windows clock. Not on Mac, Linux or Windows on ARM yet. |
+| `ccswap.trayIcon` | `false` | application | Show the icon next to the Windows clock. Its options are in SwapDeck → Settings. Not on Mac, Linux or Windows on ARM yet. |
 | `ccswap.quotaDisplay` | `"used"` | window | Choose `"used"`, `"remaining"` or `"provider"` in Setup or Settings. |
 | `ccswap.sortOrder` | `"usable-first"` | window | Default account ordering (`"default"`, `"usable-first"`, `"reset"`). |
 | `ccswap.groupOrder` | `["active", "sign-in", "ready", "standby", "attention"]` | application | Order of account groups on the Accounts page and Explorer view (drag group headers to reorder). |

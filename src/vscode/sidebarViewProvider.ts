@@ -36,7 +36,7 @@ ${scriptUris.map((uri) => `  <script nonce="${nonce}" src="${uri.toString()}"></
 
 /** The panel script comes last; it uses the others. */
 function panelScripts(webview: vscode.Webview, extensionUri: vscode.Uri): vscode.Uri[] {
-  return ['icons.js', 'whats-new.js', 'settings-text.js', 'sidebar.js'].map((name) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', name)));
+  return ['icons.js', 'whats-new.js', 'settings-text.js', 'tray-options.js', 'sidebar.js'].map((name) => webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', name)));
 }
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {

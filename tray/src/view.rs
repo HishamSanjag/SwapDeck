@@ -103,9 +103,10 @@ pub fn settle(view: &mut View, now: i64) {
 }
 
 /// The text shown when the pointer is on the icon. Windows shows up to 127 characters.
-pub fn tooltip(view: &View, now: i64) -> String {
+pub fn tooltip<'a>(tools: impl Iterator<Item = &'a Tool>, now: i64) -> String {
+    let tools: Vec<&Tool> = tools.collect();
     let lines = |short: bool| -> String {
-        let line = |tool: &Tool| {
+        let line = |tool: &&Tool| {
             let Some(account) = tool.active() else { return format!("{}: no account in use", tool.label) };
             if account.sign_in {
                 return format!("{}: sign-in required", tool.label);
@@ -114,7 +115,7 @@ pub fn tooltip(view: &View, now: i64) -> String {
             let back = until(&top.resets_at, now).map(|t| format!(" · {}{t}", if short { "" } else { "resets in " }));
             format!("{}: {}{}", tool.label, tool.pct_text(top.pct), back.unwrap_or_default())
         };
-        view.tools.iter().map(line).collect::<Vec<_>>().join("\n")
+        tools.iter().map(line).collect::<Vec<_>>().join("\n")
     };
     let full = lines(false);
     let text = if full.encode_utf16().count() > 127 { lines(true) } else { full };
@@ -283,9 +284,9 @@ mod tests {
     fn the_tooltip_fits_windows() {
         let mut view = from_list(&listing(), &View::default(), NOW, "now".into()).unwrap();
         view.tools.sort_by_key(|t| t.id == "agy");
-        assert_eq!(tooltip(&view, NOW), "Claude Code: 64% · resets in 1h 35m\nCodex: 10% · resets in 20h 0m\nAntigravity: no account in use");
+        assert_eq!(tooltip(view.tools.iter(), NOW), "Claude Code: 64% · resets in 1h 35m\nCodex: 10% · resets in 20h 0m\nAntigravity: no account in use");
         view.tools.extend(view.tools.clone());
-        assert!(tooltip(&view, NOW).encode_utf16().count() <= 127);
-        assert_eq!(tooltip(&View::default(), NOW), "SwapDeck");
+        assert!(tooltip(view.tools.iter(), NOW).encode_utf16().count() <= 127);
+        assert_eq!(tooltip([].into_iter(), NOW), "SwapDeck");
     }
 }

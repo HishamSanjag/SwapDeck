@@ -93,6 +93,10 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.commands.executeCommand('workbench.view.extension.ccswap');
       await controller?.openTabAndLoad('news');
     }),
+    vscode.commands.registerCommand('ccswap.trayOptions', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.ccswap');
+      await controller?.openTabAndLoad('config');
+    }),
     vscode.commands.registerCommand('ccswap.checkUpdate', async () => {
       await controller?.checkAndUpgradeTool();
     }),

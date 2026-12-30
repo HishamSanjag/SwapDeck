@@ -123,6 +123,7 @@ function main() {
     'media/icons.js',
     'media/whats-new.js',
     'media/settings-text.js',
+    'media/tray-options.js',
     'resources/ccswap-icon.svg',
   ];
   for (const rel of requiredFiles) {

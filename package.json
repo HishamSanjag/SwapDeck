@@ -146,6 +146,12 @@
         "icon": "$(sparkle)"
       },
       {
+        "command": "ccswap.trayOptions",
+        "title": "SwapDeck: Icon Next to the Clock",
+        "category": "SwapDeck",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "ccswap.checkUpdate",
         "title": "SwapDeck: Check / Update CLI Tool",
         "category": "SwapDeck",

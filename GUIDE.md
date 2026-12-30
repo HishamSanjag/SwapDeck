@@ -162,12 +162,13 @@ SwapDeck keeps the panel calm by default:
 
 ### The Icon Next to the Clock (Windows)
 
-Turn it on in **Settings → Icon next to the clock**. If Windows hides it, press the `˄` arrow beside the clock and drag the icon out.
+SwapDeck offers it once above your accounts. You can also turn it on in **Settings → Icon next to the clock**, the first group there. If Windows hides the icon, press the `˄` arrow beside the clock and drag it out.
 
-- **The bars:** one for each tool, in the order of the panel. Each shows the limit of the account in use that runs out first: green, yellow from 50%, red from 90%. A red exclamation mark means that the account needs a sign-in. Gray bars mean that the numbers are more than 20 minutes old.
-- **Click** it for the panel. The arrow after a tool's name shows its other accounts. **Use** switches, the same way as in VS Code. When an account is almost out, the next one shows by itself.
-- **Right-click** it for the same in a menu, **Start with Windows** and **Quit**. After **Quit** it comes back when you open a VS Code window, or with **Start it** in Settings.
-- **Messages:** when Auto-Switch changed an account, and once when an account reaches 90% while Auto-Switch is off for that tool.
+- **The icon:** the logo with one bar for each tool. Each bar shows the limit of the account in use that runs out first: green, yellow from 50%, red from 90% and when a sign-in is needed, gray when the numbers are more than 20 minutes old. You can choose a gauge or a number for the fullest tool instead, or rings or larger bars for each tool, and whether it shows the 5-hour or the weekly limit.
+- **Click** it for the panel. **Use** switches, the same way as in VS Code. Choose how it looks: **Cards** (the account in use and the next one), **All accounts** (every account with both limits), **Rings** (the smallest one to read at a glance; click a tool for its accounts) or **Small**.
+- **Options** open with the button at the top right of the panel. They are the same as in Settings, and both places change together.
+- **Right-click** it for the accounts in a menu, **Options** and **Quit**. After **Quit** it comes back when you open a VS Code window, or with **Start it** in Settings.
+- **Messages:** when Auto-Switch changed an account, and once when an account is almost out (from 80, 90 or 95%) while Auto-Switch is off for that tool. Each can be turned off.
 - **With VS Code closed** it asks `ccswap` once a minute. You can switch Claude Code and Codex then. Auto-Switch and switching Antigravity need VS Code.
 
 ---

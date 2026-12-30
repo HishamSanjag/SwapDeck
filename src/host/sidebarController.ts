@@ -43,7 +43,7 @@ import { fillUntouchedAgyWindows } from '../core/parser.ts';
 import { redactSecrets } from '../core/redactor.ts';
 import { SharedAuto } from '../core/sharedAuto.ts';
 import { TrayApp } from '../core/trayApp.ts';
-import { TrayLink, type TrayRequest } from '../core/trayLink.ts';
+import { TrayLink, markTrayOffered, readTrayOptions, setTrayOption, wasTrayOffered, type TrayRequest } from '../core/trayLink.ts';
 import { readSignInReport, recordedSignIn } from '../core/signInReport.ts';
 import type { SignInReport } from '../core/signInReport.ts';
 import { waitForLoginRenewal } from '../core/storeLock.ts';
@@ -491,11 +491,11 @@ export class SidebarController {
       {
         window: () => ({ ...host.getWindow(), ccswap: this.binary?.path ?? null }),
         handle: (request) => this.onTrayRequest(request),
-        looked: () => this.showTrayRunning(),
+        looked: () => this.showTrayChanges(),
       },
       options?.trayTickMs,
     );
-    if (this.trayApp) this.state = { ...this.state, tray: { on: false, running: false, busy: false, problem: null } };
+    if (this.trayApp) this.state = { ...this.state, tray: { on: false, running: false, busy: false, problem: null, options: readTrayOptions(this.storeEnv), offer: !wasTrayOffered(this.storeEnv) } };
   }
 
   /** Starts or closes the icon next to the clock when its setting says so. */
@@ -503,8 +503,9 @@ export class SidebarController {
     const { tray } = this.state;
     const on = this.host.getConfig().trayIcon === true;
     if (!tray || !this.trayApp || tray.on === on) return;
-    this.state = { ...this.state, tray: { ...tray, on, problem: null } };
+    this.state = { ...this.state, tray: { ...tray, on, problem: null, offer: tray.offer && !on } };
     if (on) {
+      if (tray.offer) markTrayOffered(this.storeEnv);
       this.trayLink.start();
       this.trayLink.publish(this.state);
       void this.runTray((app) => app.start());
@@ -539,11 +540,13 @@ export class SidebarController {
     }
   }
 
-  private showTrayRunning(): void {
+  /** The app can be closed, and its options changed, from its own menu and panel. */
+  private showTrayChanges(): void {
     const { tray } = this.state;
-    const running = this.trayApp?.running() !== null;
-    if (!tray || tray.busy || tray.running === running) return;
-    this.state = { ...this.state, tray: { ...tray, running } };
+    if (!tray) return;
+    const next = { ...tray, running: tray.busy ? tray.running : this.trayApp?.running() !== null, options: readTrayOptions(this.storeEnv) };
+    if (JSON.stringify(next) === JSON.stringify(tray)) return;
+    this.state = { ...this.state, tray: next };
     this.pushState();
   }
 
@@ -3103,6 +3106,23 @@ export class SidebarController {
 
       case 'setTrayIcon':
         await this.host.setTrayIcon(msg.on);
+        return;
+
+      case 'setTrayOption':
+        try {
+          setTrayOption(this.storeEnv, msg.key, msg.value);
+        } catch (err) {
+          this.addNotice('error', `The option could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+          this.pushState();
+        }
+        this.showTrayChanges();
+        return;
+
+      case 'dismissTrayOffer':
+        if (!this.state.tray) return;
+        this.state = { ...this.state, tray: { ...this.state.tray, offer: false } };
+        this.pushState();
+        markTrayOffered(this.storeEnv);
         return;
 
       case 'startTrayIcon':

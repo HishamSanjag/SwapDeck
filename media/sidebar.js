@@ -805,6 +805,20 @@
     ]);
   }
 
+  /** Offered once, until it is turned on or declined. The news of the same version wait until then. */
+  function renderTrayOffer() {
+    if (!state.tray?.offer || state.tray.on || !['accounts', 'auto'].includes(state.activeTab) || !state.snapshot?.providers.some((p) => p.accounts.length > 0)) return null;
+    return el('section', { class: 'tray-offer', 'aria-label': 'Icon next to the clock' }, [
+      viewMode === 'compact' ? null : el('div', { class: 'tray-scene', 'aria-hidden': 'true' }, [el('span', { class: 'scene-icon' }, [el('i'), el('i'), el('i')]), new Date().toLocaleTimeString([], { timeStyle: 'short' })]),
+      el('strong', { text: 'See your limits next to the clock' }),
+      el('p', { text: 'An icon in the Windows taskbar shows what you used, warns you, and switches accounts. It works with VS Code closed too.' }),
+      el('div', { class: 'tray-offer-actions' }, [
+        el('button', { class: 'btn primary compact', text: 'Turn it on', onClick: () => post({ type: 'setTrayIcon', on: true }) }),
+        el('button', { class: 'btn ghost compact', text: 'Not now', title: 'You can turn it on later: Settings → Icon next to the clock', onClick: () => post({ type: 'dismissTrayOffer' }) }),
+      ]),
+    ]);
+  }
+
   function renderNewsTab() {
     const fresh = new Set(newsSince(state.newsBefore).map((n) => n.version));
     const all = (window.swapdeckNews || []).filter((n) => !isNewer(n.version, state.extensionVersion || '0'));
@@ -4189,7 +4203,8 @@
   }
 
   const configDrafts = new Map();
-  const expandedSettings = new Set();
+  // The icon next to the clock is the first group, and open from the start.
+  const expandedSettings = new Set(['tray']);
   let modifiedOnly = false;
   const groupText = window.swapdeckSettings.groups;
   const sectionIcons = {
@@ -4395,6 +4410,9 @@
         nodes.push(details);
       }
       if (!modifiedOnly) {
+        if (state.tray && matches('Icon next to the clock taskbar tray Windows usage limits panel look size colors messages start')) {
+          section('tray', state.tray.on ? 'On' : 'Off', traySettings);
+        }
         if (matches('Visible providers ' + Object.values(providerNames).join(' '))) {
           section('providers', Object.keys(providerNames).filter(providerEnabled).length + ' active', () => [providerSettings()]);
         }
@@ -4402,9 +4420,6 @@
           section('quota', state.quotaDisplay === 'used' ? 'Used' : state.quotaDisplay === 'remaining' ? 'Remaining' : 'By provider',
             () => [el('div', { class: 'setting-row' }, [quotaChoices()])]);
         }
-      }
-      if (!modifiedOnly && state.tray && matches('Icon next to the clock taskbar tray Windows usage limits')) {
-        section('tray', state.tray.on ? 'On' : 'Off', () => [traySettings()]);
       }
       for (const [group, entries] of groups) {
         if (entries.length) section(group, String(entries.length), () => entries.map(renderSettingRow));
@@ -4429,15 +4444,17 @@
 
 
   function traySettings() {
-    const { on, running, busy, problem } = state.tray;
+    const { on, running, busy, problem, options } = state.tray;
     const hint = busy
       ? on ? 'Starting…' : 'Closing…'
       : problem || (on
         ? running
-          ? 'The icon is running. If you cannot see it, press the ˄ arrow beside the clock and drag it out. It keeps working after you close VS Code.'
+          ? 'If you cannot see it, press the ˄ arrow beside the clock and drag it out.'
           : 'The icon was closed.'
-        : 'An icon with one small bar for each tool, so you see your limits without opening VS Code. Click it for details and to switch accounts. It makes no extra usage checks while VS Code is open.');
-    return el('div', { class: 'setting-row' }, [
+        : 'Shows what you used in the Windows taskbar. Click it for details and to switch accounts. It works with VS Code closed too.');
+    const tools = (state.snapshot?.providers || []).filter((p) => p.accounts.length > 0).map((p) => [p.id, p.label]);
+    const set = (key, value) => post({ type: 'setTrayOption', key, value });
+    return [el('div', { class: 'setting-row' }, [
       el('div', { class: 'setting-line' }, [
         el('label', { for: 'setting-tray', text: 'Show the icon next to the clock' }),
         el('button', {
@@ -4453,7 +4470,7 @@
       on && !running && !busy
         ? el('button', { class: 'btn compact', text: problem ? 'Try again' : 'Start it', onClick: () => post({ type: 'startTrayIcon' }) })
         : null,
-    ]);
+    ]), ...(on ? window.swapdeckTray.build(options, tools, set) : [])];
   }
 
   function renderAboutCard() {
@@ -4773,7 +4790,7 @@
         quotaSelector(),
         iconButton('external', 'Open the full SwapDeck panel', () => post({ type: 'openFullPanel' })),
       ]);
-      return [renderNewsStrip(), bar, providerChips, statusLine, renderHome(caps)];
+      return [renderTrayOffer() ?? renderNewsStrip(), bar, providerChips, statusLine, renderHome(caps)];
     }
 
     if (!current || current.accounts.length === 0) {
@@ -4903,7 +4920,7 @@
       }),
     );
 
-    return [renderNewsStrip(), topBar, providerChips, statusLine, unsafeCliBanner(current), reloadBanner(current), list];
+    return [renderTrayOffer() ?? renderNewsStrip(), topBar, providerChips, statusLine, unsafeCliBanner(current), reloadBanner(current), list];
   }
 
   function render() {
@@ -4959,7 +4976,7 @@
     const nodes =
       state.binaryMissing || stayInSidebarWizard
         ? [renderHeader(), ...renderSingleToast(), renderBinaryMissing()]
-        : [renderHeader(), renderTabs(), ...renderSingleToast(), renderNewsStrip(), tabContent, footer];
+        : [renderHeader(), renderTabs(), ...renderSingleToast(), renderTrayOffer() ?? renderNewsStrip(), tabContent, footer];
     for (const node of nodes) {
       if (node) root.appendChild(node);
     }

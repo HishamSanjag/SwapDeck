@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { buildTrayView } from '../src/core/trayLink.ts';
+import { TRAY_DEFAULTS, buildTrayView } from '../src/core/trayLink.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -67,7 +67,7 @@ const pictures = {
   'explorer-compact': { w: 420, h: 480, panels: [['explorer', 50, 38, 320, 404]] },
   'whats-new': { w: 420, h: 480, panels: [['news', 40, 36, 340, 460]] },
   'setup-guide': { w: 1080, h: 860, panels: [['setup', 60, 48, 960, 830]] },
-  tray: { w: 420, h: 380, panels: [['clock', 118, 30, 290, 277]], taskbar: true },
+  tray: { w: 420, h: 480, panels: [['clock', 50, 28, 350, 366]], taskbar: true },
   // For Settings → Social preview on GitHub.
   social: { w: 1280, h: 640, panels: [['all', 700, 60, 340, 620], ['accounts', 1062, 130, 340, 560]], title: true },
 };
@@ -75,7 +75,7 @@ const pictures = {
 const dir = mkdtempSync(join(tmpdir(), 'swapdeck-pictures-'));
 const url = (path) => pathToFileURL(join(root, path)).href;
 for (const [name, { _mode = 'full', _click = '', ...over }] of Object.entries(pages)) {
-  const scripts = ['icons', 'whats-new', 'settings-text', 'sidebar'].map((file) => `<script src="${url(`media/${file}.js`)}"></script>`).join('');
+  const scripts = ['icons', 'whats-new', 'settings-text', 'tray-options', 'sidebar'].map((file) => `<script src="${url(`media/${file}.js`)}"></script>`).join('');
   writeFileSync(join(dir, `${name}.html`), `<!DOCTYPE html><html style='${THEME};background:var(--vscode-sideBar-background)'><meta charset="utf8"><link rel="stylesheet" href="${url('media/sidebar.css')}">
 <style>body { overflow: hidden }</style><body class="vscode-dark" data-mode="${_mode}" data-icon="${url('resources/icon.png')}"><div id="app"></div>
 <script>window.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });</script>${scripts}
@@ -85,16 +85,15 @@ const click = ${JSON.stringify(_click)}; if (click) [...document.querySelectorAl
 
 // The panel of the icon next to the clock, with the same accounts. It gets them from the app instead.
 const trayUi = readFileSync(join(root, 'tray', 'ui', 'index.html'), 'utf8').replace('<script', `<script>
-localStorage.setItem('opened', '["claude"]');
-document.documentElement.style.colorScheme = 'dark';
-const answers = { current: ${JSON.stringify({ ...buildTrayView(base), vsCode: true, checking: false, problem: null })} };
+const answers = { current: ${JSON.stringify({ ...buildTrayView(base), vsCode: true, checking: false, problem: null, options: { ...TRAY_DEFAULTS, look: 'accounts', theme: 'dark' } })} };
 window.__TAURI__ = { core: { invoke: async (name) => answers[name] }, event: { listen: async () => {} } };
 </script><script`);
-writeFileSync(join(dir, 'clock.html'), trayUi.replaceAll(/(src|href)="([a-z.]+)"/g, (_, key, file) => `${key}="${url(`tray/ui/${file}`)}"`));
-const bars = [64, 57, 35].map((pct) => `<i><b style="height:${pct}%;background:${pct >= 50 ? '#f2b632' : '#62d394'}"></b></i>`).join('');
-const TASKBAR = `<div class="bar"><span class="icon">${bars}</span><span>5:30 PM<br>12/30/2026</span></div><style>
+writeFileSync(join(dir, 'clock.html'), trayUi.replaceAll(/(src|href)="([a-z.-]+)"/g, (_, key, file) => `${key}="${url(`tray/ui/${file}`)}"`));
+const bars = [64, 57, 35].map((pct) => `<i><b style="width:${pct}%;background:${pct >= 50 ? '#f2b632' : '#5fd193'}"></b></i>`).join('');
+const TASKBAR = `<div class="bar"><span class="icon"><img src="${url('resources/icon.png')}"><span>${bars}</span></span><span>5:30 PM<br>12/30/2026</span></div><style>
 .bar { position: absolute; inset: auto 0 0; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 16px; background: #1b1f1d; color: #fff; font-size: 12px; line-height: 1.35; text-align: right }
-.icon { display: flex; gap: 2px; width: 40px; height: 40px; padding: 12px; border-radius: 5px; background: #ffffff1c; box-sizing: border-box } .icon i { flex: 1; display: flex; align-items: flex-end; background: #ffffff54 } .icon b { width: 100% }</style>`;
+.icon { display: grid; justify-items: center; gap: 2px; width: 40px; padding: 9px; border-radius: 5px; background: #ffffff1c; box-sizing: border-box } .icon img { width: 17px } .icon span { display: flex; gap: 1.5px; width: 22px }
+.icon i { flex: 1; height: 4px; border-radius: 2px; background: #ffffff48; overflow: hidden } .icon b { display: block; height: 100%; border-radius: 2px }</style>`;
 
 const run = promisify(execFile);
 const only = process.argv[2];

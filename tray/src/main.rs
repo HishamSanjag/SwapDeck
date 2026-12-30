@@ -4,10 +4,12 @@
 
 mod icon;
 mod link;
+mod options;
 mod system;
 mod view;
 
 use link::{Answer, Saved, now_ms};
+use options::Options;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -21,11 +23,10 @@ use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use view::{FULL_PCT, View};
+use view::View;
 
 const TRAY: &str = "swapdeck";
 const PANEL: &str = "panel";
-const PANEL_WIDTH: f64 = 290.0;
 const MARGIN: f64 = 8.0;
 /// ccswap decides itself which accounts are due for a check.
 const LIST_EVERY: Duration = Duration::from_secs(60);
@@ -49,14 +50,18 @@ struct State {
     problem: Option<String>,
     seen: HashSet<String>,
     warned: HashSet<String>,
-    drawn: Option<(Vec<icon::Bar>, usize, bool, bool)>,
+    options: Options,
+    drawn: Option<icon::Look>,
     tooltip: String,
     sent: Option<Shown>,
     /// The middle of the icon, on the screen.
     icon_at: Option<PhysicalPosition<f64>>,
     show_when_ready: bool,
     hidden_at: Option<Instant>,
-    height: f64,
+    /// Of the page, before the zoom that the user chose.
+    size: (f64, f64),
+    /// Shows the options when the panel opens.
+    want_options: bool,
     /// The page of the panel has loaded.
     loaded: bool,
 }
@@ -82,16 +87,22 @@ struct Shown {
     vs_code: bool,
     checking: bool,
     problem: Option<String>,
+    options: Value,
 }
 
 fn shown(state: &State) -> Shown {
-    Shown { view: state.view.clone(), vs_code: state.window.is_some(), checking: state.listing, problem: state.problem.clone() }
+    Shown { view: state.view.clone(), vs_code: state.window.is_some(), checking: state.listing, problem: state.problem.clone(), options: Value::Object(state.options.json().clone()) }
 }
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     let root = args.iter().position(|a| a == "--root").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    let Some(root) = root.or_else(|| env::home_dir().map(|h| h.join(".claude-swap-backup"))) else { return };
+    let usual = env::home_dir().map(|h| h.join(".claude-swap-backup"));
+    let Some(root) = root.or_else(|| usual.clone()) else { return };
+    if Some(&root) != usual.as_ref() {
+        let sum = root.to_string_lossy().bytes().fold(5381u32, |sum, b| sum.wrapping_mul(33) ^ u32::from(b));
+        system::set_suffix(format!(" {sum:x}"));
+    }
     let dir = root.join("swapdeck").join("tray");
     if fs::create_dir_all(&dir).is_err() {
         return;
@@ -112,15 +123,15 @@ fn main() {
     system::register(&icon_file);
 
     let saved = link::load(&dir);
-    let state = State { view: saved.view.clone(), saved, height: 220.0, ..Default::default() };
+    let state = State { view: saved.view.clone(), saved, options: Options::load(&dir), size: (330.0, 330.0), ..Default::default() };
     let app = tauri::Builder::default()
         .manage(App { root, dir: dir.clone(), state: Mutex::new(state) })
-        .invoke_handler(tauri::generate_handler![current, act, fit, hide])
+        .invoke_handler(tauri::generate_handler![current, act, fit, hide, set_option])
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .setup(|app| {
             let handle = app.handle().clone();
             TrayIconBuilder::with_id(TRAY)
-                .icon(Image::new_owned(icon::draw(&[], 16, false, true), 16, 16))
+                .icon(Image::new_owned(icon::draw(&icon::Look { levels: Vec::new(), style: options::IconStyle::Logo, size: 32, light: false, old: true }), 32, 32))
                 .show_menu_on_left_click(false)
                 .show_menu_on_right_click(false)
                 .on_tray_icon_event(|tray, event| on_tray(tray.app_handle(), event))
@@ -169,10 +180,17 @@ fn watch(app: &AppHandle) {
 fn look(app: &AppHandle) {
     let own = app.state::<App>();
     let windows = link::windows(&own.dir);
+    let options = Options::load(&own.dir);
+    if options.flag("autostart") != system::autostart() {
+        set_autostart(&own.root, options.flag("autostart"));
+    }
     let mut messages = Vec::new();
     let mut list = false;
+    let resized;
     {
         let mut state = own.state();
+        resized = options.zoom() != state.options.zoom();
+        state.options = options;
         let preferred = state.prefer.clone().filter(|(id, until)| *until > Instant::now() && windows.iter().any(|w| w.id == *id)).map(|(id, _)| id);
         let chosen = match &preferred {
             Some(id) => windows.iter().find(|w| w.id == *id),
@@ -201,7 +219,7 @@ fn look(app: &AppHandle) {
             if state.seen.contains(&event.id) {
                 continue;
             }
-            if now_ms() - event.at < 60_000 {
+            if now_ms() - event.at < 60_000 && state.options.flag("switched") {
                 messages.push(Message {
                     title: format!("{tool} switched to {}", event.to),
                     text: event.why.clone().map_or_else(|| "Auto-Switch moved to the next account.".into(), |why| format!("{why}.")),
@@ -214,6 +232,9 @@ fn look(app: &AppHandle) {
         state.windows = windows;
         view::settle(&mut state.view, now_ms());
         messages.extend(almost_out(&mut state));
+    }
+    if resized {
+        place_panel(app);
     }
     if list {
         thread::spawn({
@@ -229,12 +250,22 @@ fn look(app: &AppHandle) {
     paint(app);
 }
 
+fn set_autostart(root: &std::path::Path, on: bool) {
+    let program = env::current_exe().unwrap_or_default();
+    let command = format!("\"{}\" --root \"{}\"", program.display(), root.display());
+    system::set_autostart(on.then_some(command.as_str()));
+}
+
 /// Without Auto-Switch the user has to switch, so the icon says when it is time. Once for each limit.
 fn almost_out(state: &mut State) -> Vec<Message> {
+    let warn_at = state.options.warn_at();
+    if warn_at == 0 {
+        return Vec::new();
+    }
     let mut messages = Vec::new();
-    for tool in state.view.tools.iter().filter(|t| t.auto != Some(true)) {
+    for tool in state.options.tools(&state.view).filter(|t| t.auto != Some(true)) {
         let (Some(active), Some(next)) = (tool.active(), tool.next()) else { continue };
-        let Some(top) = active.top.as_ref().filter(|t| t.pct >= FULL_PCT && !active.sign_in) else { continue };
+        let Some(top) = active.top.as_ref().filter(|t| t.pct >= warn_at && !active.sign_in) else { continue };
         // Reset times can differ by a second from one check to the next.
         let resets = top.resets_at.as_deref().and_then(view::parse_time).map_or(0, |at| (at + 150_000) / 300_000);
         if !state.warned.insert(format!("{} {} {} {resets}", tool.id, active.number, top.label)) {
@@ -322,11 +353,11 @@ fn paint(app: &AppHandle) {
     let size = ((16.0 * scale).round() as usize).clamp(16, 64);
     let mut state = own.state();
     let old = state.problem.is_some() || state.view.checked_at.as_deref().and_then(view::parse_time).is_none_or(|at| now_ms() - at > 20 * 60_000);
-    let key = (icon::bars(&state.view), size, system::light_taskbar(), old);
-    let picture = (state.drawn.as_ref() != Some(&key)).then(|| Image::new_owned(icon::draw(&key.0, size, key.2, old), size as u32, size as u32));
-    let tooltip = view::tooltip(&state.view, now_ms());
+    let look = icon::Look { levels: icon::levels(&state.view, &state.options), style: state.options.icon(), size, light: system::light_taskbar(), old };
+    let picture = (state.drawn.as_ref() != Some(&look)).then(|| Image::new_owned(icon::draw(&look), size as u32, size as u32));
+    let tooltip = view::tooltip(state.options.tools(&state.view), now_ms());
     let text = (tooltip != state.tooltip).then(|| tooltip.clone());
-    state.drawn = Some(key);
+    state.drawn = Some(look);
     state.tooltip = tooltip;
     drop(state);
     // Outside the lock: these wait for the main thread, which may want the lock itself.
@@ -375,7 +406,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let vs_code = state.window.is_some();
     let now = now_ms();
     let mut menu = MenuBuilder::new(app);
-    for tool in &state.view.tools {
+    for tool in state.options.tools(&state.view) {
         let usage = match tool.active() {
             Some(a) if a.sign_in => "sign-in required".into(),
             Some(a) => a.top.as_ref().map_or_else(String::new, |t| tool.pct_text(t.pct)),
@@ -410,7 +441,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&item("check", "Check usage now")?)
         .item(&item("open", "Open VS Code")?)
         .separator()
-        .item(&CheckMenuItemBuilder::with_id("autostart", "Start with Windows").checked(system::autostart()).build(app)?)
+        .item(&item("options", "Options")?)
         .item(&item("quit", "Quit")?)
         .build()
 }
@@ -420,11 +451,9 @@ fn on_menu(app: &AppHandle, id: &str) {
     let request = match words[..] {
         ["panel"] => return open_panel(app),
         ["quit"] => return app.exit(0),
-        ["autostart"] => {
-            let own = app.state::<App>();
-            let program = env::current_exe().unwrap_or_default();
-            let command = format!("\"{}\" --root \"{}\"", program.display(), own.root.display());
-            return system::set_autostart((!system::autostart()).then_some(command.as_str()));
+        ["options"] => {
+            app.state::<App>().state().want_options = true;
+            return open_panel(app);
         }
         ["use", tool, number] => json!({ "do": "use", "tool": tool, "number": number.parse::<i64>().unwrap_or(-1) }),
         ["auto", tool, on] => json!({ "do": "auto", "tool": tool, "on": on == "true" }),
@@ -485,11 +514,11 @@ fn build_panel(app: &AppHandle) {
         return;
     }
     let own = app.state::<App>();
-    let height = own.state().height;
+    let (width, height) = own.state().size;
     let data = env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("webview"))).unwrap_or_else(|| own.dir.join("webview"));
     let built = WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html".into()))
         .title("SwapDeck")
-        .inner_size(PANEL_WIDTH, height)
+        .inner_size(width, height)
         .data_directory(data)
         .decorations(false)
         .resizable(false)
@@ -559,17 +588,19 @@ fn show_panel(app: &AppHandle) {
     place_panel(app);
     let _ = window.show();
     let _ = window.set_focus();
-    let _ = app.emit_to(PANEL, "open", ());
+    let page = if std::mem::take(&mut app.state::<App>().state().want_options) { "options" } else { "" };
+    let _ = app.emit_to(PANEL, "open", page);
 }
 
 /// Next to the icon, inside the free part of the screen. Works for a taskbar on any side.
 fn place_panel(app: &AppHandle) {
     let Some(window) = app.get_webview_window(PANEL) else { return };
     let own = app.state::<App>();
-    let (at, height) = {
+    let (at, (width, height), zoom) = {
         let state = own.state();
-        (state.icon_at, state.height)
+        (state.icon_at, state.size, state.options.zoom())
     };
+    let (width, height) = ((width * zoom).ceil(), (height * zoom).ceil());
     let monitor = at.and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| app.primary_monitor().ok().flatten());
     let Some(monitor) = monitor else { return };
     let (area, scale) = (monitor.work_area(), monitor.scale_factor());
@@ -577,12 +608,13 @@ fn place_panel(app: &AppHandle) {
     let (right, bottom) = (left + f64::from(area.size.width), top + f64::from(area.size.height));
     let margin = MARGIN * scale;
     let height = height.min((bottom - top - 2.0 * margin) / scale);
-    let (w, h) = (PANEL_WIDTH * scale, height * scale);
+    let (w, h) = (width * scale, height * scale);
     let at = at.unwrap_or(PhysicalPosition::new(right, bottom));
     let x = (at.x - w / 2.0).min(right - margin - w).max(left + margin);
     let y = (at.y - h / 2.0).min(bottom - margin - h).max(top + margin);
+    let _ = window.set_zoom(zoom);
     let _ = window.set_position(PhysicalPosition::new(x.round(), y.round()));
-    let _ = window.set_size(LogicalSize::new(PANEL_WIDTH, height));
+    let _ = window.set_size(LogicalSize::new(width, height));
 }
 
 #[tauri::command]
@@ -596,11 +628,11 @@ fn current(app: AppHandle) -> Shown {
 
 /// The page tells how tall it is, first when it has loaded.
 #[tauri::command]
-fn fit(app: AppHandle, height: f64) {
+fn fit(app: AppHandle, width: f64, height: f64) {
     let own = app.state::<App>();
     let show = {
         let mut state = own.state();
-        state.height = height.clamp(60.0, 2000.0);
+        state.size = (width.clamp(200.0, 600.0), height.clamp(60.0, 2000.0));
         state.loaded = true;
         std::mem::take(&mut state.show_when_ready)
     };
@@ -609,6 +641,13 @@ fn fit(app: AppHandle, height: f64) {
     } else if app.get_webview_window(PANEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
         place_panel(&app);
     }
+}
+
+#[tauri::command(async)]
+fn set_option(app: AppHandle, key: String, value: Value) -> Result<(), String> {
+    Options::save(&app.state::<App>().dir, &key, value)?;
+    look(&app);
+    Ok(())
 }
 
 #[tauri::command]

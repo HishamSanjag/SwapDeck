@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { TrayApp } from '../src/core/trayApp.ts';
-import { TrayLink, buildTrayView, trayDir, type TrayRequest } from '../src/core/trayLink.ts';
+import { TRAY_DEFAULTS, TrayLink, buildTrayView, markTrayOffered, readTrayOptions, setTrayOption, trayDir, wasTrayOffered, type TrayRequest } from '../src/core/trayLink.ts';
 import type { AccountRow, QuotaWindow, SidebarState } from '../src/core/types.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -91,7 +92,7 @@ test('a request from the icon is carried out once, by the window it was meant fo
   assert.equal(existsSync(join(dir, 'windows', `${link.id}.json`)), false, 'a closing window does not come back');
 });
 
-test('several windows start one icon, an update replaces it, and turning it off removes it', async () => {
+test('several windows start one icon, an update replaces it, and turning it off removes it', async (t) => {
   const env = newEnv();
   const dir = trayDir(env);
   const bundled = join(home, 'bundled.exe');
@@ -99,14 +100,16 @@ test('several windows start one icon, an update replaces it, and turning it off 
   const place = join(home, 'installed');
   const started: string[] = [];
   let alive = false;
+  let standIn: ChildProcess | null = null;
+  t.after(() => standIn?.kill());
   const app = (version: string): TrayApp => new TrayApp({
     bundled, version, env, home: place,
     start: (program, args) => {
       started.push(readFileSync(program, 'utf8'));
       assert.deepEqual(args.slice(0, 1), ['--root']);
       alive = true;
-      // This process stands in for the app: it lives, and "ends" by taking its file away.
-      writeFileSync(join(dir, 'app.json'), JSON.stringify({ pid: process.pid, version }));
+      standIn = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      writeFileSync(join(dir, 'app.json'), JSON.stringify({ pid: standIn.pid, version }));
     },
   });
   await Promise.all([app('1.5.0').start(), app('1.5.0').start(), app('1.5.0').start()]);
@@ -117,23 +120,63 @@ test('several windows start one icon, an update replaces it, and turning it off 
   assert.equal(existsSync(join(dir, 'start.lock')), false);
 
   writeFileSync(bundled, 'v2');
-  // The old one ends when it is asked to.
-  rmSync(join(dir, 'app.json'));
-  alive = false;
-  await app('1.6.0').start();
-  assert.deepEqual([started.at(-1), alive], ['v2', true]);
+  // Has the old one end when it is asked to.
+  const obey = async (): Promise<void> => {
+    await until(() => existsSync(join(dir, 'quit')));
+    standIn?.kill();
+  };
+  for (const version of ['1.5.0', '1.6.0']) {
+    writeFileSync(bundled, `build for ${version}`);
+    alive = false;
+    await Promise.all([app(version).start(), obey()]);
+    assert.deepEqual([started.at(-1), alive], [`build for ${version}`, true], 'also another build of the same version');
+  }
 
-  rmSync(join(dir, 'app.json'));
-  await app('1.6.0').stop();
-  assert.ok(existsSync(join(dir, 'off')), 'an app that starts later cleans up and ends');
+  const leave = until(() => existsSync(join(dir, 'off'))).then(() => standIn?.kill());
+  await Promise.all([app('1.6.0').stop(), leave]);
+  assert.equal(existsSync(place), false, 'nothing of it is left');
   await app('1.6.0').start();
   assert.equal(existsSync(join(dir, 'off')), false);
 
   const before = started.length;
+  const old = standIn as ChildProcess | null;
+  t.after(() => old?.kill());
   utimesSync(join(dir, 'app.json'), new Date(), new Date(Date.now() - 60_000));
   assert.equal(app('1.6.0').running(), null, 'left behind by a power cut, and its number is in use again');
   await app('1.6.0').start();
   assert.equal(started.length, before + 1);
+});
+
+test('options are kept in one file, and a wrong value changes nothing', () => {
+  const env = newEnv();
+  assert.deepEqual(readTrayOptions(env), TRAY_DEFAULTS);
+  assert.equal(wasTrayOffered(env), false);
+  markTrayOffered(env);
+  assert.equal(setTrayOption(env, 'look', 'rings'), true);
+  for (const [key, value] of [['look', 'x'], ['offered', false], ['warnAt', '80'], ['hide', 'codex'], ['constructor', 'x']] as const) assert.equal(setTrayOption(env, key, value), false, key);
+  assert.deepEqual(readTrayOptions(env), { ...TRAY_DEFAULTS, look: 'rings' });
+  assert.equal(wasTrayOffered(env), true, 'the offer stays answered');
+});
+
+test('the settings page, the panel and the app know the same options', () => {
+  const read = (file: string): string => readFileSync(join(root, file), 'utf8').replaceAll('\r', '');
+  const page = read('media/tray-options.js');
+  assert.equal(page, read('tray/ui/tray-options.js'), 'copy media/tray-options.js to tray/ui/');
+  const window = {} as { swapdeckTray: { options: Array<{ key: string; kind?: string; choices?: Array<[string | number, string]> }> } };
+  new Function('window', page)(window);
+  const { options } = window.swapdeckTray;
+  assert.deepEqual(options.map((o) => o.key).sort(), Object.keys(TRAY_DEFAULTS).sort());
+  const env = newEnv();
+  const rust = read('tray/src/options.rs');
+  for (const { key, choices = [] } of options) {
+    assert.ok(rust.includes(`"${key}"`), key);
+    for (const [value] of choices) {
+      assert.equal(setTrayOption(env, key, value), true, `${key} ${value}`);
+      if (typeof value === 'string') assert.match(rust, new RegExp(`"${key}" => one_of\\(&\\[[^\\]]*"${value}"`), `${key} ${value}`);
+    }
+  }
+  const defaults = JSON.parse(/json!\((\{[\s\S]*?\})\) else/.exec(rust)![1]) as object;
+  assert.deepEqual(defaults, TRAY_DEFAULTS);
 });
 
 test('an icon that does not start says why', async () => {

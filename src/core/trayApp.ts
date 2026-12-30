@@ -99,8 +99,17 @@ export class TrayApp {
 
   private isCurrent(): boolean {
     const app = this.running();
-    // Another editor may have a newer SwapDeck.
-    return app !== null && !isNewer(this.options.version, app.version);
+    if (!app || isNewer(this.options.version, app.version)) return false;
+    // Another editor may have a newer SwapDeck. The same version can still be another build of it.
+    return app.version !== this.options.version || this.isSameBuild();
+  }
+
+  private isSameBuild(): boolean {
+    try {
+      return readFileSync(this.program).equals(readFileSync(this.options.bundled));
+    } catch {
+      return true;
+    }
   }
 
   private async replaceAndStart(): Promise<void> {

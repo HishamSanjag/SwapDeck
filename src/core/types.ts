@@ -1,3 +1,5 @@
+import type { TrayOptions } from './trayLink.ts';
+
 export type QuotaDisplayMode = 'used' | 'remaining' | 'provider';
 export type SortOrder = 'default' | 'usable-first' | 'reset' | 'custom';
 /** Hand-made account order per provider, as keys from `accountOrderKey`. */
@@ -587,7 +589,7 @@ export interface SidebarState {
   /** Limits read from Claude Code itself. Null when this CLI cannot use them. */
   liveLimits: { on: boolean; lastAt: string | null } | null;
   /** The icon next to the clock. Null where this package has no app for it. */
-  tray: { on: boolean; running: boolean; busy: boolean; problem: string | null } | null;
+  tray: { on: boolean; running: boolean; busy: boolean; problem: string | null; options: TrayOptions; /** Not answered yet. */ offer: boolean } | null;
   /** The newest SwapDeck version whose news the user has seen, or null when that is not known. */
   newsSeen: string | null;
   /** The same when this window opened, to mark what is new on the page itself. */
@@ -666,6 +668,8 @@ export type WebviewToHostMessage =
   | { type: 'setLiveLimits'; on: boolean }
   | { type: 'setTrayIcon'; on: boolean }
   | { type: 'startTrayIcon' }
+  | { type: 'setTrayOption'; key: string; value: unknown }
+  | { type: 'dismissTrayOffer' }
   | { type: 'newsSeen' }
   | { type: 'openSettings' }
   | { type: 'openOutput' };

@@ -5,7 +5,7 @@ window.swapdeckSettings = {
   groups: {
     providers: ['Visible providers', 'The tools that SwapDeck shows.'],
     quota: ['Quota display', 'Whether bars show what you used or what is left.'],
-    tray: ['Icon next to the clock', 'Your limits in the Windows taskbar, without opening VS Code.'],
+    tray: ['Icon next to the clock', 'How your limits look in the Windows taskbar, and when it tells you something.'],
     autoswitch: ['Auto-Switch', 'When to switch, and to which account.'],
     claude: ['Claude Code', 'How Claude Code behaves with several accounts.'],
     usage: ['Usage tracking', 'How usage is read, free resets, and warnings.'],
